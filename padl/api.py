@@ -98,6 +98,10 @@ def edit_parameter(owner, footprint_id, name, value=None, *, clear=False):
             attr = owner.data.attributes.get(name)
             if attr:
                 attr.data[index].value = 0
+        elif name == 'roof_closing_edge_index':
+            attr = owner.data.attributes.get(name)
+            if attr:
+                attr.data[index].value = -1
         elif name == 'min_elevation':
             owner.data.attributes[name].data[index].value = 0
         else:
@@ -116,7 +120,13 @@ def edit_parameter(owner, footprint_id, name, value=None, *, clear=False):
         if binding.presence:
             candidate[binding.presence] = True
         bindings.decode(candidate)
-        attr = owner.data.attributes.get(name) or owner.data.attributes.new(name, binding.data_type, 'FACE')
+        attr = owner.data.attributes.get(name)
+        if attr is None:
+            attr = owner.data.attributes.new(name, binding.data_type, 'FACE')
+            if name == 'roof_closing_edge_index':
+                # Older saved input meshes lack this additive attribute. Other
+                # footprints must inherit, rather than accidentally select 0.
+                attr.data.foreach_set('value', [-1] * len(owner.data.polygons))
         if binding.data_type == 'FLOAT_VECTOR':
             attr.data[index].vector = value
         else:

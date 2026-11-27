@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import argparse
+import importlib
 
 
 def top(owner, fid):
@@ -24,10 +25,10 @@ def main():
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root.parent))
     addon_utils.enable(root.name, default_set=True)
-    from blosm.building.padl_integration.backends import BuildingGenerationService
-    from blosm.building.padl_integration.gn_runtime import read_status
-    from blosm.padl.api import edit_parameter
-    from blosm.padl.persistence import read_footprints
+    BuildingGenerationService = importlib.import_module(root.name + '.building.padl_integration.backends').BuildingGenerationService
+    read_status = importlib.import_module(root.name + '.building.padl_integration.gn_runtime').read_status
+    edit_parameter = importlib.import_module(root.name + '.padl.api').edit_parameter
+    read_footprints = importlib.import_module(root.name + '.padl.persistence').read_footprints
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--folder',type=Path,default=root.parent / 'artifacts/padl_parts/packed')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else [])

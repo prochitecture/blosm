@@ -199,7 +199,7 @@ class PadlParser:
         values = {k: self.value(obj[k], path + (k,)) for k in fields if k in obj}
         roof = obj['roof']
         self.object(roof, path + ('roof',), {'type', 'reference_source', 'alignment', 'orientation', 'edge_index',
-                                           'ridge_vector', 'roof_profile'}, ('type',))
+                                           'ridge_vector', 'roof_profile', 'closing_edge_index'}, ('type',))
         roof_values = {}
         for k, v in roof.items():
             p = path + ('roof', k)

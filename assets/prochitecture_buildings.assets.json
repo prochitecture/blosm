@@ -1,8 +1,8 @@
 {
   "schema": "blosm-padl-roofs-v1",
   "library": "prochitecture_buildings.blend",
-  "revision": "6803850a6df796b4225088ff495a8a1f23dcc07fd6907a82b1eb132a911a5794",
-  "sha256": "6803850a6df796b4225088ff495a8a1f23dcc07fd6907a82b1eb132a911a5794",
+  "revision": "50924a0656431c6e32903f22d3732dda325f8559e3477ca7939c8629dfdffa7b",
+  "sha256": "50924a0656431c6e32903f22d3732dda325f8559e3477ca7939c8629dfdffa7b",
   "groups": {
     "flat": {
       "name": "Prochitecture Flat Roof",
@@ -23,14 +23,44 @@
       "name": "Prochitecture Hipped Roof",
       "fingerprint": "590b8e436ef7f1f47047d365e5452d2a78d055db8060fe8949a2eef74ae91c2a",
       "edition": "BASE"
+    },
+    "pyramidal": {
+      "name": "Prochitecture Pyramidal Roof",
+      "fingerprint": "64cc16b736a1ae420240136bc69e5623d0b0169d023b7884b5657270849af735",
+      "edition": "BASE"
+    },
+    "onion": {
+      "name": "Prochitecture Onion Roof",
+      "fingerprint": "29307cb2b4a8e9aad65b8845352ae62aa8b4eaa42edf1cbe1848cd297e78332d",
+      "edition": "BASE"
+    },
+    "dome": {
+      "name": "Prochitecture Dome Roof",
+      "fingerprint": "b26f8afd79b65e2688edb358e6f785283d9990da160c2bc547fa911d7ac48dfe",
+      "edition": "BASE"
+    },
+    "half-pyramid": {
+      "name": "Prochitecture Half Pyramid Roof",
+      "fingerprint": "b880543785fe5b5f8ffdea5e5d5f0f57018d5135791b4e26326940a9f4321985",
+      "edition": "BASE"
+    },
+    "half-onion": {
+      "name": "Prochitecture Half Onion Roof",
+      "fingerprint": "b7c13989f0d860be4bd7eab51b2b5fddfd48621198292e54f841460d38f55171",
+      "edition": "BASE"
+    },
+    "half-dome": {
+      "name": "Prochitecture Half Dome Roof",
+      "fingerprint": "ff4653341f092de4b9c24cc67f84b3ec5bcc2df92bb52c44ec309d0eca6822c3",
+      "edition": "BASE"
     }
   },
   "programs": [
     {
       "name": "PADL simple_3d",
-      "program_sha256": "ef96776480c2fb58801a27ed209314f6f6c42d3a488a552b30864515b5db65e0",
+      "program_sha256": "2dbfcc7ece60dd8aa73d5dfc20d3aa808f91337a7a6558d878ef9181601b0239",
       "edition": "BASE",
-      "fingerprint": "3d007a3429b9ce4cc89b1808008a4609d8733fd9c00c3967eb57029bfc7a82a2"
+      "fingerprint": "7394ead55b38746531df2417b21c8d69f5684f9aca1be49c6aa60b56a36181b9"
     }
   ]
 }

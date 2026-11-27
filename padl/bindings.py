@@ -4,7 +4,7 @@ from enum import IntEnum
 import math
 
 from .errors import PadlError
-from .roof_settings import DIRECTION_MODES, PROFILES, ridge_vector
+from .roof_settings import DIRECTION_MODES, PROFILES, ROOF_TYPES, ridge_vector
 
 
 class FaceType(IntEnum):
@@ -28,7 +28,7 @@ class FaceType(IntEnum):
         return value in (cls.BUILDING_WITH_PARTS, cls.BUILDING_ALSO_PART)
 
 BUILDING_USE = {0: 'unknown', 1: 'apartments', 2: 'house', 3: 'office'}
-ROOF_TYPE = {1: 'flat', 2: 'skillion', 3: 'gabled', 4: 'hipped'}
+ROOF_TYPE = dict(enumerate(ROOF_TYPES, 1))
 OPTIONAL = {'max_elevation': 'FLOAT', 'roof_height': 'FLOAT', 'levels_wall_count': 'INT',
             'base_elevation': 'FLOAT', 'wall_min_height': 'FLOAT', 'top_height': 'FLOAT',
             'level_height': 'FLOAT', 'ground_floor_height': 'FLOAT', 'ground_floor_factor': 'FLOAT'}
@@ -37,6 +37,7 @@ FACE_TYPES = {'face_type': 'INT', 'footprint_id': 'INT', 'parent_id': 'INT', 'ha
               'padl_random_key': 'INT',
               'building_use': 'INT', 'roof_type': 'INT', 'min_elevation': 'FLOAT',
               'roof_direction_mode': 'INT', 'roof_ridge_vector': 'FLOAT_VECTOR', 'roof_profile_mode': 'INT',
+              'roof_closing_edge_index': 'INT',
               **OPTIONAL, **{'has_' + name: 'BOOLEAN' for name in OPTIONAL}}
 
 
@@ -59,6 +60,7 @@ class FootprintBindings:
             'roof_direction_mode': ParameterBinding('roof_direction_mode', 'INT'),
             'roof_ridge_vector': ParameterBinding('roof_ridge_vector', 'FLOAT_VECTOR'),
             'roof_profile_mode': ParameterBinding('roof_profile_mode', 'INT'),
+            'roof_closing_edge_index': ParameterBinding('roof_closing_edge_index', 'INT'),
             **{k: ParameterBinding(k, v, 'has_' + k) for k, v in OPTIONAL.items()},
             **{k: ParameterBinding(k, 'BOOLEAN') for k in BRANCH_FLAGS}}
         for binding in extra:
@@ -89,6 +91,10 @@ class FootprintBindings:
     def decode(self, row):
         """Convert one stored FACE row to a sparse logical PADL input namespace."""
         result = {}
+        closing = row.get('roof_closing_edge_index', -1)
+        self.check('roof_closing_edge_index', closing, 'INT')
+        if closing < -1:
+            raise PadlError('roof_closing_edge_index requires -1 or a nonnegative integer', code='invalid_input')
         mode = row.get('roof_direction_mode', 0)
         self.check('roof_direction_mode', mode, 'INT')
         if mode not in DIRECTION_MODES:
@@ -100,6 +106,8 @@ class FootprintBindings:
         if mode == 3:
             ridge_vector(row.get('roof_ridge_vector'))
         for name, binding in self.parameters.items():
+            if name == 'roof_closing_edge_index' and closing == -1:
+                continue
             if name == 'roof_ridge_vector' and mode != 3:
                 continue
             if binding.presence:
@@ -141,6 +149,7 @@ class FootprintBindings:
             raise PadlError('Invalid footprint parent association', code='invalid_identity')
         row = {'face_type': int(face_type), 'footprint_id': footprint_id, 'parent_id': parent_id, 'has_holes': has_holes,
                'building_use': 0, 'roof_type': 0, 'min_elevation': 0,
+               'roof_closing_edge_index': -1,
                **{'has_' + name: False for name in OPTIONAL}}
         unknown = inputs.keys() - self.parameters.keys()
         if unknown:

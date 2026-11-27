@@ -12,6 +12,8 @@ from .bindings import FaceType
 from .evaluation import Evaluator, FootprintContext
 from .geometry import MeshData, contains, signed_area
 from .roof_settings import direction, PROFILES, RoundProfilePolicy
+from .roof_settings import RADIAL_ROOFS
+from .radial_geometry import RadialRoofAdapter
 
 
 def wall_faces(mesh, ring, height, bottom, footprint_id):
@@ -159,6 +161,8 @@ class PythonBackend:
     def __init__(self, adapters=None, available=None, *, profile_policy=None):
         planar = PlanarRoofAdapter()
         self.adapters = {'flat': planar, 'skillion': planar, 'gabled': GabledRoofAdapter(profile_policy), 'hipped': HippedRoofAdapter()}
+        radial = RadialRoofAdapter()
+        self.adapters.update(dict.fromkeys(RADIAL_ROOFS, radial))
         self.adapters.update(adapters or {})
         self.available = frozenset(self.adapters if available is None else available)
 

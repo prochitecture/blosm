@@ -6,6 +6,7 @@ from ...app.asset_library import AssetCatalog, AssetRef, BlenderAssetLoader, Lib
 from ...app.node_group_library import VerifiedNodeGroupLibrary
 from ...padl.errors import PadlError
 from ...padl.parser import PadlParser
+from ...padl.roof_settings import ROOF_TYPES
 
 
 class BuildingProgramLibrary:
@@ -69,7 +70,7 @@ class BuildingProgramLibrary:
 
     def available_roofs(self, role):
         roofs = self.record(role).get('available_roofs')
-        if not isinstance(roofs, list) or any(roof not in {'flat', 'skillion', 'gabled', 'hipped'} for roof in roofs):
+        if not isinstance(roofs, list) or any(roof not in ROOF_TYPES for roof in roofs):
             raise PadlError('Republish the runtime catalog with its roof capabilities', code='incompatible_asset')
         return frozenset(roofs)
 

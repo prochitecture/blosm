@@ -58,6 +58,32 @@ PADL, sample or GN source checkout paths.
 
 ## Mapping policy
 
+Full and half pyramidal, onion and dome roofs are supported by both backends.
+`roof:shape=pyramidal`, `onion` and `dome` select their respective generators.
+Explicit `half-pyramid`, `half-onion` and `half-dome` values are also accepted
+alongside the common [OSM roof catalogue](https://wiki.openstreetmap.org/wiki/Key:roof:shape).
+The documented [half-dome](https://wiki.openstreetmap.org/wiki/Tag:roof:shape=half-dome)
+uses the longest-edge midpoint automatically; [apse_gabled](https://wiki.openstreetmap.org/wiki/Tag:roof:shape=apse_gabled)
+maps to `half-pyramid` with the same placement. `half-onion` and `half-pyramid`
+are additionally accepted explicit shape names.
+They are distinct from `half-hipped`. No ridge direction is inferred for these
+radial roofs. Buildings and parts use the same height policies and common datum.
+
+The stable FACE `roof_type` codes are 5 pyramidal, 6 onion, 7 dome, 8 half-pyramid,
+9 half-onion and 10 half-dome; codes 1–4 remain unchanged. Optional FACE INT
+`roof_closing_edge_index` selects a half roof's closing edge in original face-loop
+order. The default -1 inherits the PADL setting or selects the first longest
+edge. A nonnegative index overrides the PADL setting; no presence flag is needed.
+Blosm initially leaves this selection at its default. On a semicircular apse,
+the straight diameter should be one edge, rather than a subdivided chain.
+
+Radial roofs reject courtyards and outlines not visible from their chosen center.
+Full roofs use the area centroid; half roofs use the closing edge midpoint.
+Both backends preserve the closing face as one polygon. Dome meridians refine
+with radius/height to a 0.025 m chord-error target; onion uses the same rounded
+43-sample profile in both implementations. Rejected roofs are reported without
+a substitute volume.
+
 `OsmFaceAttributeMapper` runs replaceable, ordered `TagRule` objects. Its sparse
 logical map goes through shared `FootprintBindings`, writing FACE INT categories,
 FLOAT heights and BOOLEAN presence flags. Add rules without changing backends.
@@ -210,6 +236,8 @@ edit_parameter(owner, footprint_id, 'roof_ridge_vector', (1.0, 0.0, 0.0))
 edit_parameter(owner, footprint_id, 'roof_direction_mode', 3)
 edit_parameter(owner, footprint_id, 'roof_profile_mode', 4)  # saltbox
 edit_parameter(owner, footprint_id, 'roof_profile_mode', clear=True)  # authored PADL section
+edit_parameter(owner, footprint_id, 'roof_closing_edge_index', 1)  # half roof, original face-loop edge
+edit_parameter(owner, footprint_id, 'roof_closing_edge_index', clear=True)  # authored/automatic edge
 ```
 
 GN reevaluates live, including branches. Supplied `max_elevation` remains fixed

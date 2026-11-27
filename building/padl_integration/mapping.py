@@ -86,8 +86,11 @@ class BuildingUseRule(TagRule):
 class RoofShapeRule(TagRule):
     def __init__(self, shapes=None):
         self.shapes = (dict(shapes) if shapes is not None else
-                       {**{name: name for name in ('flat', 'skillion', 'gabled', 'hipped')},
-                        **{name: 'gabled' for name in ('gambrel', 'round', 'saltbox')}})
+                       {**{name: name for name in ('flat', 'skillion', 'gabled', 'hipped',
+                                                  'pyramidal', 'onion', 'dome',
+                                                  'half-pyramid', 'half-onion', 'half-dome')},
+                        **{name: 'gabled' for name in ('gambrel', 'round', 'saltbox')},
+                        'apse_gabled': 'half-pyramid'})
         self.profiles = {'gabled': 1, 'gambrel': 2, 'round': 3, 'saltbox': 4}
 
     def apply(self, tags, result):
@@ -148,7 +151,7 @@ class RoofDirectionRule(TagRule):
         self.apply_to(tags, result)
 
     def apply_to(self, tags, result, footprint=None):
-        if result.attributes.get('roof_type') in ('flat', 'hipped'):
+        if result.attributes.get('roof_type') not in (None, 'skillion', 'gabled'):
             return
         orientation = tags.get('roof:orientation')
         if orientation is not None:

@@ -11,6 +11,9 @@ from .errors import PadlError
 
 
 DIRECTION_MODES = {0: 'inherit', 1: 'longest_along', 2: 'longest_perpendicular', 3: 'vector2d'}
+RADIAL_ROOFS = ('pyramidal', 'onion', 'dome', 'half-pyramid', 'half-onion', 'half-dome')
+# Append new codes: saved meshes retain the original four category meanings.
+ROOF_TYPES = ('flat', 'skillion', 'gabled', 'hipped', *RADIAL_ROOFS)
 
 
 def normalized_profile(points):
@@ -109,6 +112,20 @@ def ridge_vector(value):
 class RoofInputResolver:
     def resolve(self, kind, authored, inputs):
         options = dict(authored)
+        if kind in RADIAL_ROOFS:
+            allowed = {'closing_edge_index'} if kind.startswith('half-') else set()
+            if options.keys() - allowed:
+                raise PadlError('Radial roofs support only closing_edge_index on half shapes', code='unsupported_feature')
+            if allowed:
+                edge = inputs.get('roof_closing_edge_index', -1)
+                if edge == -1:
+                    edge = options.get('closing_edge_index', -1)
+                if type(edge) not in (int, float) or not math.isfinite(edge) or int(edge) != edge or edge < -1:
+                    raise PadlError('closing_edge_index requires -1 or a nonnegative integer', code='invalid_input')
+                options['closing_edge_index'] = int(edge)
+            return options
+        if 'closing_edge_index' in options:
+            raise PadlError('closing_edge_index applies only to half radial roofs', code='unsupported_feature')
         if kind not in ('skillion', 'gabled'):
             return options
         mode = inputs.get('roof_direction_mode', 0)

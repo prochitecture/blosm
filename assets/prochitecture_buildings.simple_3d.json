@@ -2,7 +2,7 @@
   "schema_version": "0.1",
   "metadata": {
     "name": "Blosm simple 3D building volumes",
-    "description": "Initial footprint-agnostic import template: apartments, house and office policies, a generic fallback, and flat/skillion/gabled/hipped volumes.",
+    "description": "Initial footprint-agnostic import template: apartments, house and office policies, a generic fallback, and flat, skillion, gabled, hipped and full/half pyramidal, onion and dome volumes.",
     "notes": [
       "Evaluate independently in one externally supplied footprint context at a time, using a client-supplied global random seed, metres and Z up.",
       "Blosm initially normalizes OSM tags, terrain-relative elevations and input-presence flags. The flags then describe current supplied inputs, including user edits. All elevation offsets use T_min.",
@@ -12,7 +12,7 @@
       "The planned Keep max_elevation fixed GUI control maps to has_max_elevation. The user judges the fitted floor heights and chooses whether to release the constraint. Blosm does not introduce architectural fit-acceptability thresholds or release it automatically; mathematical and geometric validation still applies.",
       "The first Blosm compiler requires min_elevation <= base_elevation + wall_min_height after height resolution. It constructs the enclosure from min_elevation; cases requiring roof trimming are deferred. This implementation limit does not change PADL language semantics.",
       "Random distributions are provisional editable design defaults, not measured building statistics.",
-      "No operation-reference extension is used. Pitched roof.type resolves per footprint to skillion, gabled or hipped; the backend selects the corresponding reusable generator.",
+      "No operation-reference extension is used. Non-flat roof.type resolves per footprint to skillion, gabled, hipped, pyramidal, onion, dome, half-pyramid, half-onion or half-dome; the backend selects the corresponding reusable generator.",
       "The input contract, initialization policy, interactive editing and limitations are documented in buildings/README.md."
     ]
   },
@@ -505,6 +505,66 @@
             },
             "op": "eq",
             "right": "hipped"
+          },
+          {
+            "type": "compare",
+            "left": {
+              "type": "parameter",
+              "scope": "footprint",
+              "name": "roof_type"
+            },
+            "op": "eq",
+            "right": "pyramidal"
+          },
+          {
+            "type": "compare",
+            "left": {
+              "type": "parameter",
+              "scope": "footprint",
+              "name": "roof_type"
+            },
+            "op": "eq",
+            "right": "onion"
+          },
+          {
+            "type": "compare",
+            "left": {
+              "type": "parameter",
+              "scope": "footprint",
+              "name": "roof_type"
+            },
+            "op": "eq",
+            "right": "dome"
+          },
+          {
+            "type": "compare",
+            "left": {
+              "type": "parameter",
+              "scope": "footprint",
+              "name": "roof_type"
+            },
+            "op": "eq",
+            "right": "half-pyramid"
+          },
+          {
+            "type": "compare",
+            "left": {
+              "type": "parameter",
+              "scope": "footprint",
+              "name": "roof_type"
+            },
+            "op": "eq",
+            "right": "half-onion"
+          },
+          {
+            "type": "compare",
+            "left": {
+              "type": "parameter",
+              "scope": "footprint",
+              "name": "roof_type"
+            },
+            "op": "eq",
+            "right": "half-dome"
           }
         ]
       },
@@ -885,7 +945,7 @@
                       ]
                     },
                     {
-                      "name": "skillion_gabled_hipped",
+                      "name": "non_flat",
                       "condition": {
                         "type": "ref",
                         "name": "is_pitched"
@@ -1997,7 +2057,7 @@
                       ]
                     },
                     {
-                      "name": "skillion_gabled_hipped",
+                      "name": "non_flat",
                       "condition": {
                         "type": "ref",
                         "name": "is_pitched"
@@ -3109,7 +3169,7 @@
                       ]
                     },
                     {
-                      "name": "skillion_gabled_hipped",
+                      "name": "non_flat",
                       "condition": {
                         "type": "ref",
                         "name": "is_pitched"
@@ -4148,7 +4208,7 @@
                       ]
                     },
                     {
-                      "name": "skillion_gabled_hipped",
+                      "name": "non_flat",
                       "condition": {
                         "type": "ref",
                         "name": "is_pitched"

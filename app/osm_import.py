@@ -161,22 +161,35 @@ class OsmImport:
                     break
 
     def _terrain_key(self):
+        from ..util.geometry_nodes import iterGnInputs
+
+        def rna_values(item):
+            values = []
+            for prop in item.bl_rna.properties:
+                if prop.identifier in ('rna_type', 'name', 'show_expanded') or prop.is_readonly:
+                    continue
+                value = getattr(item, prop.identifier, None)
+                if prop.type in ('BOOLEAN', 'INT', 'FLOAT', 'STRING', 'ENUM'):
+                    values.append((prop.identifier, tuple(value) if getattr(prop, 'is_array', False) else value))
+                elif prop.type == 'POINTER' and isinstance(value, bpy.types.ID):
+                    values.append((prop.identifier, value.as_pointer()))
+            return tuple(values)
+
         obj = self.terrain_source
         coordinates = array('f', [0.]) * (len(obj.data.vertices) * 3)
         obj.data.vertices.foreach_get('co', coordinates)
         modifiers = []
         for modifier in obj.modifiers:
-            values = []
-            for prop in modifier.bl_rna.properties:
-                if prop.identifier in ('rna_type', 'name', 'show_expanded') or prop.is_readonly:
-                    continue
-                value = getattr(modifier, prop.identifier, None)
-                if prop.type in ('BOOLEAN', 'INT', 'FLOAT', 'STRING', 'ENUM'):
-                    values.append((prop.identifier, tuple(value) if getattr(prop, 'is_array', False) else value))
-                elif prop.type == 'POINTER' and isinstance(value, bpy.types.ID):
-                    values.append((prop.identifier, value.as_pointer()))
-            inputs = tuple((key, str(value)) for key, value in modifier.items()) if modifier.type == 'NODES' else ()
-            modifiers.append((modifier.type, tuple(values), inputs))
+            inputs = ()
+            if modifier.type == 'NODES' and modifier.node_group is not None:
+                if bpy.app.version >= (5, 2, 0):
+                    # Blender 5.2 stores input values/modes as RNA properties;
+                    # NodesModifier.items() no longer supports ID properties.
+                    inputs = tuple((socket.identifier, rna_values(getattr(modifier.properties.inputs, socket.identifier)))
+                                   for socket in iterGnInputs(modifier))
+                else:
+                    inputs = tuple((key, str(value)) for key, value in modifier.items())
+            modifiers.append((modifier.type, rna_values(modifier), inputs))
         return (obj.data.as_pointer(), tuple(v for row in obj.matrix_world for v in row),
                 hashlib.sha256(coordinates.tobytes()).digest(), len(obj.data.polygons), tuple(modifiers))
 

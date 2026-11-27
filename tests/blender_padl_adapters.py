@@ -35,7 +35,7 @@ def main():
     read_footprints = importlib.import_module(package + '.padl.persistence').read_footprints
     OsmFaceAttributeMapper = importlib.import_module(package + '.building.padl_integration.mapping').OsmFaceAttributeMapper
     terrain_mesh = bpy.data.meshes.new('Terrain')
-    terrain_mesh.from_pydata([(-10,-10,0), (150,-10,0), (150,30,0), (-10,30,0)], [], [(0,1,2,3)])
+    terrain_mesh.from_pydata([(-10,-10,0), (300,-10,0), (300,30,0), (-10,30,0)], [], [(0,1,2,3)])
     terrain = bpy.data.objects.new('Terrain', terrain_mesh)
     bpy.context.collection.objects.link(terrain)
     terrain.location.z = 36
@@ -53,6 +53,11 @@ def main():
         x=(i-1)*20
         attrs=OsmFaceAttributeMapper().map({'building':'house','roof:shape':shape,
             'roof:direction':'NE','height':'14','roof:height':'4','building:levels':'3'}).attributes
+        footprints.append(Footprint('osm:way:'+str(i),i,((x,0),(x+12,0),(x+12,8),(x,8)),attributes=attrs))
+    for i,shape in enumerate(('pyramidal','onion','dome','half-pyramid','half-onion','half-dome'),8):
+        x=(i-1)*20
+        attrs=OsmFaceAttributeMapper().map({'building':'house','roof:shape':shape,
+            'height':'14','roof:height':'4','building:levels':'3'}).attributes
         footprints.append(Footprint('osm:way:'+str(i),i,((x,0),(x+12,0),(x+12,8),(x,8)),attributes=attrs))
     for backend in ('geometry_nodes', 'python'):
         service = BuildingGenerationService(backend=backend)
@@ -72,7 +77,7 @@ def main():
             assert random_keys[f.identity] == f.attributes
         assert len(bpy.data.node_groups) == group_count, 'Dedicated objects duplicated GN trees'
         # A missing hit must omit only the uncovered building, without fallback.
-        outside = Footprint('osm:way:outside', 20, ((160,0), (172,0), (172,8), (160,8)), (),
+        outside = Footprint('osm:way:outside', 20, ((400,0), (412,0), (412,8), (400,8)), (),
                             {'building_use': 'house', 'roof_type': 'flat'})
         mixed = service.generate([footprints[0], outside], collection=bpy.context.collection, terrain=terrain, seed=71)
         assert set(bounds(mixed.output)) == {1}

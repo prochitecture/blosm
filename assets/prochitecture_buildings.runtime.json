@@ -3,12 +3,18 @@
     "simple_3d": {
       "tree": "PADL simple_3d",
       "document": "prochitecture_buildings.simple_3d.json",
-      "program_sha256": "ef96776480c2fb58801a27ed209314f6f6c42d3a488a552b30864515b5db65e0",
-      "fingerprint": "3d007a3429b9ce4cc89b1808008a4609d8733fd9c00c3967eb57029bfc7a82a2",
+      "program_sha256": "2dbfcc7ece60dd8aa73d5dfc20d3aa808f91337a7a6558d878ef9181601b0239",
+      "fingerprint": "7394ead55b38746531df2417b21c8d69f5684f9aca1be49c6aa60b56a36181b9",
       "available_roofs": [
+        "dome",
         "flat",
         "gabled",
+        "half-dome",
+        "half-onion",
+        "half-pyramid",
         "hipped",
+        "onion",
+        "pyramidal",
         "skillion"
       ],
       "edition": "BASE"
@@ -17,6 +23,6 @@
   "schema": "blosm.buildings.v1",
   "library": {
     "file": "prochitecture_buildings.blend",
-    "sha256": "6803850a6df796b4225088ff495a8a1f23dcc07fd6907a82b1eb132a911a5794"
+    "sha256": "50924a0656431c6e32903f22d3732dda325f8559e3477ca7939c8629dfdffa7b"
   }
 }

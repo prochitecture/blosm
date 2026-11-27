@@ -6,6 +6,7 @@ Run with Blender --background --factory-startup --python this_file --
 import argparse
 from collections import Counter
 import hashlib
+import importlib
 import json
 from pathlib import Path
 import sys
@@ -58,9 +59,9 @@ def main():
     terrain_matrix = [list(row) for row in terrain.matrix_world]
     assert bpy.ops.blosm.import_data() == {'FINISHED'}
     bpy.context.view_layer.update()
-    from blosm.app.blender import app
-    from blosm.padl.persistence import read_footprints
-    from blosm.padl.terrain import BlenderTerrainSampler
+    app = importlib.import_module(root.name + '.app.blender').app
+    read_footprints = importlib.import_module(root.name + '.padl.persistence').read_footprints
+    BlenderTerrainSampler = importlib.import_module(root.name + '.padl.terrain').BlenderTerrainSampler
     results, report = app.padlBuildingResults, app.padlBuildingReport
     assert results and report['input_count'] > 0
     assert not any(g.name.startswith('PADL temporary status reader') for g in bpy.data.node_groups)
@@ -68,8 +69,8 @@ def main():
     assert terrain_matrix == [list(row) for row in terrain.matrix_world], 'Import moved the terrain'
     footprints = [f for result in results for f in read_footprints(result.owner)]
     assert len(footprints) == report['input_count']
-    from blosm.padl.bindings import FaceType
-    from blosm.building.padl_integration.source import group_buildings
+    FaceType = importlib.import_module(root.name + '.padl.bindings').FaceType
+    group_buildings = importlib.import_module(root.name + '.building.padl_integration.source').group_buildings
     if args.dedicated:
         assert len(results) == len(group_buildings(footprints, False))
         for result in results:
@@ -148,7 +149,7 @@ def main():
         'single_polygon_flat_roofs':single_planar_caps['flat'],
         'single_polygon_skillion_roofs':single_planar_caps['skillion'],'bounds':bounds,'report':report}
     if args.backend == 'geometry_nodes':
-        from blosm.building.padl_integration.assets import BuildingProgramLibrary
+        BuildingProgramLibrary = importlib.import_module(root.name + '.building.padl_integration.assets').BuildingProgramLibrary
         count = len(bpy.data.node_groups)
         tree = BuildingProgramLibrary().tree('simple_3d')
         assert all(r.output.modifiers['PADL Buildings'].node_group == tree for r in results)

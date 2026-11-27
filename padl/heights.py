@@ -4,7 +4,7 @@ from typing import Mapping
 
 from .evaluation import is_number
 from .model import Value
-from .roof_settings import RoofInputResolver
+from .roof_settings import RoofInputResolver, ROOF_TYPES
 
 
 def close(a, b):
@@ -64,10 +64,13 @@ class HeightResolver:
                 raise self.source.error(path, 'Proportional fitting requires a finite positive factor', 'height_conflict')
             return target / total
 
-        roof = {k: resolver.resolve(v, context) for k, v in spec.roof.items()}
-        kind = roof.pop('type')
-        if kind not in ('flat', 'skillion', 'gabled', 'hipped'):
+        kind = resolver.resolve(spec.roof['type'], context)
+        if kind not in ROOF_TYPES:
             raise self.source.error(p + ('roof', 'type'), f'Unsupported roof {kind!r}', 'unsupported_roof')
+        closing_override = (kind.startswith('half-') and
+                            context.attributes.get('roof_closing_edge_index', -1) != -1)
+        roof = {k: resolver.resolve(v, context) for k, v in spec.roof.items()
+                if k != 'type' and not (k == 'closing_edge_index' and closing_override)}
         roof = RoofInputResolver().resolve(kind, roof, context.attributes)
         b, m = scalar('base_elevation'), scalar('min_elevation')
         if 'roof_height' not in spec.values and kind != 'flat':

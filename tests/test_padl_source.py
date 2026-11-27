@@ -66,7 +66,7 @@ class SourceTests(unittest.TestCase):
     def test_orphan_ambiguous_and_rejected_part_do_not_create_outline_volume(self):
         result, report = self.ways([
             (10, ring(), {'building': 'yes'}, None),
-            (11, ring(), {'building:part': 'yes', 'roof:shape': 'dome'}, None),
+            (11, ring(), {'building:part': 'yes', 'roof:shape': 'sawtooth'}, None),
             (12, ring(30), {'building:part': 'yes'}, None)])
         self.assertFalse(result)
         self.assertEqual({r['code'] for r in report.issues}, {'unsupported_roof', 'part_ownership'})

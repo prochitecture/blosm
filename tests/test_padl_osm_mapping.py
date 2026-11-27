@@ -12,6 +12,20 @@ spec.loader.exec_module(mapping)
 
 
 class OsmMappingTests(unittest.TestCase):
+    def test_radial_shapes_preserve_their_family(self):
+        for shape in ('pyramidal','onion','dome','half-pyramid','half-onion','half-dome'):
+            with self.subTest(shape=shape):
+                result=mapping.OsmFaceAttributeMapper().map({'roof:shape':shape,
+                    'roof:direction':'bad','roof:orientation':'bad','roof:height':'5'})
+                self.assertTrue(result.accepted)
+                self.assertEqual(result.attributes['roof_type'],shape)
+                self.assertEqual(result.attributes['roof_height'],5)
+                self.assertNotIn('roof_direction_mode',result.attributes)
+                self.assertEqual(result.issues,[])
+        result=mapping.OsmFaceAttributeMapper().map({'roof:shape':'apse_gabled'})
+        self.assertTrue(result.accepted)
+        self.assertEqual(result.attributes['roof_type'],'half-pyramid')
+
     def setUp(self):
         self.mapper = mapping.OsmFaceAttributeMapper()
 
@@ -120,7 +134,7 @@ class OsmMappingTests(unittest.TestCase):
         self.assertEqual(self.mapper.map({'roof:shape': 'flat', 'roof:height': 'invalid'}).issues, [])
 
     def test_unsupported_roof_is_not_silently_flat(self):
-        result = self.mapper.map({'roof:shape': 'dome'})
+        result = self.mapper.map({'roof:shape': 'sawtooth'})
         self.assertFalse(result.accepted)
         self.assertEqual(result.issues[0].code, 'unsupported_roof')
         self.assertNotIn('roof_type', result.attributes)
