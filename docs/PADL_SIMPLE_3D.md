@@ -16,6 +16,10 @@ does not contain the tree name. Rename/rebuild it and republish the catalog.
 Loading checks library bytes, recursive graph fingerprints and program identity;
 verified dependencies are reused across objects, service instances and reopen.
 Edited/conflicting assets are refused.
+Blender 5.3 adds `Preserve Normals` to Realize Instances nodes. The identity
+check treats an unlinked `False` value as the Blender 5.2 behavior, retaining
+the existing published fingerprints. A `True` value or connected input remains
+part of the fingerprint, so actual graph edits are still rejected.
 One import batch verifies the shared program once and reuses a temporary status
 reader across its building objects. The reader is removed when the batch ends;
 later imports/independent loads perform their own verification.

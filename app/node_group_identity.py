@@ -26,6 +26,18 @@ def properties(obj):
     return result
 
 
+def socket_records(node, sockets, *, inputs=False):
+    """Keep the 5.2 identity for the neutral socket added by Blender 5.3.
+
+    Preserve Normals=False, unlinked, is the old Realize Instances behavior.
+    A true value or any link remains part of the graph identity.
+    """
+    return [(s.identifier, s.bl_idname, scalar(getattr(s, 'default_value', None)))
+            for s in sockets if not (inputs and node.bl_idname == 'GeometryNodeRealizeInstances'
+                and s.identifier == 'Preserve Normals' and s.bl_idname == 'NodeSocketBool'
+                and s.default_value is False and not s.is_linked)]
+
+
 def graph_fingerprint(group, memo=None, active=None):
     """Include dependency graphs, constants, interface and dynamic item collections."""
     memo = {} if memo is None else memo
@@ -44,8 +56,7 @@ def graph_fingerprint(group, memo=None, active=None):
                 dynamic[prop.identifier] = [
                     (getattr(item, 'name', ''), properties(item)) for item in getattr(node, prop.identifier)]
         child = getattr(node, 'node_tree', None)
-        sockets = lambda seq: [(s.identifier, s.bl_idname, scalar(getattr(s, 'default_value', None))) for s in seq]
-        nodes.append((node.name, node.bl_idname, properties(node), sockets(node.inputs), sockets(node.outputs), dynamic,
+        nodes.append((node.name, node.bl_idname, properties(node), socket_records(node, node.inputs, inputs=True), socket_records(node, node.outputs), dynamic,
                       graph_fingerprint(child, memo, active) if child else None))
     record = {'nodes': nodes,
               'links': sorted((link.from_node.name, link.from_socket.identifier,
