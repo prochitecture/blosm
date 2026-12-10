@@ -24,10 +24,17 @@ whole view. Keep the roofs out of the comparison.
    disconnected buildings, such as a joined Blosm building import. The guide
    shows the **full original photo** and projects the evaluated mesh through
    the calibrated lens, including when the normal background is corrected.
-2. Click a cyan vertical mesh edge, then click the corresponding photographed
-   corner at any clear height. Prefer wall intersections to balconies, shadows,
-   windows and roof edges. The orange numbered squares show the photo marks.
-   The mouse wheel zooms around the pointer. Drag with the middle button to pan.
+2. Hover near a **blue ring**. The closest mesh corner turns **gold** and
+   thin cyan outlines trace its adjoining walls. Check that the walls belong
+   to the building you want. Click the gold edge to lock it. The other guides
+   disappear so you can click the photographed corner at any clear height.
+   Orange numbered squares mark your photo clicks. Green edges are matched.
+   Prefer wall intersections to balconies, shadows, windows and roof edges.
+
+   Rings mark a spaced selection of prominent edges. Hover also works along
+   visible verticals without rings. Use **Show all** to find another edge and
+   **Focus** to return to the quieter view. Zoom with the wheel for closely
+   spaced corners. Drag with the middle button to pan.
 3. Repeat across both sides of the view and at different distances. Pick the
    same edge again to replace its mark. **Back** or Backspace drops the last
    pick. Use at least two distinct buildings. Aim for six or more corners on
@@ -60,7 +67,11 @@ mesh invalidates a live preview. The viewport host handles undo and file changes
   a mesh with visible vertical edges. It approximates building identity by
   connected mesh component. Separate parts of one building can count as
   several components. Choose physically independent landmarks. Only the chosen
-  mesh participates in occlusion tests. Preparation builds a visibility tree
+  mesh participates in occlusion tests. Visibility is sampled at 24 positions
+  along each edge. Hidden runs split the guide into separate segments. Very
+  narrow occlusions and short visible slivers can be missed. Trees, vehicles
+  and other objects outside that mesh can still hide a corner in the photo.
+  Preparation builds a visibility tree
   synchronously, so very large meshes can briefly pause Blender.
 - The viewer never fits XY, propagates adjustments to neighboring cameras, or
   snaps automatically to a detected photo edge. Real photographs showed too

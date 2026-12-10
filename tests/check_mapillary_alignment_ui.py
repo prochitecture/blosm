@@ -15,8 +15,10 @@ sys.path.insert(0, str(ROOT.parent))
 sys.dont_write_bytecode = True
 parser = argparse.ArgumentParser()
 parser.add_argument('--artifacts', type=Path, required=True)
-folder = parser.parse_args(sys.argv[sys.argv.index('--')+1:]).artifacts
-out = folder/'ui'
+parser.add_argument('--output', default='ui')
+args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+folder = args.artifacts
+out = folder/args.output
 out.mkdir(exist_ok=True)
 bpy.context.preferences.filepaths.temporary_directory = str(out)
 bpy.context.preferences.filepaths.file_preview_type = 'NONE'
@@ -63,6 +65,40 @@ def click(view, xy):
     view.handle(ui.InputEvent('LEFTMOUSE','RELEASE', *xy))
 
 
+def visibility_check():
+    # A small wall halfway to a 12 m edge hides only its middle third.
+    wall = [(-1,5,2), (1,5,2), (1,5,4), (-1,5,4)]
+    tree = heading.BVHTree.FromPolygons(wall, [(0,1,2,3)])
+    eye = heading.Vector((0,0,0))
+    def spans(lo, hi):
+        return list(heading._visible_spans(tree, eye, np.array((0,10,lo)), np.array((0,10,hi))))
+    visible = spans(0,12)
+    check('occlusion splits one edge into visible runs',
+          len(visible)==2 and visible[0][1][2] <= 4 and visible[1][0][2] >= 8)
+    check('fully hidden edges excluded', not spans(5,7))
+    check('clear edges retain both endpoints',
+          np.allclose(spans(0,3), [[(0,10,0),(0,10,3)]]))
+
+
+def capture_guides(context, view, name):
+    """Verify actual rendered pixels as well as input state and GPU callbacks."""
+    path = out/(name+'.png')
+    bpy.ops.screen.screenshot(filepath=str(path))
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        w,h = image.size
+        pixels = np.empty(w*h*4, dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        rect, s = view.rect, view.session.frame.scale
+        x = round(context.region.x+rect.x*s)
+        y = round(context.region.y+rect.y*s)
+        crop = pixels.reshape(h,w,4)[y:y+round(rect.height*s),x:x+round(rect.width*s)]
+        # Compare the same crop in each state to catch invisible guide batches.
+        return np.count_nonzero(crop[:,:,2]-crop[:,:,0] > .55), np.count_nonzero(crop[:,:,0]-crop[:,:,2] > .70)
+    finally:
+        bpy.data.images.remove(image)
+
+
 def mark(view):
     marks = observations['marks']
     for row in marks:
@@ -83,6 +119,7 @@ def test(context):
     phase = state['phase']
     scene = context.scene
     if phase=='open':
+        visibility_check()
         window.event_simulate(type='ESC',value='PRESS')
         window.event_simulate(type='ESC',value='RELEASE')
         check('test copy opens in the saved camera view',
@@ -111,6 +148,48 @@ def test(context):
         # The two actual towers in the saved view disagree by several
         # degrees. Inspecting that proposal must not enable Apply.
         view = open_view()
+        state['view'] = view
+        state['phase'] = 'hints'
+    elif phase=='hints':
+        view = state['view']
+        print('Visible edges and hints', len(view.before), len(view.hints), flush=True)
+        check('spaced hints replace the wall of lines', 0 < len(view.hints) < len(view.before)
+              and not view.show_all and view.hover is None)
+        state['idle_colors'] = capture_guides(context, view, 'hints')
+        check('ring centers select their own edges',
+              all(view.candidate(view.pixel(*p))==k for k,p in view.hints.items()))
+        row = frames['3936857016421517']['marks'][4]
+        i = next(k for k in view.before if np.linalg.norm(np.subtract(view.edges[k][1], row['xy'])) < .005)
+        p = view.before[i][len(view.before[i])//2]
+        state['hover_xy'] = view.screen(p)
+        view.handle(ui.InputEvent('MOUSEMOVE', 'NOTHING', *state['hover_xy']))
+        check('hover identifies tower edge and its adjoining walls',
+              view.hover == i and view.outlines[i, False])
+        state['phase'] = 'hover'
+    elif phase=='hover':
+        view = state['view']
+        state['hover_colors'] = capture_guides(context, view, 'hover')
+        click(view, state['hover_xy'])
+        check('click locks hovered edge', view.selected is not None and view.selected == view.hover)
+        state['phase'] = 'locked'
+    elif phase=='locked':
+        view = state['view']
+        locked_blue, locked_gold = capture_guides(context, view, 'locked')
+        idle_blue, idle_gold = state['idle_colors']
+        hover_blue, hover_gold = state['hover_colors']
+        check('blue rings, wall outline and gold selection rendered',
+              hover_blue > idle_blue > locked_blue and min(locked_gold, hover_gold) > idle_gold)
+        view.back()
+        click(view, (view.display.rect.x+8,view.display.rect.y+8))
+        check('all edges available on demand', view.show_all)
+        click(view, (view.display.rect.x+8,view.display.rect.y+8))
+        check('focus mode restored', not view.show_all)
+        # A hidden hint remains reachable with the same hover and click path.
+        revealed = next(i for i,p in view.before.items() if i not in view.hints
+                        and view.candidate(p[len(p)//2]) == i)
+        xy = view.screen(view.before[revealed][len(view.before[revealed])//2])
+        view.handle(ui.InputEvent('MOUSEMOVE', 'NOTHING', *xy))
+        check('unmarked vertical reachable on hover', view.hover == revealed)
         for row in frames['3936857016421517']['marks']:
             xy = tuple(row['xy'])
             view.marks[xy] = heading.Mark(row['building'], row['corner'], xy, [row['clicks'][0]])
