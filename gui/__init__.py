@@ -23,6 +23,7 @@ from bpy.app.handlers import persistent
 from ..app.blender import app
 from ..defs import Keys
 from ..progressive import blender as progressiveImport
+from ..threed_tiles.attribution import BlosmImportAttribution, get_copyright
 
 _has3dRealistic = app.has(Keys.mode3dRealistic)
 
@@ -376,10 +377,10 @@ class BLOSM_PT_Copyright(bpy.types.Panel):
     
     @classmethod
     def poll(cls, context):
-        return context.scene.blosm.copyright
+        return bool(get_copyright(context.scene.blosm))
     
     def draw(self, context):
-        self.layout.label(text = context.scene.blosm.copyright)
+        self.layout.label(text = get_copyright(context.scene.blosm))
 
 
 class BLOSM_PT_Extent(bpy.types.Panel):
@@ -393,7 +394,8 @@ class BLOSM_PT_Extent(bpy.types.Panel):
         layout = self.layout
         addon = context.scene.blosm
         
-        if (addon.dataType == "osm" and addon.osmSource == "server") or\
+        file_extent = addon.osmSource == "file" and addon.coordinatesAsFilter
+        if (addon.dataType == "osm" and (addon.osmSource != "file" or file_extent)) or\
             (addon.dataType == "overlay" and not bpy.data.objects.get(addon.terrainObject)) or\
             addon.dataType == "terrain" or\
             addon.dataType in ("3d-tiles", "mapillary"):
@@ -421,8 +423,14 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             box.prop(addon, 'progressiveImport')
         row = box.row(align=True)
         row.prop(addon, "dataType", text="")
+        row.operator_context = 'INVOKE_DEFAULT'
         row.operator("blosm.import_data", text="import")
-        if progressiveImport.active is not None:
+        blocking_status = progressiveImport.blocking_status or getattr(
+            getattr(progressiveImport.active, 'adapter', None), 'blocking_status', None)
+        if blocking_status:
+            box.label(text=blocking_status)
+            box.label(text="Blender will respond when the import finishes.")
+        elif progressiveImport.active is not None:
             box.label(text=progressiveImport.active.status)
             box.operator('blosm.cancel_progressive', text='Cancel import', icon='CANCEL')
         from ..mapillary import photo
@@ -521,9 +529,11 @@ class BLOSM_PT_Settings(bpy.types.Panel):
         mode3dRealistic = _has3dRealistic and addon.mode == "3Drealistic"
         
         box = layout.box()
-        box.prop(addon, "osmSource", text="Import from")
+        box.label(text="Import from:")
+        box.column(align=True).prop(addon, "osmSource", expand=True)
         if addon.osmSource == "file":
             box.prop(addon, "osmFilepath", text="File")
+            box.prop(addon, "coordinatesAsFilter")
         
         layout.box().prop_search(addon, "terrainObject", context.scene, "objects")
             
@@ -680,13 +690,18 @@ class BLOSM_PT_Settings(bpy.types.Panel):
         
         box = layout.box()
         
-        box.row().prop(addon, "threedTilesSource", text="Source")
+        split = box.split(factor=0.35)
+        split.label(text="Source:")
+        split.prop(addon, "threedTilesSource", text='')
         
         if addon.threedTilesSource == "custom":
             box.label(text="Paste URL of root tile here:")
             box.prop(addon, "threedTilesUrl")
             box.prop(addon, "geometricError")
         else:
+            split = box.split(factor=0.35)
+            split.label(text="Access via:")
+            split.prop(addon, "google3dTilesAccessVia", text='')
             box.label(text="Level of details:")
             box.prop(addon, "lodOf3dTiles", text='')
         
@@ -800,17 +815,24 @@ class BlosmProperties(bpy.types.PropertyGroup):
     osmSource: bpy.props.EnumProperty(
         name = "Import OpenStreetMap from",
         items = (
-            ("server", "server", "remote server"),
-            ("file", "file", "file on the local disk")
+            ("server", "Database server", "Request the selected area from an OpenStreetMap database server", 0),
+            ("extracts", "Regional extracts", "Use cached regional files or download missing files from Geofabrik. Importing the selected area from regional extracts typically takes longer than using the database server, even with cached files.", 2),
+            ("file", "Local file", "Import an OSM XML or PBF file from disk", 1)
         ),
-        description = "From where to import OpenStreetMap data: remote server or a file on the local disk",
+        description = "Source of OpenStreetMap data",
         default = "server"
     )
     
+    coordinatesAsFilter: bpy.props.BoolProperty(
+        name = "Filter by coordinates",
+        description = "Import features intersecting the selected extent, keeping their complete geometry",
+        default = False
+    )
+
     osmFilepath: bpy.props.StringProperty(
         name = "OpenStreetMap file",
         subtype = 'FILE_PATH',
-        description = "Path to an OpenStreetMap file for import"
+        description = "Path to a local .osm or .osm.pbf file"
     )
     
     dataType: bpy.props.EnumProperty(
@@ -1084,6 +1106,16 @@ class BlosmProperties(bpy.types.PropertyGroup):
         default = "google"   
     )
     
+    google3dTilesAccessVia: bpy.props.EnumProperty(
+        name = "Access via",
+        items = (
+            ("google", "Google", "Access Google 3D Tiles directly using your Google 3D Tiles key"),
+            ("cesium_ion", "Cesium ion", "Import Google 3D Tiles using your Cesium ion access token")
+        ),
+        description = "Service used to access Google 3D Tiles",
+        default = "google"
+    )
+
     threedTilesUrl: bpy.props.StringProperty(
         name = '',
         description = "URL of the root tile"
@@ -1147,12 +1179,13 @@ class BlosmProperties(bpy.types.PropertyGroup):
         options = {'HIDDEN'}
     )
     
-    copyright: bpy.props.StringProperty(
-        name = "Copyright message",
-        description = "Copyright for the imported content",
-        default = ''
+    importAttributions: bpy.props.CollectionProperty(
+        type = BlosmImportAttribution,
+        name = "Import attributions",
+        description = "Copyright and provider credits associated with imported collections",
+        options = {'HIDDEN'}
     )
-    
+
     replaceMaterialsWith: bpy.props.EnumProperty(
         name = "Replace materials with",
         items = (
@@ -1336,6 +1369,7 @@ class BlosmProperties(bpy.types.PropertyGroup):
 
 
 _classes = (
+    BlosmImportAttribution,
     BLOSM_UL_DefaultLevels,
     BlosmDefaultLevelsEntry,
     BLOSM_OT_ReloadAssetPackageList,
@@ -1366,7 +1400,7 @@ def register():
 def unregister():
     if bpy.app.timers.is_registered(_onRegister280):
         bpy.app.timers.unregister(_onRegister280)
-    for c in _classes:
-        bpy.utils.unregister_class(c)
     del bpy.types.Scene.blosm
+    for c in reversed(_classes):
+        bpy.utils.unregister_class(c)
     bpy.app.handlers.load_post.remove(_onFileLoaded)

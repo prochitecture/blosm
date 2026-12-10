@@ -184,6 +184,8 @@ class BlenderApp(BaseApp):
             return self.validateAssetsDirContent(context, settings=settings, preferences=prefs)
 
     def initOsm(self, op, context, defer_download=False, settings=None, preferences=None):
+        # Empty extents and cancellations can reach cleanup before setTerrain.
+        self.terrain = None
         super().initOsm()
 
         addonName = self.addonName
@@ -211,7 +213,7 @@ class BlenderApp(BaseApp):
         
         if addon.osmSource == "server" and not defer_download:
             self.downloadOsmFile(osmDir, self.minLon, self.minLat, self.maxLon, self.maxLat)
-        elif addon.osmSource != "server":
+        elif addon.osmSource == "file":
             self.osmFilepath = os.path.realpath(bpy.path.abspath(self.osmFilepath))
 
         # dealing with export to the popular 3D formats
@@ -359,6 +361,13 @@ class BlenderApp(BaseApp):
             raise Exception("Enable Blender's built-in glTF addon. It's used by the Blosm addon.")
         
         if addon.threedTilesSource == "google":
+            if addon.google3dTilesAccessVia == 'cesium_ion':
+                preferences = context.preferences.addons.get(addonName)
+                token = preferences.preferences.cesiumIonAccessToken.strip() if preferences else ''
+                if not token:
+                    raise Exception("A Cesium ion access token is not set in the addon preferences")
+                manager.setToken(token)
+                return
             prefs = bpy.context.preferences.addons
             if addonName in prefs:
                 googleMapsApiKey = prefs[addonName].preferences.googleMapsApiKey

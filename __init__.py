@@ -78,13 +78,18 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     )
     
     googleMapsApiKey: bpy.props.StringProperty(
-        name = "Google 3D Tiles Key",
+        name = "Google 3D Tiles key",
         description = "A string token (API Key) to access 3D Tiles by Google"
     )
 
     mapillaryAccessToken: bpy.props.StringProperty(
         name="Mapillary client access token", subtype='PASSWORD',
         description="Client access token from your Mapillary developer account; used only for API requests"
+    )
+
+    cesiumIonAccessToken: bpy.props.StringProperty(
+        name = "Cesium ion access token",
+        description = "Cesium ion token with assets:read permission for Google Photorealistic 3D Tiles"
     )
     
     osmServer: bpy.props.EnumProperty(
@@ -118,7 +123,7 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
         if self.screenType == "ape":
             self.drawApe(context)
         else:
-            layout.label(text="Data directory (empty uses Blender's extension storage):")
+            layout.label(text="Data directory for downloaded files:")
             layout.prop(self, "dataDir")
             
             if blenderApp.app.isPro:
@@ -126,22 +131,29 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
                 layout.prop(self, "assetsDir")
             
             layout.separator()
-            layout.label(text="Paste one or more access tokens to get satellite imagery:")
-            
-            split = layout.split(factor=0.9)
-            split.prop(self, "arcgisAccessToken")
-            split.operator("blosm.get_arcgis_token", text="Get it!")
-            
-            split = layout.split(factor=0.9)
-            split.prop(self, "mapboxAccessToken")
-            split.operator("blosm.get_mapbox_token", text="Get it!")
-            
-            split = layout.split(factor=0.9)
+            credentials = layout.box()
+            credentials.box().label(text="Access tokens and keys")
+            credentials.label(text="3D Tiles:")
+
+            split = credentials.split(factor=0.9)
             split.prop(self, "googleMapsApiKey")
             split.operator("blosm.get_google_maps_api_key", text="Get it!")
 
-            layout.prop(self, "mapillaryAccessToken")
+            split = credentials.split(factor=0.9)
+            split.prop(self, "cesiumIonAccessToken")
+            split.operator("blosm.get_cesium_ion_token", text="Get it!")
+
+            credentials.label(text="Overlays:")
             
+            split = credentials.split(factor=0.9)
+            split.prop(self, "arcgisAccessToken")
+            split.operator("blosm.get_arcgis_token", text="Get it!")
+            
+            split = credentials.split(factor=0.9)
+            split.prop(self, "mapboxAccessToken")
+            split.operator("blosm.get_mapbox_token", text="Get it!")
+            
+            layout.prop(self, "mapillaryAccessToken")
             layout.separator()
             layout.box().label(text="Advanced settings:")
             # Extensions might come later
@@ -196,6 +208,20 @@ class BLOSM_OT_GetGoogleMapsApiKey(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class BLOSM_OT_GetCesiumIonToken(bpy.types.Operator):
+    bl_idname = "blosm.get_cesium_ion_token"
+    bl_label = ""
+    bl_description = "Get Cesium ion access token"
+    bl_options = {'INTERNAL'}
+
+    url = "https://ion.cesium.com/tokens"
+
+    def execute(self, context):
+        import webbrowser
+        webbrowser.open_new_tab(self.url)
+        return {'FINISHED'}
+
+
 class BLOSM_OT_GetProVersion(bpy.types.Operator):
     bl_idname = "blosm.get_pro_version"
     bl_label = ""
@@ -237,6 +263,47 @@ class BLOSM_OT_ImportData(bpy.types.Operator):
     def poll(cls, context):
         return not progressiveImport.is_busy()
 
+    def invoke(self, context, event):
+        settings = context.scene.blosm
+        if (settings.dataType != 'osm' or settings.osmSource not in ('file', 'extracts') or
+                settings.progressiveImport or settings.commandLineMode or bpy.app.background):
+            return self.execute(context)
+        self._defer_osm = True
+        return self.execute(context)
+
+    def wait_for_osm_redraw(self, context, session):
+        self._pending_osm = session
+        self._timer = context.window_manager.event_timer_add(0.15, window=context.window)
+        context.window_manager.modal_handler_add(self)
+        source = 'local file' if session.settings['osmSource'] == 'file' else 'regional extracts'
+        progressiveImport.blocking_status = f'Importing OSM from {source}...'
+        progressiveImport.redraw()
+        return {'RUNNING_MODAL'}
+
+    def modal(self, context, event):
+        if event.type == 'ESC':
+            self.cancel(context)
+            return {'CANCELLED'}
+        if event.type == 'TIMER' and self._timer.time_duration >= self._timer.time_step:
+            from .app.osm_import import run_osm_session
+            session = self._pending_osm
+            self._end_redraw_wait(context)
+            return run_osm_session(self, context, session)
+        return {'RUNNING_MODAL'}
+
+    def cancel(self, context):
+        session = self._pending_osm
+        self._end_redraw_wait(context)
+        session.cancel()
+        session.finish(silent=True)
+
+    def _end_redraw_wait(self, context):
+        self._pending_osm = None
+        self._defer_osm = False
+        context.window_manager.event_timer_remove(self._timer)
+        progressiveImport.blocking_status = None
+        progressiveImport.redraw()
+
     def execute(self, context):
         if progressiveImport.is_busy():
             self.report({'WARNING'}, 'A Blosm import is already running')
@@ -275,7 +342,7 @@ class BLOSM_OT_ImportData(bpy.types.Operator):
     
     def importOsm(self, context):
         from .app.osm_import import import_osm
-        return import_osm(self, context)
+        return import_osm(self, context, defer_redraw=getattr(self, "_defer_osm", False))
 
     def getCenterLatLon(self, context):
         a = blenderApp.app
@@ -415,6 +482,9 @@ class BLOSM_OT_ImportData(bpy.types.Operator):
         
         addon = context.scene.blosm
         google3dTiles = addon.threedTilesSource == "google"
+        viaIon = google3dTiles and addon.google3dTilesAccessVia == 'cesium_ion'
+        if viaIon:
+            from .threed_tiles.ion_access import CesiumIonManager
         progressive = addon.progressiveImport and not addon.commandLineMode
         if progressive:
             if bpy.app.background or context.window is None:
@@ -444,7 +514,7 @@ class BLOSM_OT_ImportData(bpy.types.Operator):
             addon.instanceName,
             report=(lambda levels, message: progressiveImport.notify(next(iter(levels)), message)) if progressive else self.report
         )
-        manager = BaseManager(
+        manager = (CesiumIonManager if viaIon else BaseManager)(
             "https://tile.googleapis.com/v1/3dtiles/root.json" if google3dTiles else addon.threedTilesUrl,
             renderer
         )
@@ -653,6 +723,7 @@ _classes = (
     BLOSM_OT_GetArcgisToken,
     BLOSM_OT_GetMapboxToken,
     BLOSM_OT_GetGoogleMapsApiKey,
+    BLOSM_OT_GetCesiumIonToken,
     BLOSM_OT_GetProVersion,
     #BLOSM_OT_LoadExtensions,
     BLOSM_OT_ImportData,

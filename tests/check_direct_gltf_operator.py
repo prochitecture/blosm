@@ -22,6 +22,7 @@ args = parser.parse_args(sys.argv[sys.argv.index("--")+1:])
 args.artifacts.mkdir(parents=True, exist_ok=True)
 existing_json_files = set(args.artifacts.rglob("*.json"))
 package = PACKAGE
+attribution = importlib.import_module(package + '.threed_tiles.attribution')
 addon_utils.enable(package, default_set=True)
 try:
     assert package in bpy.context.preferences.addons
@@ -86,7 +87,7 @@ try:
     meshes = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
     assert len(meshes) == 2
     assert all(len(obj.data.vertices) == 3 and len(obj.data.polygons) == 1 for obj in meshes)
-    assert "City of Test" in settings.copyright and "Café Example" in settings.copyright
+    assert "City of Test" in attribution.get_copyright(settings) and "Café Example" in attribution.get_copyright(settings)
     assert requested == expected_requests
     assert forwarded == [(["WARNING"], "fixture glTF warning")] * 2
     successful_reports = list(forwarded)
@@ -132,14 +133,15 @@ try:
     assert requested == expected_requests
     partial_import_reports = list(ui_reports)
 
-    # Reproduce the unsupported Gaussian splatting case: all 18 GLBs fail
+    # Use a synthetic required extension so all 18 GLBs fail
     # validation, but only the final aggregate ERROR reaches the UI.
     reset_scene()
     requested.clear()
     tile_errors.clear()
     ui_reports.clear()
-    doc["extensionsUsed"] = ["KHR_gaussian_splatting"]
-    doc["extensionsRequired"] = ["KHR_gaussian_splatting"]
+    unsupported_extension = "BLOSM_TEST_unsupported_extension"
+    doc["extensionsUsed"] = [unsupported_extension]
+    doc["extensionsRequired"] = [unsupported_extension]
     unsupported_glb = make_glb(doc, binary)
     tileset["root"]["children"] = [
         {"geometricError": 0, "boundingVolume": bounds,
@@ -157,11 +159,11 @@ try:
         try:
             bpy.ops.blosm.import_data()
         except RuntimeError as exc:
-            assert summary in str(exc) and "KHR_gaussian_splatting" not in str(exc)
+            assert summary in str(exc) and unsupported_extension not in str(exc)
         else:
             raise AssertionError("Expected Blosm's aggregate error when all tiles fail")
     assert len(tile_errors) == 18
-    assert all("Extension KHR_gaussian_splatting is not available" in message
+    assert all(f"Extension {unsupported_extension} is not available" in message
                for message, uri in tile_errors)
     assert ui_reports == [(["ERROR"], summary)]
     assert forwarded == []
@@ -182,7 +184,7 @@ try:
               "failed_tile_reports": forwarded, "continued_after_tile_error": True,
               "partial_import_reports": partial_import_reports,
               "all_failed_reports": ui_reports, "failed_tiles": len(tile_errors),
-              "copyright": settings.copyright}
+              "copyright": attribution.get_copyright(settings)}
     (args.artifacts / "operator_check.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print("BLOSM_OPERATOR_CHECK", json.dumps(report))
 finally:

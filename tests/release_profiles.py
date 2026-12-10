@@ -4,7 +4,8 @@ import tomllib
 import zipfile
 
 NEW = {
-    'osm_progressive': 'check_osm_progressive.py',
+    'osm_progressive': 'check_osm_progressive.py', 'osm_pbf': 'check_osm_pbf.py',
+    'osm_regional': 'check_osm_regional.py',
     'osm': 'check_release_osm.py', 'gpx': 'check_release_gpx.py',
     'geometry_nodes': 'check_release_geometry_nodes.py', 'buildify': 'check_release_buildify.py',
     'terrain': 'check_release_terrain.py', 'overlay': 'check_release_overlay.py',
@@ -14,18 +15,26 @@ NEW = {
     'base': 'check_release_base.py', 'pro': 'check_release_pro.py',
 }
 EXISTING = {
+    'tile_transforms': ('check_tile_transforms.py', 'results.json'),
     'osm_progressive_ui': ('check_osm_progressive_ui.py', 'osm_ui_checks.json'),
     'direct': ('check_direct_gltf_import.py', 'correctness.json'),
     'operator': ('check_direct_gltf_operator.py', 'operator_check.json'),
     'progressive': ('check_progressive_import.py', 'checks.json'),
     'concurrent': ('check_concurrent_tiles.py', 'concurrent_checks.json'),
+    'cesium_ion': ('check_cesium_ion.py', 'results.json'),
+    'attribution': ('check_attribution.py', 'results.json'),
     'ui': ('check_progressive_ui.py', 'ui_checks.json'),
+    'cesium_ion_ui': ('check_cesium_ion_ui.py', 'results.json'),
+    'attribution_ui': ('check_attribution_ui.py', 'results.json'),
 }
 CORE = ['preflight', 'standalone', 'direct', 'operator', 'progressive', 'concurrent', 'osm_progressive',
-        'osm', 'roofs', 'gpx', 'geometry_nodes', 'buildify', 'terrain', 'overlay',
+        'cesium_ion', 'attribution', 'tile_transforms',
+        'osm', 'osm_pbf', 'osm_regional', 'roofs', 'gpx', 'geometry_nodes', 'buildify', 'terrain', 'overlay',
         'validation', 'baking', 'export', 'pml']
 PRO_ONLY = frozenset(('baking', 'export', 'pml'))
-SUITES = tuple(CORE + ['package', 'base', 'pro', 'ui', 'osm_progressive_ui'])
+GUI_SUITES = ('ui', 'osm_progressive_ui', 'cesium_ion_ui', 'attribution_ui')
+RELEASE_UI_SUITES = ('ui', 'cesium_ion_ui', 'attribution_ui')
+SUITES = tuple(CORE + ['package', 'base', 'pro', *GUI_SUITES])
 
 # Feature boundaries, not a second copy of the builder's exact file inventory.
 # Shared properties/APE utilities remain valid in Base. Imagery and GN are common.

@@ -13,8 +13,9 @@ import time
 sys.dont_write_bytecode = True
 from release_support import REPO, DEFAULT_ARTIFACTS, catalog, osm_path, real_fixture
 from release_process import owned_process
+from release_target import FIXTURE_ROOT
 
-from release_profiles import NEW, EXISTING, CORE, SUITES, select_suites, inspect_candidate
+from release_profiles import NEW, EXISTING, CORE, SUITES, GUI_SUITES, select_suites, inspect_candidate
 
 
 def main():
@@ -28,7 +29,7 @@ def main():
     parser.add_argument('--artifacts', type=Path,
                         default=DEFAULT_ARTIFACTS / datetime.now().strftime('%Y%m%d_%H%M%S'))
     parser.add_argument('--osm-root', type=Path, default=REPO.parent / 'osm_extracts')
-    parser.add_argument('--fixture-root', type=Path, default=DEFAULT_ARTIFACTS / 'fixtures')
+    parser.add_argument('--fixture-root', type=Path, default=FIXTURE_ROOT)
     parser.add_argument('--assets', type=Path, help='Pro asset directory (required for export suite)')
     parser.add_argument('--candidate-zip', type=Path, help='Candidate extension ZIP (required for Base/Pro profiles)')
     parser.add_argument('--helsinki', type=Path, help='Optional downloaded real tile fixtures')
@@ -103,7 +104,7 @@ def main():
             if name == 'preflight':
                 for entry in catalog(args.extended):
                     osm_path(args, entry)
-                for kind in ('gpx', 'gn2d'):
+                for kind in ('gpx', 'gn2d', 'andorra'):
                     real_fixture(args, kind)
                 row['status'] = 'passed'
             else:
@@ -116,7 +117,7 @@ def main():
                         extra += ['--candidate-zip', str(args.candidate_zip)]
                     if args.extended:
                         extra.append('--extended')
-                if args.helsinki and name in ('direct', 'progressive', 'concurrent'):
+                if args.helsinki and name in ('direct', 'progressive', 'concurrent', 'tile_transforms'):
                     if len(list(args.helsinki.glob('*.b3dm'))) < 3:
                         raise FileNotFoundError('Helsinki fixture must contain at least three B3DM files')
                     extra += ['--helsinki', str(args.helsinki)]
@@ -130,8 +131,8 @@ def main():
                     if name == 'standalone':
                         command = [str(args.python), '-B']
                     else:
-                        command = [str(args.blender)] + ([] if name in ('ui', 'osm_progressive_ui') else ['--background'])
-                        if name in ('concurrent', 'ui', 'overlay'):
+                        command = [str(args.blender)] + ([] if name in GUI_SUITES else ['--background'])
+                        if name in ('concurrent', 'ui', 'overlay', 'cesium_ion_ui'):
                             # Blender's extension policy governs localhost and
                             # the mocked imagery download path as well.
                             command.append('--online-mode')
