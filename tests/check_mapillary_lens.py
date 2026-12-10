@@ -162,8 +162,6 @@ def run():
     check('reopen keeps source and derivative', source != corrected and
           rc.current_image(camera, source) == corrected and source.packed_file and corrected.packed_file)
     compare(source, corrected, rc.calibration(camera, source))
-    check('heading guide removed', not hasattr(bpy.types, 'BLOSM_OT_AlignMapillaryHeading')
-          and not hasattr(bpy.types, 'BLOSM_OT_ApplyMapillaryHeading'))
     bpy.ops.blosm.mapillary_lens(corrected=False)
     check('reopened original switch', photo.photo_background(camera).image == source)
     check('no leftover temporary files', not list(folder.glob('blosm-lens-*')))

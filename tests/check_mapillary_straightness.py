@@ -1,7 +1,6 @@
 """Independent Berlin plumb-line test on traced edges of three street lamps.
 
-Run after export_mapillary_alignment.py with Python, NumPy and Pillow. The
-lamp shafts are deliberately independent of the wall and map annotations.
+Use the three original 2048 x 1536 previews named by image ID.
 """
 import argparse
 import json
@@ -27,12 +26,14 @@ def error(points):
 
 
 def measure(folder):
-    cameras = json.loads((folder/'geometry.json').read_text(encoding='utf-8'))['cameras']
+    # These three previews share the same recorded perspective calibration.
+    lens = Perspective(2048, 1536, .49763514819637, -.20213032069833, .034020937235181)
     results = {}
     for identity, (start, end, l0, l1, r0, r1) in SHAFTS.items():
-        camera = cameras[identity]
-        lens = Perspective(*camera['size'], *camera['params'])
-        light = np.asarray(Image.open(folder/camera['image']).convert('L'), dtype=float)
+        with Image.open(folder/(identity+'.jpg')) as image:
+            if image.size != (lens.width, lens.height):
+                raise ValueError('Unexpected preview size')
+            light = np.asarray(image.convert('L'), dtype=float)
         shafts = []
         for left, right, sign in ((l0, l1, 1), (r0, r1, -1)):
             points = []

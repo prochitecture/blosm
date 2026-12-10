@@ -180,7 +180,7 @@ image. Use the separate panorama action for an interactive 360-degree view.
 The flat-photo action does not correct fisheye distortion.
 
 For calibrated perspective photos, compare **Original** with **Lens corrected**
-in the same panel. See [Photo alignment](Alignment.md) for the
+in the same panel. See [Lens correction](LensCorrection.md) for the
 controls, measured results, limitations and test instructions.
 
 Downloads are capped at 32 MiB, decoded images at 8 MiPixels and each side at
