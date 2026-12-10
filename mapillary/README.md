@@ -178,6 +178,13 @@ capture's Graph EXIF tag is not reapplied to an already upright preview. Flat
 panorama previews from this flat-photo action show the complete equirectangular
 image. Use the separate panorama action for an interactive 360-degree view.
 The flat-photo action does not correct fisheye distortion.
+
+For calibrated perspective photos, compare **Original** with **Lens corrected**
+in the same panel. **Align heading…** opens a guided, reversible preview for
+cameras with a computed rotation. It uses vertical building corners so approximate
+roof heights do not affect the fit. See [Photo alignment](Alignment.md) for the
+controls, measured results, limitations and test instructions.
+
 Downloads are capped at 32 MiB, decoded images at 8 MiPixels and each side at
 8192 pixels. Native image decoding/packing and optional pixel rotation run on
 Blender's main thread and can cause a short pause despite asynchronous HTTP.
@@ -449,11 +456,12 @@ Missing/invalid/out-of-range intrinsics retain a marked 50 mm / 36x24 mm proxy.
 The scene render aspect is preserved; a later rendering feature must use stored
 upright dimensions for the intended perspective aspect.
 
-Radial distortion parameters are preserved but not applied by Blender's native
-perspective camera. Fisheye/unknown types use marked perspective proxies.
+The native perspective camera remains a pinhole model. The optional corrected
+viewer uses the saved radial parameters to resample the background photo.
+Fisheye/unknown types use marked perspective proxies.
 Spherical/equirectangular types create a PANO/EQUIRECTANGULAR camera where
 supported; renderer/viewport behavior varies. Pose representation does not imply
-an accurate optical projection or a completed photograph viewer.
+an accurate optical projection for these models.
 
 ## Shared-core additions
 

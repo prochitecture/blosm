@@ -65,6 +65,7 @@ def cached_image(image_id):
     image_id = identifier(image_id)
     for image in bpy.data.images:
         if (image.get('mapillary_photo_source') == 'Mapillary'
+                and not image.get('mapillary_rectification')
                 and image.get('mapillary_image_id') == image_id
                 and (image.has_data or image.packed_file is not None)
                 and min(image.size) > 0):
@@ -80,6 +81,17 @@ def view_area(context):
     return None
 
 
+def photo_background(obj):
+    return next((bg for bg in obj.data.background_images
+                 if bg.image and bg.image.get('mapillary_photo_source') == 'Mapillary'), None)
+
+
+def private_camera_data(obj):
+    # Camera background slots are shared by all objects using this datablock.
+    if obj.data.users-int(obj.data.use_fake_user) > 1:
+        obj.data = obj.data.copy()
+
+
 def show_photo(context, obj, image, area=None):
     """Set the requested render camera and fill its frame without stretching."""
     area = area or view_area(context)
@@ -90,13 +102,11 @@ def show_photo(context, obj, image, area=None):
     width, height = image.size
     if not width or not height:
         raise RuntimeError('The Mapillary photo has no image data')
-    # Backgrounds are camera-data settings. Copy shared data so a second camera
-    # using the same datablock does not acquire this camera's photograph.
-    if obj.data.users-int(obj.data.use_fake_user) > 1:
-        obj.data = obj.data.copy()
+    from .rectification import current_image
+    image = current_image(obj, image)
+    private_camera_data(obj)
     camera = obj.data
-    background = next((bg for bg in camera.background_images
-                       if bg.image and bg.image.get('mapillary_photo_source') == 'Mapillary'),None)
+    background = photo_background(obj)
     if background is None:
         background = camera.background_images.new()
     background.alpha = opacity(context.scene)
@@ -354,6 +364,10 @@ class BLOSM_OT_CancelMapillaryPhoto(bpy.types.Operator):
 
 
 def register():
+    from . import heading
+    heading.register()
+    from .rectification import BLOSM_OT_MapillaryLens
+    bpy.utils.register_class(BLOSM_OT_MapillaryLens)
     bpy.utils.register_class(BLOSM_OT_ViewMapillaryPhoto)
     bpy.utils.register_class(BLOSM_OT_CancelMapillaryPhoto)
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
@@ -361,9 +375,13 @@ def register():
 
 
 def unregister():
+    from . import heading
+    heading.unregister()
+    from .rectification import BLOSM_OT_MapillaryLens
     clear_pending()
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
         if clear_pending in handlers:
             handlers.remove(clear_pending)
     bpy.utils.unregister_class(BLOSM_OT_CancelMapillaryPhoto)
     bpy.utils.unregister_class(BLOSM_OT_ViewMapillaryPhoto)
+    bpy.utils.unregister_class(BLOSM_OT_MapillaryLens)

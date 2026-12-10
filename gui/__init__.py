@@ -461,6 +461,9 @@ class BLOSM_PT_Extent(bpy.types.Panel):
                 image = background.image
                 photo_box = layout.box()
                 photo_box.prop(context.scene.blosm,'mapillaryPhotoOpacity',text='Photo opacity',slider=True)
+                if camera == viewed and image.get('mapillary_image_id') == viewed.get('mapillary_image_id'):
+                    from ..mapillary import rectification
+                    rectification.draw(photo_box, viewed, image)
                 creator = image.get('mapillary_creator','')
                 if creator:
                     photo_box.label(text='Photo by '+creator)
