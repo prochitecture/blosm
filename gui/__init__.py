@@ -432,7 +432,8 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             box.label(text="Blender will respond when the import finishes.")
         elif progressiveImport.active is not None:
             box.label(text=progressiveImport.active.status)
-            box.operator('blosm.cancel_progressive', text='Cancel import', icon='CANCEL')
+            cancel_label = getattr(progressiveImport.active.adapter, 'cancel_label', 'Cancel import')
+            box.operator('blosm.cancel_progressive', text=cancel_label, icon='CANCEL')
         from ..mapillary import photo
         from ..mapillary import filters
         filters.draw(layout, context)

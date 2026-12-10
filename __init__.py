@@ -40,6 +40,11 @@ from .defs import Keys
 from .progressive import blender as progressiveImport
 from .downloads.access import OnlineAccessError
 
+# Visibility analysis can be omitted from an add-on distribution.
+_visibility = None
+if os.path.isfile(os.path.join(os.path.dirname(__file__), "visibility", "__init__.py")):
+    from . import visibility as _visibility
+
 
 class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     bl_idname = __package__
@@ -741,6 +746,8 @@ def register():
     for c in _classes:
         bpy.utils.register_class(c)
     gui.register()
+    if _visibility:
+        _visibility.register()
     ape.register()
     if blenderApp.app.has(Keys.mode3dRealistic):
         from .import realistic
@@ -761,6 +768,8 @@ def unregister():
     from .mapillary import panorama
     panorama.unregister()
     progressiveImport.unregister()
+    if _visibility:
+        _visibility.unregister()
     from .mapillary import photo
     photo.unregister()
     from .mapillary import filters
