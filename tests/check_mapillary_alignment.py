@@ -26,7 +26,6 @@ addon = importlib.import_module(ROOT.name)
 addon.register()
 photo = importlib.import_module(ROOT.name+'.mapillary.photo')
 rc = importlib.import_module(ROOT.name+'.mapillary.rectification')
-from mathutils import Quaternion
 report = dict(version=bpy.app.version_string, checks=[])
 
 
@@ -163,25 +162,8 @@ def run():
     check('reopen keeps source and derivative', source != corrected and
           rc.current_image(camera, source) == corrected and source.packed_file and corrected.packed_file)
     compare(source, corrected, rc.calibration(camera, source))
-    rotation = list(camera.rotation_quaternion)
     check('heading guide removed', not hasattr(bpy.types, 'BLOSM_OT_AlignMapillaryHeading')
           and not hasattr(bpy.types, 'BLOSM_OT_ApplyMapillaryHeading'))
-    check('ordinary camera has no reset', not bpy.ops.blosm.reset_mapillary_heading.poll())
-    camera.rotation_quaternion = Quaternion((0,0,1), np.radians(1.)) @ camera.rotation_quaternion
-    camera['mapillary_heading_alignment'] = json.dumps(dict(
-        version=1, image=identity, before=rotation, after=list(camera.rotation_quaternion),
-        location=list(camera.location), yaw_degrees=1.))
-    save('reset_test.blend')
-    bpy.ops.wm.open_mainfile(filepath=str(folder/'reset_test.blend'), load_ui=False)
-    camera = bpy.context.scene.camera
-    bpy.context.view_layer.objects.active = camera
-    source = photo.cached_image(identity)
-    after = camera.rotation_quaternion.copy()
-    camera.rotation_quaternion.x += .02
-    check('manual rotation protected', bpy.ops.blosm.reset_mapillary_heading()=={'CANCELLED'})
-    camera.rotation_quaternion = after
-    assert bpy.ops.blosm.reset_mapillary_heading()=={'FINISHED'}
-    check('heading reset after reopen', list(camera.rotation_quaternion) == rotation)
     bpy.ops.blosm.mapillary_lens(corrected=False)
     check('reopened original switch', photo.photo_background(camera).image == source)
     check('no leftover temporary files', not list(folder.glob('blosm-lens-*')))

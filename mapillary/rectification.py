@@ -245,9 +245,6 @@ class BLOSM_OT_MapillaryLens(bpy.types.Operator):
 
 
 def draw(layout, obj, image):
-    from .legacy_rotation import RECORD
-    if RECORD in obj:
-        layout.operator('blosm.reset_mapillary_heading', icon='LOOP_BACK')
     if obj.get('mapillary_camera_model') != 'perspective':
         return
     corrected = bool(image.get('mapillary_rectification'))

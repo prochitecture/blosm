@@ -14,13 +14,6 @@ describes valid pixels in the output frame. Even a fully filled frame can omit
 parts of the source. Return to **Original** to see the full photo. The operation
 does not move the camera, edit the source photo or modify any building.
 
-## Restoring cameras from older files
-
-Previously adjusted cameras keep their saved rotation. Select the camera and
-open its Mapillary photo. **Reset alignment** appears only for cameras with
-a saved correction. It restores the original rotation and supports Undo.
-Blosm refuses to overwrite subsequent manual transform edits.
-
 ## Scope and cost
 
 - Lens correction requires an upright, unmodified, packed perspective preview with
