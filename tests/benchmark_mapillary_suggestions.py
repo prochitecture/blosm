@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mapillary.alignment import bearing, predicted_x
+from mapillary_fit import bearing, predicted_x
 from mapillary.perspective import Perspective
 
 

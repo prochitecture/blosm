@@ -14,69 +14,21 @@ describes valid pixels in the output frame. Even a fully filled frame can omit
 parts of the source. Return to **Original** to see the full photo. The operation
 does not move the camera, edit the source photo or modify any building.
 
-## Adjust heading manually
+## Restoring cameras from older files
 
-Use this only when several independent buildings suggest a similar horizontal
-offset. A discrepancy confined to one building is a poor basis for moving the
-whole view. Keep the roofs out of the comparison.
-
-1. Click **Align heading…**. Choose one building mesh containing several
-   disconnected buildings, such as a joined Blosm building import. The guide
-   shows the **full original photo** and projects the evaluated mesh through
-   the calibrated lens, including when the normal background is corrected.
-2. Hover near a **blue ring**. The closest mesh corner turns **gold** and
-   thin cyan outlines trace its adjoining walls. Check that the walls belong
-   to the building you want. Click the gold edge to lock it. The other guides
-   disappear so you can click the photographed corner at any clear height.
-   Orange numbered squares mark your photo clicks. Green edges are matched.
-   Prefer wall intersections to balconies, shadows, windows and roof edges.
-
-   Rings mark a spaced selection of prominent edges. Hover also works along
-   visible verticals without rings. Use **Show all** to find another edge and
-   **Focus** to return to the quieter view. Zoom with the wheel for closely
-   spaced corners. Drag with the middle button to pan.
-3. Repeat across both sides of the view and at different distances. Pick the
-   same edge again to replace its mark. **Back** or Backspace drops the last
-   pick. Use at least two distinct buildings. Aim for six or more corners on
-   four or more buildings. Smaller sets are labelled exploratory.
-4. Toggle **Preview** and **Before**. Check unmarked buildings too. The displayed
-   median gap in source pixels describes your marks only. XY displacement is
-   always zero. Positive yaw turns counterclockwise about world +Z.
-5. **Apply** commits a single undoable rotation to this camera. It requires a
-   preview, a lower median gap and a stable fit. **Cancel** or Esc discards the
-   preview. **Reset alignment** restores the exact rotation recorded before
-   applying. Reset first to try another fit. Later manual transform edits block
-   reset to protect them.
-
-Only the heading changes. Camera position, height above terrain, tilt, roll,
-intrinsics, locks, imported metadata and mesh coordinates remain intact. The
-separate `mapillary_heading_alignment` record stores the baseline matrix,
-location, before/after quaternions, image ID and yaw. Changing the camera or
-mesh invalidates a live preview. The viewport host handles undo and file changes.
+Previously adjusted cameras keep their saved rotation. Select the camera and
+open its Mapillary photo. **Reset alignment** appears only for cameras with
+a saved correction. It restores the original rotation and supports Undo.
+Blosm refuses to overwrite subsequent manual transform edits.
 
 ## Scope and cost
 
-- Both tools require an upright, unmodified, packed perspective preview with
+- Lens correction requires an upright, unmodified, packed perspective preview with
   known orientation, matching aspect and usable calibration. Mirrored or
   assumed EXIF, manual lens/shift edits and mismatched aspect are unsupported.
   Zero radial coefficients need no resampling. Fisheye and panorama viewing
   are unchanged. A matching aspect alone cannot detect a same-aspect crop or
   an already corrected source. Compare the views before choosing.
-- Guided heading requires a computed rotation, an editable quaternion camera
-  without parenting, animation, constraints or nonstandard transforms, and
-  a mesh with visible vertical edges. It approximates building identity by
-  connected mesh component. Separate parts of one building can count as
-  several components. Choose physically independent landmarks. Only the chosen
-  mesh participates in occlusion tests. Visibility is sampled at 24 positions
-  along each edge. Hidden runs split the guide into separate segments. Very
-  narrow occlusions and short visible slivers can be missed. Trees, vehicles
-  and other objects outside that mesh can still hide a corner in the photo.
-  Preparation builds a visibility tree
-  synchronously, so very large meshes can briefly pause Blender.
-- The viewer never fits XY, propagates adjustments to neighboring cameras, or
-  snaps automatically to a detected photo edge. Real photographs showed too
-  little evidence for these operations. A closer overlay establishes agreement
-  with the map. Absolute positional accuracy requires independent control.
 - The normal import does no additional photo work. The first corrected view
   uses NumPy in strips and the shared progressive controller. Blender reads
   the source pixels and loads and packs the final PNG on the main thread.
@@ -112,21 +64,17 @@ orientation once. The imported pose already includes capture orientation. The
 inverse for picking uses bisection on the increasing radial branch, ending at
 the first positive stationary radius. Invalid samples are transparent.
 
-[Alignment](alignment.py) converts marked rays to scene XY bearings. The bearing
+The [offline benchmark](../tests/mapillary_fit.py) converts marked rays to scene XY bearings. The bearing
 to a vertical wall intersection is independent of wall and camera height.
 The signed pixel error is predicted X minus observed X at the marked row.
 Intersecting the projected vertical with that row gives a polynomial of degree
 at most five. Only a unique forward intersection on the valid branch counts.
-The guide samples the finite edges to draw them and uses the infinite vertical
-to score each match.
 
 The fit uses iteratively reweighted least squares, a 0.35° Huber threshold,
 confidence weights and equal base mass per building. The zero-centered prior
 is 4° and, in the offline translation experiment, 6 m. Fits at bounds (8°,
 12 m per axis), with scaled condition number above 50, or without convergence
-are rejected. [The guide](heading.py) blocks unstable changes when omitting
-one building shifts yaw by over 1°. With only two groups it checks each group's
-median bearing residual against 1°.
+are rejected. These fits run only in the benchmark.
 
 ## Berlin evaluation
 
@@ -149,8 +97,9 @@ the right. These buildings disagree on heading. Use the lens correction alone.
 Only `4097830626906446` met the exploratory heading criterion on held-out
 buildings in the full source image. Its median went from 14.9 to 10.7 px.
 Four of its 16 marks lie outside the rectified frame. On the common subset the
-change was 13.9 to 12.2 px, below the 2 px noise estimate. Guided adjustment
-therefore requires visual review. No XY estimate had complete validation.
+change was 13.9 to 12.2 px, below the 2 px noise estimate. Across 48 corners with complete held-out
+results, adding yaw increased the median from 15.2 to 17.4 px. Blosm no
+longer offers heading adjustment. No XY estimate had complete validation.
 Automatic matching proposed just two of 57 annotated corners and one was
 wrong. A shared sequence correction lacked enough overlap and independent
 validation frames. No default change is justified by this single area.

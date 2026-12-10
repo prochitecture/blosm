@@ -245,7 +245,7 @@ class BLOSM_OT_MapillaryLens(bpy.types.Operator):
 
 
 def draw(layout, obj, image):
-    from .heading import RECORD
+    from .legacy_rotation import RECORD
     if RECORD in obj:
         layout.operator('blosm.reset_mapillary_heading', icon='LOOP_BACK')
     if obj.get('mapillary_camera_model') != 'perspective':
@@ -271,5 +271,3 @@ def draw(layout, obj, image):
             layout.label(text='%.1f%% of frame covered' % (coverage*100), icon='INFO')
         else:
             layout.label(text='Outer photo edges cropped', icon='INFO')
-    if RECORD not in obj and obj.get('mapillary_orientation_source') == 'computed_rotation':
-        layout.operator('blosm.align_mapillary_heading', text='Align heading…', icon='ORIENTATION_VIEW')

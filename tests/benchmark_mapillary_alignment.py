@@ -15,7 +15,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from mapillary.perspective import Perspective
-from mapillary.alignment import Mark, fit, residuals
+from mapillary_fit import Mark, fit, residuals
 
 ZERO = (0., 0., 0.)
 

@@ -7,7 +7,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mapillary.alignment import Mark, bearing, fit, predicted_x, residuals
+from mapillary_fit import Mark, bearing, fit, predicted_x, residuals
 from mapillary.perspective import Perspective, remap_rows
 
 

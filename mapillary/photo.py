@@ -364,8 +364,8 @@ class BLOSM_OT_CancelMapillaryPhoto(bpy.types.Operator):
 
 
 def register():
-    from . import heading
-    heading.register()
+    from .legacy_rotation import BLOSM_OT_ResetMapillaryHeading
+    bpy.utils.register_class(BLOSM_OT_ResetMapillaryHeading)
     from .rectification import BLOSM_OT_MapillaryLens
     bpy.utils.register_class(BLOSM_OT_MapillaryLens)
     bpy.utils.register_class(BLOSM_OT_ViewMapillaryPhoto)
@@ -375,8 +375,8 @@ def register():
 
 
 def unregister():
-    from . import heading
-    heading.unregister()
+    from .legacy_rotation import BLOSM_OT_ResetMapillaryHeading
+    bpy.utils.unregister_class(BLOSM_OT_ResetMapillaryHeading)
     from .rectification import BLOSM_OT_MapillaryLens
     clear_pending()
     for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
