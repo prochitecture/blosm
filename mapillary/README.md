@@ -80,6 +80,46 @@ and contexts without a usable 3D View fall back to the data API. Panel drawing
 does not scan the scene. The applied predicate is cached by its saved snapshot,
 with no background handlers or separate import/download job.
 
+### Browse imported cameras
+
+Open **View Mapillary photo** or **View Mapillary panorama** on an imported
+camera. The controls appear in that 3D View. In Object Mode, with the pointer
+over the viewport:
+
+| Action | Mouse | Keyboard |
+| --- | --- | --- |
+| Previous / next in capture order | Arrows beside **Sequence** at the top | Alt + Left / Right (or Alt + Down / Up) |
+| Step to a nearby viewpoint | Directional arrows near the bottom | Up, Down, Left, Right |
+| End browsing | **Exit viewer** / **Exit panorama** | Esc |
+
+Hover over an arrow for the target type and distance. Missing directions are
+omitted. A sequence count such as **3 / 8** is for distinct, visible imported
+images of that sequence with known capture times. There is no wraparound.
+The date and contributor identify the displayed image. Click its Mapillary
+credit to open the source. In smaller viewports the overlay drops secondary
+information and may omit the directional pad; keyboard navigation still works.
+
+Spatial steps can cross sequences. **Forward** means in the direction you
+are looking, including after rotating a panorama. It does not mean the next
+photo in time. Candidates come from the current view layer and viewport,
+respect applied date/type filters and skip hidden cameras. The currently
+displayed panorama's temporary hide does not exclude it from its sequence.
+Filter changes update the choices; the current image can remain on screen
+even if it no longer qualifies as a destination.
+
+Ordinary destinations open the native camera background, preserving the
+viewport's camera zoom and offset between flat photos. Spherical destinations
+open a 360° view. Panorama-to-panorama steps keep the world-space look
+direction and zoom. The **Opacity** slider is shared with the Blosm panel.
+Exiting closes the controls and leaves the final camera view or panorama
+viewpoint in place. Native navigation out of camera view also ends browsing.
+
+The previous photo remains visible while the next one loads. **Cancel** drops
+the requested change; **Retry** attempts a failed load again. Repeated sequence
+presses can skip ahead. Only the latest destination can take over. Returning
+to a packed photo works offline. Navigation never requests area metadata or
+prefetches neighbors. See the [implementation notes](Navigation.md).
+
 ### View a panorama
 
 Select an imported spherical Mapillary camera and click **View Mapillary panorama**.
@@ -133,8 +173,8 @@ quad view, locked views and Local View are currently unsupported.
 
 The photograph and 3D scene use the same view matrices. Geographic accuracy still
 depends on the capture pose and assumed 2 m camera height. No depth or parallax is
-reconstructed. Smooth transitions and navigation between captures are next-step
-work. Use the existing **View Mapillary photo** button for a flat preview.
+reconstructed. Camera changes are immediate once ready; animated transitions
+are future work. Use **View Mapillary photo** for a flat preview.
 
 ### View a camera's flat photo
 

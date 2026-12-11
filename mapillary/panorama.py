@@ -1,19 +1,17 @@
-"""Immersive Mapillary surface. HTTP and photo publication remain finite jobs."""
+"""Mapillary's native camera view and immersive panorama display adapter."""
 import math
 import bpy
 import gpu
 from mathutils import Matrix, Vector
 from gpu_extras.batch import batch_for_shader
 from .. import viewport
-from ..viewport.session import Surface
-from ..viewport.ui import Button, Slider, Container, Router, Rect, ClickDrag, HANDLED, PASS_THROUGH, shell_layout
+from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH
 from ..viewport.assets import ImageRef
 from ..viewport.navigation import PanoramaControls
 from ..viewport.visibility import TemporaryHide
 from ..viewport.draw import DISPLAY_RGB_GLSL
-from ..progressive import blender as runtime
-from ..downloads.diagnostics import redact_text
 from . import photo
+from .viewer import PhotoBrowser
 from .panorama_math import valid_image_size
 from .photo_data import MAX_PIXELS, MAX_SIDE
 
@@ -76,173 +74,154 @@ def shader_create():
     return gpu.shader.create_from_info(info)
 
 
-class Panorama(Surface):
-    close_label='Exit panorama'
-
-    def __init__(self,obj):
-        self.obj=obj
-        self.identity=str(obj['mapillary_image_id'])
-        self.image_ref=self.shader=self.batch=self.task=self.controller=None
-        self.drag=None
-        self.status='Loading panorama…'
-        self.failed=False
-        self.ready=False
-        self.navigation=None
-        self.mode=None
-        self.snapshot=None
-        self.last_shape=None
-        self.image_ticket=None
-        self.expected_view=None
-        self.visibility=None
+class MapillaryViewer(PhotoBrowser):
+    def __init__(self, obj, *, immersive):
+        super().__init__(obj, immersive=immersive)
+        self.image_ref = self.shader = self.batch = self.visibility = None
+        self.drag = self.navigation = self.snapshot = self.last_shape = self.expected_view = None
 
     @property
-    def capturing(self): return self.drag is not None or self.router.capture is not None
+    def capturing(self):
+        return self.drag is not None or self.controls.router.capture is not None
 
     @property
-    def fov(self): return self.navigation.fov
+    def image(self):
+        if self.immersive:
+            return self.image_ref.image
+        return photo.photo_background(self.obj).image
 
     @property
-    def opacity(self): return photo.opacity(self.session.scene)
+    def yaw(self):
+        return self.navigation.yaw if self.immersive else None
 
     @property
-    def animating(self): return self.ready and self.navigation.animating
+    def fov(self):
+        return self.navigation.fov
 
-    def animate(self,seconds):
+    @property
+    def animating(self):
+        return self.ready and self.immersive and self.navigation.animating
+
+    def animate(self, seconds):
         if not self.owns_view():
             self.session.request_close('VIEW_CHANGED')
             return
-        if self.navigation.advance(seconds): self.apply_view()
+        if self.navigation.advance(seconds):
+            self.apply_view()
 
-    def attach(self,session):
-        super().attach(session)
-        space=session.space
+    def prepare_initial_view(self):
+        self.snapshot = self.view_state()
+        if self.immersive:
+            self.prepare_panorama(self.obj)
+
+    def prepare_panorama(self, obj, image=None):
+        space = self.session.space
         if space.lock_camera or space.lock_object or space.region_3d.lock_rotation or space.local_view:
             raise RuntimeError('Unlock the viewport and leave Local View before opening a panorama')
-        self.orientation=int(self.obj.get('mapillary_exif_orientation',1))
-        if self.orientation not in (1,3,6,8):
+        orientation = int(obj.get('mapillary_exif_orientation', 1))
+        if orientation not in (1,3,6,8):
             raise RuntimeError('Mirrored EXIF panoramas are not supported')
-        if self.orientation!=1 and self.obj.get('mapillary_orientation_source')!='computed_rotation':
+        if orientation != 1 and obj.get('mapillary_orientation_source') != 'computed_rotation':
             raise RuntimeError('This oriented panorama has no complete rotation metadata')
-        self.pose=self.obj.matrix_world.copy()
-        if self.pose.to_3x3().determinant()<=0:
+        pose = obj.matrix_world.copy()
+        if pose.to_3x3().determinant() <= 0:
             raise RuntimeError('A mirrored or singular camera transform cannot define a panorama')
-        self.rotation=self.pose.to_quaternion().normalized()
-        self.position=self.pose.translation.copy()
-        self.navigation=PanoramaControls(self.rotation @ Vector((0,0,-1)),self.rotation @ Vector((1,0,0)))
-        self.navigation.resize(session.region.width,session.region.height)
-        self.look=Matrix(self.navigation.matrix()).to_quaternion()
-        rv=space.region_3d
-        self.snapshot=(rv.view_perspective,rv.view_rotation.copy(),rv.view_location.copy(),rv.view_distance,space.lens)
-        self.visibility=TemporaryHide(self.obj,session.layer)
-        self.shader=shader_create()
-        self.batch=batch_for_shader(self.shader,'TRI_FAN',{'pos':((-1,-1),(1,-1),(1,1),(-1,1))})
-        photo.clear_pending()  # supersede an older queued flat-photo action
-        self.close=Button('close','Exit panorama',session.request_close)
-        self.slider=Slider('opacity','Photo opacity',lambda:self.opacity,self.set_opacity)
-        self.retry=Button('retry','Retry',self.retry_load)
-        self.credit=Button('credit','Mapillary · CC-BY-SA',self.open_credit)
-        self.root=Container('panorama_controls',[self.close,self.slider,self.retry,self.credit])
-        self.router=Router(self.root)
-        self.image_ticket=session.ticket(self.identity)
-        # The view stays in place until a usable cached/downloaded image exists.
-        self.tick(.004)
+        rotation = pose.to_quaternion().normalized()
+        # Separate the capture transform used by the shader from the direction
+        # of travel. At a new panorama keep looking at the same world bearing.
+        look = rotation
+        if self.ready:
+            look = self.look if self.immersive else self.obj.matrix_world.to_quaternion()
+        navigation = PanoramaControls(look @ Vector((0,0,-1)), look @ Vector((1,0,0)))
+        if self.ready and self.immersive:
+            navigation.fov = navigation.target_fov = self.fov
+        # Pointer deltas use logical pixels. A handoff in an unchanged HiDPI
+        # viewport will not get a resize event to correct physical dimensions.
+        region = self.session.frame.region if self.session.frame else self.session.region
+        navigation.resize(region.width, region.height)
+        if self.shader is None:
+            shader = shader_create()
+            self.batch = batch_for_shader(shader,'TRI_FAN',{'pos':((-1,-1),(1,-1),(1,1),(-1,1))})
+            self.shader = shader
+        # Prepare before releasing the old photo. In particular a bad image,
+        # unsupported camera or GPU failure must not discard a usable view.
+        ref = self.panorama_ref(image, orientation) if image is not None else None
+        lease = TemporaryHide(obj, self.session.layer)
+        self.release_panorama()
+        self.image_ref, self.visibility = ref, lease
+        self.pose, self.rotation, self.orientation = pose, rotation, orientation
+        self.position = pose.translation.copy()
+        self.navigation = navigation
+        self.look = Matrix(navigation.matrix()).to_quaternion()
+        self.immersive = True
+
+    @staticmethod
+    def panorama_ref(image, orientation):
+        width, height = image.size
+        if max(width,height) > MAX_SIDE or width*height > MAX_PIXELS:
+            raise RuntimeError('Panorama exceeds the supported image size')
+        if not valid_image_size(width,height,orientation):
+            raise RuntimeError('Unsupported panorama dimensions/orientation')
+        return ImageRef(image)
+
+    def release_panorama(self):
+        if self.visibility is not None:
+            self.visibility.release()
+            self.visibility = None
+        if self.image_ref is not None:
+            self.image_ref.release()
+            self.image_ref = None
+        self.navigation = self.expected_view = None
+
+    def present(self, obj, image):
+        self.cancel_gesture()
+        if not self.ready:
+            # First panorama, whose transform and visibility we already own.
+            self.image_ref = self.panorama_ref(image, self.orientation)
+            self.apply_view()
+        elif is_panorama(obj):
+            self.prepare_panorama(obj, image)
+            self.apply_view()
+        else:
+            with self.session.context() as context:
+                previous = context.scene.camera
+                rv = self.session.space.region_3d
+                framing = (rv.view_camera_zoom, tuple(rv.view_camera_offset))
+                was_active = (previous is not None and previous != obj
+                              and previous == context.view_layer.objects.active
+                              and photo.photo_background(previous) is not None)
+                photo.show_photo(context, obj, image, self.session.area)
+                if not self.immersive:
+                    rv.view_camera_zoom, rv.view_camera_offset = framing
+                self.release_panorama()
+                self.immersive = False
+                if was_active:
+                    previous.select_set(False, view_layer=self.session.layer)
+                if context.preferences.edit.use_global_undo and bpy.ops.ed.undo_push.poll():
+                    bpy.ops.ed.undo_push(message='View Mapillary photo')
 
     def validate(self):
         try:
-            if self.obj.name not in self.session.scene.objects or not is_panorama(self.obj):
-                raise RuntimeError('The panorama camera was removed')
-            if str(self.obj.get('mapillary_image_id'))!=self.identity or self.obj.matrix_world!=self.pose:
-                raise RuntimeError('The panorama camera changed; reopen its viewer')
-            if self.visibility is not None:self.visibility.enforce()
+            if self.session.layer.objects.get(self.obj.name) != self.obj:
+                raise RuntimeError('The Mapillary camera was removed')
+            if str(self.obj.get('mapillary_image_id')) != self.identity:
+                raise RuntimeError('The Mapillary camera changed; reopen its viewer')
+            if self.immersive:
+                if not is_panorama(self.obj) or self.obj.matrix_world != self.pose:
+                    raise RuntimeError('The panorama camera changed; reopen its viewer')
+                self.visibility.enforce()
+            if self.ready and (not self.immersive and photo.photo_background(self.obj) is None
+                    or not self.image.has_data or self.image.get('mapillary_image_id') != self.identity):
+                raise RuntimeError('The Mapillary image was removed or changed')
         except ReferenceError:
-            raise RuntimeError('The panorama camera was removed') from None
-
-    def retry_load(self):
-        self.failed=False
-        self.task=self.controller=None
-        self.status='Loading panorama…'
-
-    def open_credit(self):
-        bpy.ops.wm.url_open(url='https://www.mapillary.com/app/?pKey='+self.identity)
-
-    def set_opacity(self,value): photo.set_opacity(self.session.scene,value)
-
-    def update_mode(self):
-        mode=bpy.context.mode
-        if mode!=self.mode:
-            self.cancel_gesture()
-            self.mode=mode
-            if self.ready:
-                self.status=('Click to select · Drag to look · Wheel to zoom · Esc to exit' if mode=='OBJECT'
-                             else 'Use Blender tools · Middle-drag to look · Wheel to zoom · Esc to exit')
-                self.session.invalidate()
+            raise RuntimeError('The Mapillary camera or image was removed') from None
 
     def cancel_gesture(self):
-        self.drag=None
-        if self.navigation is not None:self.navigation.stop_zoom()
-        if hasattr(self,'router'): self.router.reset_capture()
-
-    def tick(self,budget_seconds):
-        self.update_mode()
-        self.validate()
-        if self.ready and not self.owns_view():
-            self.session.request_close('VIEW_CHANGED')
-            return .2
-        if self.image_ref is not None:
-            if not self.image_ref.image.has_data: raise RuntimeError('The panorama image was removed')
-            return .2
-        if self.failed: return .2
-        previous=self.status
-        if self.task is not None:
-            # Controller completion and its undo checkpoint precede publication.
-            if self.controller is runtime.active: return .1
-            if self.task.job.error or self.task.job.cancelled:
-                self.failed=True
-                self.status=('Panorama download cancelled' if self.task.job.cancelled else
-                             'Panorama download failed: '+(self.task.result_error or 'Retry.'))
-            elif self.task.image is not None and self.session.accepts(self.image_ticket):
-                self.use_image(self.task.image)
-            else:
-                self.failed=True
-                self.status='The panorama could not be loaded. Retry.'
-        else:
-            image=photo.cached_image(self.identity)
-            if image is not None:
-                self.use_image(image)
-            elif runtime.is_busy(): self.status='Queued until the current Blosm import finishes…'
-            elif bpy.context.mode!='OBJECT': self.status='Waiting for Object Mode to load panorama…'
-            else:
-                from ..app.blender import app
-                prefs=bpy.context.preferences.addons.get(app.addonName)
-                token=photo.get_token(prefs.preferences.mapillaryAccessToken if prefs else '')
-                try:
-                    self.task=photo.PhotoImport(bpy.context,self.obj,token,activate=False,report_result=False)
-                    self.controller=runtime.start(self.task,bpy.context)
-                    self.status='Downloading panorama…'
-                except Exception as exc:
-                    if self.task is not None: self.task.cancel()
-                    self.failed=True
-                    self.status=redact_text(exc,headers={'Authorization':'OAuth '+token} if token else {})
-        if previous!=self.status:
-            self.layout(self.session.frame) if self.session.frame else None
-            self.session.invalidate()
-        return .1 if not self.ready and not self.failed else .2
-
-    def use_image(self,image):
-        width,height=image.size
-        if max(width,height)>MAX_SIDE or width*height>MAX_PIXELS:
-            self.failed=True
-            self.status='Panorama exceeds the supported image size'
-            return
-        if not valid_image_size(*image.size,self.orientation):
-            self.failed=True
-            self.status='Unsupported panorama dimensions/orientation'
-            return
-        self.image_ref=ImageRef(image)
-        self.ready=True
-        self.mode=None
-        self.update_mode()
-        self.apply_view()
+        self.drag = None
+        if self.navigation is not None:
+            self.navigation.stop_zoom()
+        if self.controls:
+            self.controls.router.reset_capture()
 
     def apply_view(self):
         space=self.session.space
@@ -267,40 +246,28 @@ class Panorama(Surface):
         return (rv.view_perspective,rv.view_rotation.copy(),rv.view_location.copy(),rv.view_distance,space.lens)
 
     def owns_view(self):
-        return self.expected_view is None or self.view_state()==self.expected_view
+        if not self.immersive:
+            space = self.session.space
+            return (space.region_3d.view_perspective == 'CAMERA'
+                    and self.session.scene.camera == self.obj
+                    and (not space.use_local_camera or space.camera == self.obj))
+        return self.expected_view is None or self.view_state() == self.expected_view
 
-    def layout(self,frame):
-        if frame is None:return
-        self.root.rect=frame.available
-        self.toolbar,_=shell_layout(frame.available)
-        r=self.toolbar
-        self.close.rect=Rect(r.x+6,r.y+6,min(126.,max(20.,r.width-12)),30.)
-        self.close.label='Exit panorama' if r.width>=145 else 'Exit'
-        self.compact_slider=self.ready and 155<=r.width<330 and r.height>=76
-        self.slider.visible=self.ready and (r.width>=330 and r.height>=38 or self.compact_slider)
-        self.slider.rect=(Rect(r.x+6,r.y+42,r.width-12,30) if self.compact_slider else
-                          Rect(r.x+142,r.y+6,min(220.,max(0.,r.width-155)),30.))
-        self.retry.visible=self.failed and r.width>=155
-        self.retry.rect=Rect(r.x+144,r.y+6,80,30)
-        if self.failed and r.width<240:
-            self.close.label='Exit'
-            self.close.rect=Rect(r.x+6,r.y+6,60,30)
-            self.retry.rect=Rect(r.x+76,r.y+6,min(80,r.width-82),30)
-        self.credit.visible=frame.available.width>=100 and frame.available.height>145
-        self.credit.rect=Rect(frame.available.x+12,frame.available.y+frame.available.height-36,min(205,frame.available.width-24),28)
-        shape=(frame.region.width,frame.region.height)
-        if self.ready and shape!=self.last_shape:
+    def resize_view(self, frame):
+        shape = (frame.region.width, frame.region.height)
+        if self.immersive and self.ready and shape != self.last_shape:
             if not self.owns_view():
                 self.session.request_close('VIEW_CHANGED')
                 return
-            self.last_shape=shape
+            self.last_shape = shape
             self.navigation.resize(*shape)
             self.apply_view()
 
-    def drag_look(self,x,y):
-        if self.ready and self.navigation.drag(x,y):
-            self.look=Matrix(self.navigation.matrix()).to_quaternion()
+    def drag_look(self, x, y):
+        if self.ready and self.navigation.drag(x, y):
+            self.look = Matrix(self.navigation.matrix()).to_quaternion()
             self.apply_view()
+            self.refresh()
 
     def handle(self,event):
         self.update_mode()
@@ -312,6 +279,9 @@ class Panorama(Surface):
         if event.type=='TAB':
             return PASS_THROUGH
         # A canvas drag owns its release even when crossing a toolbar button.
+        if not self.immersive:
+            # Blender retains its native framing, zoom, selection and editing.
+            return self.controls.handle(event)
         if self.drag is not None and event.type==self.drag.press.type and event.value=='RELEASE':
             gesture=self.drag
             self.drag=None
@@ -320,8 +290,7 @@ class Panorama(Surface):
             if delta is not None:self.drag_look(*delta)
             if (gesture.press.type=='LEFTMOUSE' and gesture.release(event.x,event.y)
                     and self.session.frame.available.contains(event.x,event.y)
-                    and not self.toolbar.contains(event.x,event.y)
-                    and self.root.hit(event.x,event.y) is None):
+                    and not self.controls.covers(event.x,event.y)):
                 press=gesture.press
                 self.session.select_object(press.x,press.y,toggle=press.shift)
             return HANDLED
@@ -329,10 +298,10 @@ class Panorama(Surface):
             delta=self.drag.move(event.x,event.y)
             if delta is not None:self.drag_look(*delta)
             return HANDLED
-        if self.router.handle(event)==HANDLED: return HANDLED
+        if self.controls.handle(event)==HANDLED: return HANDLED
         look_button='LEFTMOUSE' if self.mode=='OBJECT' else 'MIDDLEMOUSE'
         if event.type==look_button:
-            if self.toolbar.contains(event.x,event.y):return HANDLED
+            if self.controls.covers(event.x,event.y):return HANDLED
             if event.value=='PRESS':
                 # Picking starts against the currently displayed projection.
                 # Stop a zoom tail rather than moving geometry under a click.
@@ -369,7 +338,8 @@ class Panorama(Surface):
     def draw(self,frame,painter):
         # A native gizmo/operator can bypass our input handler. Never draw the
         # photograph using that unowned projection; the next event/tick exits.
-        if self.image_ref is not None and self.owns_view():
+        if not self.owns_view(): return
+        if self.image_ref is not None:
             rv=self.session.space.region_3d
             # Rotation-only capture inverse prevents scale from distorting rays.
             world_to_capture=self.rotation.inverted().to_matrix().to_4x4()
@@ -383,29 +353,29 @@ class Panorama(Surface):
             self.shader.uniform_float('clip_rect',painter.pixel_clip())
             self.shader.uniform_sampler('photo_texture',self.image_ref.texture)
             self.batch.draw(self.shader)
-        painter.rect(self.toolbar,(.025,.035,.05,.94))
-        if self.toolbar.height>56 and not self.compact_slider:
-            painter.text(self.status,self.toolbar.x+8,self.toolbar.y+51,max_width=self.toolbar.width-16)
-        self.root.draw(painter,self.router)
-        if self.image_ref is not None and frame.available.height>180:
-            creator=self.image_ref.image.get('mapillary_creator','')
-            if creator:
-                painter.text('Photo by '+creator,frame.available.x+12,frame.available.y+frame.available.height-57,
-                             max_width=frame.available.width-24)
+        self.controls.draw(painter)
 
-    def detach(self,reason):
-        # Restore even when cancellation or GPU cleanup below fails, and before
-        # Blender's undo/load handlers replace the IDs containing our records.
-        if self.visibility is not None:self.visibility.release()
+    def detach(self, reason):
+        self.release_panorama()
         self.cancel_gesture()
-        if self.controller is not None and runtime.active is self.controller:
-            self.controller.close(silent=True)
-        if self.image_ref is not None: self.image_ref.release()
-        self.image_ref=self.shader=self.batch=None
-        if hasattr(self,'root'): self.root.dispose()
-        if reason=='START_FAILED' and self.snapshot and self.session.valid():
-            rv=self.session.space.region_3d
-            rv.view_perspective,rv.view_rotation,rv.view_location,rv.view_distance,self.session.space.lens=self.snapshot
+        self.shader = self.batch = None
+        super().detach(reason)
+        if reason == 'START_FAILED' and self.snapshot and self.session.valid():
+            rv = self.session.space.region_3d
+            rv.view_perspective, rv.view_rotation, rv.view_location, rv.view_distance, self.session.space.lens = self.snapshot
+
+
+def Panorama(obj):
+    """Existing direct entry point for an immersive view."""
+    return MapillaryViewer(obj, immersive=True)
+
+
+def browse_photo(context, obj, area):
+    """Attach controls to an ordinary photo opened by the explicit panel action."""
+    if bpy.app.background or area is None or area.spaces.active.region_quadviews:
+        return
+    with context.temp_override(area=area, region=next(r for r in area.regions if r.type=='WINDOW')):
+        viewport.open(bpy.context, MapillaryViewer(obj, immersive=False))
 
 
 class BLOSM_OT_ViewMapillaryPanorama(bpy.types.Operator):

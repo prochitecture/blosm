@@ -17,6 +17,13 @@ class Painter:
     def __init__(self):
         self.shader = gpu.shader.from_builtin('UNIFORM_COLOR')
         self.batch = batch_for_shader(self.shader,'TRI_FAN',{'pos':((0,0),(1,0),(1,1),(0,1))})
+        # Unit chevrons, independent of OS font coverage and UI scale.
+        self.arrows = {}
+        points = ((-1,-.38), (0,.65), (1,-.38), (.73,-.65), (0,.1), (-.73,-.65))
+        for direction in ('up','right','down','left'):
+            self.arrows[direction] = batch_for_shader(self.shader, 'TRIS', {'pos':points},
+                indices=((0,1,4),(0,4,5),(1,2,3),(1,3,4)))
+            points = tuple((y,-x) for x,y in points)
         self.frame = None
         self.clip_rect = None
         info=gpu.types.GPUShaderCreateInfo()
@@ -85,7 +92,20 @@ class Painter:
             self.shader.uniform_float('color',color)
             self.batch.draw(self.shader)
 
-    def text(self,value,x,y,*,size=13,color=(.94,.96,1,1),max_width=None):
+    def arrow(self,rect,direction,color):
+        scale = self.frame.scale
+        x,y = rect.x+rect.width/2,rect.y+rect.height/2
+        radius = min(rect.width,rect.height)*.25
+        if not (self.clip_rect.contains(x-radius,y-radius) and self.clip_rect.contains(x+radius,y+radius)):
+            return
+        with gpu.matrix.push_pop():
+            gpu.matrix.translate((x*scale,y*scale,0))
+            gpu.matrix.scale((radius*scale,radius*scale,1))
+            self.shader.bind()
+            self.shader.uniform_float('color',color)
+            self.arrows[direction].draw(self.shader)
+
+    def text(self,value,x,y,*,size=13,color=(.94,.96,1,1),max_width=None,center=False):
         s = self.frame.scale
         r=self.clip_rect
         if x<r.x or y<r.y+2 or y+size>r.y+r.height:return
@@ -99,6 +119,8 @@ class Painter:
             if blf.dimensions(0,value)[0] > max_width*s:
                 while value and blf.dimensions(0,value+'…')[0] > max_width*s: value=value[:-1]
                 value += '…' if value else ''
+            if center:
+                x += (max_width-blf.dimensions(0,value)[0]/s)/2
         blf.position(0,x*s,y*s,0)
         blf.color(0,*color)
         blf.draw(0,value)
@@ -122,5 +144,6 @@ class Painter:
             self.image_batch.draw(self.image_shader)
 
     def release(self):
+        self.arrows.clear()
         self.batch = self.shader = None
         self.image_batch = self.image_shader = None

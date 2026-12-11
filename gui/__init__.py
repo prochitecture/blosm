@@ -453,7 +453,11 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             layout.operator('blosm.close_viewport', text=session.surface.close_label, icon='X')
         # Credit the displayed photo even when selecting another object hides
         # the action button. This is the scene camera selected by the viewer.
-        viewed = context.scene.camera
+        # A panorama can be open while the scene camera still points to a
+        # previous flat photo. Its credits and lens controls no longer apply.
+        panorama_open = (session is not None and session.area == context.area
+                         and getattr(session.surface, 'immersive', False))
+        viewed = None if panorama_open else context.scene.camera
         if viewed is not None and viewed.data.show_background_images:
             background = next((bg for bg in viewed.data.background_images
                           if bg.show_background_image and bg.image

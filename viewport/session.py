@@ -18,6 +18,7 @@ class Surface:
     requires_object_mode = False
     close_label = 'Close view'
     animating = False
+    preparing = False
     def attach(self,session): self.session = session
     def layout(self,frame): pass
     def handle(self,event): return PASS_THROUGH
@@ -248,7 +249,10 @@ def _tick():
                 current.animation_time=now
                 if not current.closed and now>=current.next_poll:
                     delay=current.surface.tick(.004)
-                    current.next_poll=time.monotonic()+max(.05,min(.25,float(delay or .2)))
+                    # A finite, cooperative CPU task can request another short
+                    # turn. Idle surfaces and network waits keep the usual cap.
+                    minimum = .01 if current.surface.preparing else .05
+                    current.next_poll=time.monotonic()+max(minimum,min(.25,float(delay or .2)))
             if not current.closed:
                 if current.surface.animating: return 1/60
                 return max(.001,min(.25,current.next_poll-time.monotonic()))

@@ -1,0 +1,168 @@
+"""Responsive ordered and directional navigation. No provider or RNA dependencies."""
+from .ui import Button, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider
+
+PANEL = (.035, .05, .075, .94)
+ACCENT = (.12, .42, .69, 1.)
+KEYS = {'UP_ARROW':'forward', 'DOWN_ARROW':'back', 'LEFT_ARROW':'left', 'RIGHT_ARROW':'right'}
+ARROWS = {'previous':'left', 'next':'right', 'forward':'up', 'back':'down', 'left':'left', 'right':'right'}
+HINTS = {'previous':'Previous (Alt + Left)', 'next':'Next (Alt + Right)',
+         'forward':'Move forward', 'back':'Move back', 'left':'Move left', 'right':'Move right'}
+
+
+class Arrow(Button):
+    def draw(self, painter, router):
+        active = self in (router.hover, router.capture)
+        painter.rect(self.rect, ACCENT if active else (.08, .13, .19, .96))
+        painter.arrow(self.rect, ARROWS[self.key], (.96, .98, 1., 1.))
+
+
+class BrowseControls:
+    """The provider supplies an ordered list label and available moves.
+
+    A target is opaque to the UI. A different provider can supply links instead
+    of scene objects, and a different ordered list need not be a sequence.
+    """
+    def __init__(self, move, close, get_opacity, set_opacity, credit, retry, cancel):
+        self.move = move
+        self.close = Button('close', 'Exit', close)
+        self.slider = Slider('opacity', 'Opacity', get_opacity, set_opacity)
+        self.credit = Button('credit', '', credit)
+        self.retry = Button('retry', 'Retry', retry)
+        self.cancel = Button('cancel', 'Cancel', cancel)
+        self.arrows = {key: Arrow(key, '', lambda k=key: self.go(k)) for key in ARROWS}
+        self.root = Container('viewer', [self.close, self.slider, self.credit, self.retry,
+                                        self.cancel, *self.arrows.values()])
+        self.router = Router(self.root)
+        self.moves = {}
+        self.details = {}
+        self.title = self.status = self.caption = ''
+        self.enabled = True
+        self.order = self.toolbar = self.message = Rect(0,0,0,0)
+
+    def go(self, key):
+        if self.enabled and key in self.moves:
+            self.move(self.moves[key])
+
+    def set_moves(self, moves, title, details=None):
+        held = self.router.capture
+        if held and held.key in ARROWS and moves.get(held.key) != self.moves.get(held.key):
+            self.router.reset_capture()
+        self.moves, self.title = moves, title
+        self.details = details or {}
+
+    def layout(self, available, *, ready, enabled, close_label, credit, caption, status,
+               pending, failed):
+        self.root.rect = available
+        self.status, self.caption, self.enabled = status, caption, enabled
+        pad = min(12., available.width/10, available.height/10)
+        x, y = available.x+pad, available.y+pad
+        w, h = available.width-2*pad, available.height-2*pad
+        cx, top = x+w/2, y+h
+        # The bottom strip never intercepts the whole width of a large editor.
+        wide = w >= 680
+        slider = ready and self.slider.set_value is not None and w >= 204
+        close_width = 118 if wide else 52
+        tw = min(w, close_width + (180 if slider else 0) + 12)
+        self.toolbar = Rect(x, y, tw, min(42, h))
+        self.close.visible = h >= 36 and w >= 56
+        self.close.label = close_label if wide else 'Exit'
+        self.close.rect = Rect(x+5, y+5, min(close_width, w-10), min(32,h-10))
+        self.slider.visible = slider and h >= 42
+        self.slider.rect = Rect(x+10+close_width, y+5, tw-close_width-15, 32)
+
+        # Leave Blender's native viewport labels and gizmo unobstructed.
+        together = w >= 460
+        self.credit.visible = w >= 145 and h >= (104 if together else 200)
+        self.credit.label = credit
+        cw = min(w, 236 if wide else 185)
+        self.credit.rect = Rect(x+w-cw, y+5 if together else y+46, cw, 32)
+        ordered = bool(self.title) and h >= 86 and w >= 128
+        ow = min(w, 236)
+        self.order = Rect(cx-ow/2, top-36, ow, 36) if ordered else Rect(0,0,0,0)
+        self.arrows['previous'].rect = Rect(self.order.x, top-36, 36, 36)
+        self.arrows['next'].rect = Rect(self.order.x+ow-36, top-36, 36, 36)
+
+        # A compact cross centred on the usable viewport. No placeholder
+        # buttons for directions without destinations.
+        base = y if w >= 790 else y+(82 if not together and self.credit.visible else 50)
+        size = 36 if w >= 340 else 30
+        positions = {'left':(-1,1), 'forward':(0,2), 'right':(1,1), 'back':(0,0)}
+        for key,(dx,dy) in positions.items():
+            self.arrows[key].rect = Rect(cx-size/2+dx*(size+2), base+dy*(size+2), size, size)
+        row_top = top-(42 if ordered else 0)
+        has_message = bool(status) and w >= 105 and row_top-y >= (124 if not together else 84)
+        mw = min(w,540)
+        self.message = Rect(cx-mw/2, row_top-38, mw, 36) if has_message else Rect(0,0,0,0)
+        self.retry.visible = has_message and failed
+        self.cancel.visible = has_message and pending and ready
+        self.cancel.label = 'Dismiss' if failed else 'Cancel'
+        self.cancel.rect = Rect(self.message.x+self.message.width-75, self.message.y+3, 72, 30)
+        self.retry.rect = Rect(self.cancel.rect.x-(64 if self.cancel.visible else -10), self.message.y+3, 60, 30)
+        if self.retry.visible and self.cancel.visible and w < 144:
+            self.retry.visible = False
+        for key, arrow in self.arrows.items():
+            fits = ordered if key in ('previous','next') else (
+                w >= 106 and base+size*3+4 <= row_top-(40 if has_message else 0))
+            arrow.visible = enabled and fits and key in self.moves
+        for attr in ('focus','hover','capture'):
+            widget = getattr(self.router, attr)
+            if widget and not widget.visible:
+                setattr(self.router, attr, None)
+
+    def covers(self, x, y):
+        return (self.toolbar.contains(x,y) or self.order.contains(x,y)
+                or self.message.contains(x,y) or self.root.hit(x,y) is not None)
+
+    def handle(self, event):
+        if event.type == 'TAB':
+            return PASS_THROUGH
+        if (self.enabled and event.type in KEYS and not event.ctrl and not event.shift
+                and self.router.capture is None):
+            key = KEYS[event.type]
+            if event.alt:
+                key = 'next' if key in ('forward','right') else 'previous'
+            if event.value == 'PRESS':
+                self.go(key)
+            return HANDLED
+        previous = self.router.hover
+        if self.router.handle(event) == HANDLED:
+            return HANDLED
+        if event.type == 'MOUSEMOVE' and previous is not self.router.hover:
+            return HANDLED
+        if event.type == 'LEFTMOUSE' and self.covers(event.x, event.y):
+            return HANDLED
+        return PASS_THROUGH
+
+    def draw(self, painter):
+        painter.rect(self.toolbar, PANEL)
+        r = self.order
+        if r.width:
+            painter.rect(r, PANEL)
+            margin = 39 if 'next' in self.moves or 'previous' in self.moves else 6
+            title = self.title
+            if r.width < 214:
+                title = title.split('  ')[-1]
+            painter.text(title, r.x+margin, r.y+11, max_width=r.width-2*margin, center=True)
+        if self.credit.visible and self.caption and self.root.rect.width >= 680:
+            r = self.credit.rect
+            painter.rect(Rect(r.x, r.y+32, r.width, 24), PANEL)
+            painter.text(self.caption, r.x+8, r.y+39, size=12, max_width=r.width-16)
+        r = self.message
+        if r.width:
+            painter.rect(r, PANEL)
+            end = self.retry.rect.x if self.retry.visible else (
+                self.cancel.rect.x if self.cancel.visible else r.x+r.width)
+            painter.text(self.status, r.x+8, r.y+11, max_width=end-r.x-12)
+        self.root.draw(painter, self.router)
+        hover = self.router.hover
+        if hover and hover.key in self.moves and hover.visible and not self.message.width:
+            detail = self.details.get(self.moves[hover.key])
+            hint = HINTS[hover.key] + ('  ·  '+detail if detail else '')
+            a = self.root.rect
+            width = min(296, a.width-12)
+            y = (self.order.y-31 if hover.key in ('next','previous')
+                 else self.arrows['forward'].rect.y+self.arrows['forward'].rect.height+5)
+            if a.y+42 <= y <= a.y+a.height-36:
+                tip = Rect(a.x+(a.width-width)/2, y, width, 26)
+                painter.rect(tip, PANEL)
+                painter.text(hint, tip.x+5, tip.y+7, size=12, max_width=tip.width-10, center=True)

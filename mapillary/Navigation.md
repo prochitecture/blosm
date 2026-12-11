@@ -1,0 +1,85 @@
+# Mapillary navigation in the 3D View
+
+For controls and shortcuts see [Browse imported cameras](README.md#browse-imported-cameras).
+Stage 1 changes the view only when the replacement photo is ready. It has no
+dependency on the optional building analysis package.
+
+## How a step is chosen
+
+* [navigation.py](navigation.py) snapshots the owner viewport's visible
+  objects. It adds back the current panorama if hidden only by its temporary
+  lease. The applied date/type predicate also has to match, even for an
+  excluded photo manually unhidden since Apply. Selection is irrelevant.
+  The index contains one record per exact image ID, not one per collection
+  link or copy of a camera. Renaming a camera does not change its identity.
+* Metadata extraction runs on the viewport timer in roughly 4 ms slices.
+  A filter change triggers a rebuild. A native visibility snapshot about
+  once per second catches manual hides, deletion, collection changes and
+  new cameras without scanning the scene on each draw or drag. The previous
+  index stays usable during a rebuild. Targets are checked again by object,
+  identity, pose, current filter and viewport visibility before use. If a
+  camera has moved, a stale step is rejected and the index rebuilt.
+* [neighbors.py](neighbors.py) sorts each sequence by UTC capture time in
+  milliseconds, with decimal image IDs breaking ties deterministically.
+  Missing timestamps or sequence IDs allow spatial steps only. The order
+  approximates capture order from imported metadata; gaps may be substantial.
+* A grid of 30 m cells limits searches to the current cell and its eight
+  neighbors. Horizontal steps from 0.5 through 30 m are eligible. Use the
+  camera's projected forward direction or the current panoramic yaw to divide
+  nearby bearings into four 90° sectors. In each sector minimize distance in
+  metres plus `24 × (1 − cos(off-axis angle))` plus
+  `5 × (1 − cos(change in viewing direction))`, subtracting 1 for the same
+  known sequence. A panorama can face any direction. Distance and image ID
+  resolve ties. Reuse the local candidate list while looking around.
+  These are Blosm heuristics, not a reconstruction of Mapillary's website
+  graph. They assume Blosm's metre coordinates and do not infer street
+  connectivity, avoid walls or distinguish stacked road levels.
+
+## Display and lifecycle
+
+[PhotoBrowser](viewer.py) owns the navigation index, controls, displayed
+camera and a single pending request. It feeds an ordered label and opaque
+destinations to [BrowseControls](../viewport/browse.py). A later provider can
+use panorama links without Blender objects; optional building matches can
+supply a different ordered list. No provider lookup happens inside drawing.
+See [the framework proposal](../docs/VIEWPORT_FRAMEWORK_PROPOSAL.md#94-shared-navigation-for-mapillary-and-google-street-view)
+for the separate Google Street View scope.
+
+The initial flat-photo action opens the controls after the native background
+is published. A panoramic entry opens the session first and loads in place.
+On subsequent steps, try the packed image cache first. Missing images use a
+finite acquisition-only [PhotoImport](photo.py) and the existing shared
+controller. Repeating the same request reuses it. Sequence presses advance
+from the pending destination; spatial arrows remain relative to the displayed
+view. A newer target advances the session generation and cancels only the
+owned job. Loading errors keep the old view available. A closed viewer never
+starts a queued download or applies a late result.
+
+[MapillaryViewer](panorama.py) reuses the native camera background (including
+a valid lens correction) or the panoramic shader. Each successful flat step
+sets the scene camera, render dimensions and active camera and records an
+undo boundary when global undo is enabled. Image publication retains its own
+controller checkpoint. Entering a panorama leaves the render camera alone;
+only the new source camera is temporarily hidden. A new panorama preserves
+the look direction independently of its capture orientation. Exiting retains
+the displayed viewpoint. Edit modes keep native tool bindings and pause
+camera changes. Undo, file load and add-on shutdown close the session.
+
+## Checks
+
+* [Standalone tests](../tests/test_camera_navigation.py): capture order and
+  ties, missing data, grid boundaries, direction, mixed camera ranking, input
+  and changing destinations during a mouse press.
+* [Native UI test](../tests/check_camera_navigation.py): use an isolated
+  Blender process with `--factory-startup --disable-autoexec --offline-mode
+  --enable-event-simulate` and pass `--artifacts <directory>` after `--`.
+  It uses packed photos and delayed in-memory HTTP fixtures. Add
+  `--count 10000` for the scale case. Alternatively use `--scene` for the
+  Berlin visibility fixture and `--previews` for the local optics benchmark
+  JPG directory. The test does not save to the input file.
+* The 10,008-entry Blender 5.3 run reached a usable index in 3.60 s from
+  opening the cached photo. The 82 measured follow-up turns used 344 ms
+  total, with an 11 ms maximum. The initial visible-object snapshot, sorting,
+  Blender dependency-graph updates and undo snapshots are not hard time
+  bounded. These timings depend on scene size and machine load. Packed
+  photographs still grow the saved file as more distinct photos are viewed.

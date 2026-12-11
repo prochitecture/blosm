@@ -29,6 +29,7 @@ assert not bpy.app.background and bpy.context.window is not None
 addon = importlib.import_module(ROOT.name)
 addon.register()
 photo = importlib.import_module(ROOT.name+'.mapillary.photo')
+viewport = importlib.import_module(ROOT.name+'.viewport')
 runtime = importlib.import_module(ROOT.name+'.progressive.blender')
 runtime.show_result = lambda *_args: None
 photo.get_token = lambda *_args:'fixture-photo-token'
@@ -172,6 +173,8 @@ def tick():
             state['phase'] = 'download'
         elif phase=='download' and runtime.active is None:
             check('native timer download activates camera and fills its frame with a packed photo',displayed('9007199254740993'))
+            check('ordinary download attaches navigation after publication',
+                  viewport.current() is not None and viewport.current().surface.obj==scene().camera)
             check('metadata and CDN requests share the bounded helper',len(transports)==1 and len(transports[0].requests)==2 and transports[0].closed)
             state['phase'],state['ticks'] = 'screenshot',0
         elif phase=='screenshot' and state['ticks']>=8:
@@ -237,6 +240,8 @@ def tick():
         elif phase=='queued_complete' and runtime.active is None:
             check('the latest queued photo loads and becomes the camera view',displayed('9007199254740998')
                   and photo.pending is None)
+            check('queued photo opens navigation for the requested camera',
+                  viewport.current() is not None and viewport.current().surface.obj==scene().camera)
             start('9007199254740996')
             state['phase'] = 'before_disable'
         elif phase=='before_disable' and transports[-1].photo_pending:

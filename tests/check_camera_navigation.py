@@ -1,0 +1,357 @@
+"""Isolated Blender UI regression for both Mapillary viewer entry points.
+
+Run with --enable-event-simulate. No network or developer credentials used.
+Optionally pass --scene <berlin_visibility.blend> to inspect real camera links.
+"""
+import argparse
+import importlib
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+import time
+import traceback
+from urllib.parse import parse_qs, urlsplit
+import zlib
+
+import bpy
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT.parent))
+sys.dont_write_bytecode = True
+parser = argparse.ArgumentParser()
+parser.add_argument('--artifacts',type=Path,required=True)
+parser.add_argument('--scene',type=Path)
+parser.add_argument('--previews',type=Path)
+parser.add_argument('--count',type=int,default=0)
+args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+folder = args.artifacts
+folder.mkdir(parents=True,exist_ok=True)
+bpy.context.preferences.filepaths.temporary_directory = str(folder)
+bpy.context.preferences.filepaths.file_preview_type = 'NONE'
+addon = importlib.import_module(ROOT.name)
+addon.register()
+from blosm import viewport
+from blosm.mapillary import photo
+from blosm.viewport.ui import InputEvent
+from blosm.viewport import visibility
+
+if args.scene:
+    bpy.ops.wm.open_mainfile(filepath=str(args.scene),load_ui=False)
+    bpy.context.preferences.filepaths.temporary_directory = str(folder)
+    bpy.context.preferences.filepaths.file_preview_type = 'NONE'
+
+runtime = photo.runtime
+runtime.show_result = lambda *_:None
+photo.get_token = lambda *_:'fixture-token'
+window = bpy.context.window_manager.windows[0]
+area = next(a for a in window.screen.areas if a.type=='VIEW_3D')
+region = next(r for r in area.regions if r.type=='WINDOW')
+space = area.spaces.active
+scene = window.scene
+layer = window.view_layer
+report = dict(blender=bpy.app.version_string,checks=[])
+checks = report['checks']
+transports = []
+start = time.monotonic()
+
+
+def check(label,condition):
+    assert condition,label
+    checks.append(label)
+
+
+def png(color):
+    def chunk(key,payload):
+        return struct.pack('>I',len(payload))+key+payload+struct.pack('>I',zlib.crc32(key+payload)&0xffffffff)
+    rows = (b'\0'+bytes((*color,255))*320)*160
+    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',320,160,8,6,0,0,0))
+            +chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
+
+
+class Transport:
+    max_requests = 1
+
+    def __init__(self,**kwargs):
+        self.pending = None
+        self.closed = self.release = self.failure = self.waiting = False
+        transports.append(self)
+
+    def submit(self,request):
+        query = parse_qs(urlsplit(request.url).query)
+        if 'image_ids' in query:
+            self.identity = query['image_ids'][0]
+            data = json.dumps({'data':[{'id':self.identity,'thumb_2048_url':
+                                        'https://scontent.example.fbcdn.net/sample.jpg'}]}).encode()
+            self.pending = (1,data,None)
+        else:
+            assert not request.headers
+            self.waiting = True
+            self.pending = (2,png((190,123,51)),None)
+        return self.pending[0]
+
+    def poll(self):
+        if self.waiting and not self.release:
+            return None
+        result,self.pending = self.pending,None
+        if result and self.failure and self.waiting:
+            return result[0],None,RuntimeError('Simulated network failure')
+        return result
+
+    def close(self):
+        self.closed = True
+
+
+photo.DownloadTransport = Transport
+
+
+def key(i):
+    return str(9007199254740993+i)
+
+
+def camera(i,x,y,pano=False,sequence='route',packed=True):
+    obj = bpy.data.objects.new('Test '+key(i),bpy.data.cameras.new('Test'))
+    scene.collection.objects.link(obj)
+    obj.location = (x,y,2)
+    obj.rotation_euler = (math.pi/2,0,0)
+    if pano:
+        obj.data.type = 'PANO'
+    for name,value in dict(image_id=key(i),camera_model='spherical' if pano else 'perspective',
+            metadata='{}',orientation_source='computed_rotation',exif_orientation=1,
+            sequence_id=sequence,captured_at=str(1700000000000+1000*i)).items():
+        obj['mapillary_'+name] = value
+    if packed:
+        photo.load_photo(png((67,150,185) if pano else (151,63,61)),key(i),'Navigation test')
+    return obj
+
+
+def wait_for(predicate):
+    until = time.monotonic()+15
+    while not predicate():
+        if time.monotonic()>until:
+            raise TimeoutError('Wait after: '+str(checks[-1:]))
+        yield
+
+
+def click(item):
+    r,s = item.rect,viewport.current().frame.scale
+    assert item.visible
+    for value in ('PRESS','RELEASE'):
+        window.event_simulate(type='LEFTMOUSE',value=value,
+            x=round(region.x+s*(r.x+r.width/2)),y=round(region.y+s*(r.y+r.height/2)))
+
+
+def open_flat(obj):
+    layer.objects.active = obj
+    obj.select_set(True)
+    assert bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT',True)=={'FINISHED'}
+    assert viewport.current()
+    return viewport.current().surface
+
+
+def scenario():
+    for value in ('PRESS','RELEASE'):
+        window.event_simulate(type='ESC',value=value)
+    yield
+    yield
+    if args.scene:
+        s = open_flat(scene.camera)
+        yield from wait_for(lambda:s.cameras.index is not None)
+        report.update(indexed=len(s.cameras.index.images), sequence=s.controls.title,
+                      moves=s.controls.moves, source=s.identity)
+        check('real Berlin scene supplies ordinary navigation candidates',
+              s.ready and not s.immersive and s.controls.moves and not transports)
+        yield
+        yield
+        bpy.ops.screen.screenshot(filepath=str(folder/'berlin.png'))
+        if args.previews:
+            # Use two original JPGs from the existing optics benchmark.
+            source = s.identity
+            previous = s.controls.moves['previous']
+            right = s.controls.moves['right']
+            for dest in (previous, right):
+                if photo.cached_image(dest) is None:
+                    obj = s.cameras.objects[dest]
+                    creator = json.loads(obj['mapillary_metadata']).get('creator') or {}
+                    photo.load_photo((args.previews/(dest+'.jpg')).read_bytes(),dest,creator.get('username',''))
+            space.region_3d.view_camera_zoom = 12.
+            click(s.controls.arrows['previous'])
+            yield from wait_for(lambda:s.identity==previous)
+            check('real Berlin sequence loads a different packed photo',
+                  scene.camera==s.obj and s.image['mapillary_image_id']==previous and not transports)
+            yield
+            bpy.ops.screen.screenshot(filepath=str(folder/'berlin_previous.png'))
+            s.controls.go('next')
+            check('real return preserves framing',s.identity==source and space.region_3d.view_camera_zoom==12.)
+            s.controls.go('right')
+            check('real Berlin spatial step',s.identity==right and s.ready and not transports)
+        return
+
+    a = camera(0,0,0)
+    b = camera(1,0,4,True)
+    c = camera(2,0,8,True)
+    d = camera(3,0,12)
+    e = camera(4,4,0,sequence='other')
+    f = camera(5,-4,0,True,sequence='other')
+    g = camera(6,0,16,packed=False)
+    h = camera(7,0,20,True,packed=False)
+    hidden = camera(8,0,-2)
+    for i in range(args.count):
+        camera(i+20,100+i%300,100+i//300,sequence='scale',packed=False)
+    layer.update()
+    hidden.hide_set(True)
+    bpy.context.preferences.edit.use_global_undo = True
+    started = time.monotonic()
+    s = open_flat(a)
+    report['open_ms'] = (time.monotonic()-started)*1000
+    yields = []
+    original = s.cameras.advance
+    def measured(*params):
+        begin = time.monotonic()
+        result = original(*params)
+        yields.append(1000*(time.monotonic()-begin))
+        return result
+    s.cameras.advance = measured
+    yield from wait_for(lambda:s.cameras.index is not None)
+    report.update(index_wall_seconds=time.monotonic()-started, turns=len(yields),
+                  index_ms=sum(yields), max_turn_ms=max(yields,default=0))
+    s.cameras.advance = original
+    report['indexed'] = len(s.cameras.index.images)
+    check('visible imported cameras only',report['indexed']==8+args.count)
+    ui = s.controls
+    check('native ordinary camera has ordered and directional navigation',
+          scene.camera==a and ui.title=='Sequence  1 / 6'
+          and ui.moves==dict(next=key(1),forward=key(1),left=key(5),right=key(4)))
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'ordinary.png'))
+    click(ui.arrows['next'])
+    yield from wait_for(lambda:s.obj==b)
+    check('ordinary to panorama in one viewer',s.immersive and b.hide_get()
+          and scene.camera==a and space.region_3d.view_perspective=='PERSP' and s.ready)
+    check('temporary hide keeps sequence position',ui.title=='Sequence  2 / 6')
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'panorama.png'))
+    s.set_opacity(.64)
+    s.drag_look(-80,10)
+    yaw, pitch = s.navigation.yaw, s.navigation.pitch
+    s.handle(InputEvent('UP_ARROW','PRESS',alt=True))
+    check('panorama step carries look direction and transfers temporary hiding',
+          s.obj==c and not b.hide_get() and c.hide_get()
+          and abs(s.navigation.yaw-yaw)<1e-5 and abs(s.navigation.pitch-pitch)<1e-5)
+    check('look sensitivity after a move uses logical pixels',
+          (s.navigation.width,s.navigation.height)==(s.session.frame.region.width,s.session.frame.region.height))
+    check('eye moves to the requested panorama',(space.region_3d.view_matrix.inverted().translation-c.location).length<1e-4)
+    s.handle(InputEvent('RIGHT_ARROW','PRESS',alt=True))
+    check('panorama to ordinary restores visibility and native camera state',
+          s.obj==scene.camera==d and layer.objects.active==d and not c.hide_get()
+          and not s.immersive and not visibility._leases and space.region_3d.view_perspective=='CAMERA')
+    check('flat background inherits panorama opacity',abs(photo.photo_background(d).alpha-.64)<1e-5)
+    s.move(key(0))
+    click(ui.arrows['right'])
+    yield from wait_for(lambda:s.obj==e)
+    check('spatial move crosses sequences',ui.title=='Sequence  1 / 2' and scene.camera==e)
+    s.move(key(0))
+    check('already packed images never start downloads',not transports)
+
+    settings = layer.blosm_mapillary_filters
+    settings.panoramic = False
+    bpy.ops.blosm.apply_mapillary_filters()
+    yield from wait_for(lambda:ui.moves.get('next')==key(3))
+    check('live filter skips panoramas in both navigation paths',
+          ui.moves==dict(next=key(3),forward=key(3),right=key(4)))
+    bpy.ops.blosm.reset_mapillary_filters()
+    yield from wait_for(lambda:ui.moves.get('next')==key(1))
+    e.hide_set(True)
+    s.handle(InputEvent('RIGHT_ARROW','PRESS'))
+    check('newly hidden targets rejected even before the next refresh',s.obj==a)
+    yield from wait_for(lambda:'right' not in ui.moves)
+    s.move(key(3))
+    s.handle(InputEvent('UP_ARROW','PRESS',alt=True))
+    yield from wait_for(lambda:transports[-1].waiting)
+    old = transports[-1]
+    check('uncached request keeps original native view',s.target==g and scene.camera==s.obj==d)
+    s.handle(InputEvent('UP_ARROW','PRESS'))
+    check('repeating a spatial step leaves the same transfer running',len(transports)==1 and not old.closed)
+    s.handle(InputEvent('UP_ARROW','PRESS',alt=True))
+    yield from wait_for(lambda:transports[-1].waiting)
+    check('rapid next cancels obsolete request and skips to the next destination',
+          old.closed and len(transports)==2 and transports[-1].identity==key(7))
+    transports[-1].release = True
+    yield from wait_for(lambda:s.obj==h or s.failed)
+    check('newest download wins and switches to panorama',s.obj==h and h.hide_get()
+          and not photo.cached_image(key(6)) and s.immersive and not s.failed)
+    s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
+    yield from wait_for(lambda:transports[-1].waiting)
+    transports[-1].failure = transports[-1].release = True
+    yield from wait_for(lambda:s.failed)
+    check('failure leaves panorama, credit and controls usable',
+          s.obj==h and s.ready and s.identity==key(7) and ui.retry.visible and h.hide_get())
+    click(ui.retry)
+    yield from wait_for(lambda:len(transports)==4 and transports[-1].waiting)
+    g.hide_set(True)
+    yield from wait_for(lambda:transports[-1].closed)
+    check('hiding the pending camera stops its load',s.obj==h and s.target is None)
+    yield from wait_for(lambda:ui.moves.get('previous')==key(3))
+    g.hide_set(False)
+    yield from wait_for(lambda:ui.moves.get('previous')==key(6))
+    s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
+    yield from wait_for(lambda:transports[-1].waiting)
+    transports[-1].release = True
+    yield from wait_for(lambda:s.obj==g)
+    check('downloaded ordinary view releases the old hide',scene.camera==g and not h.hide_get()
+          and not s.immersive and not visibility._leases)
+    missing = camera(9,-4,16,packed=False)
+    layer.update()
+    yield from wait_for(lambda:s.controls.moves.get('left')==key(9))
+    s.controls.go('left')
+    yield from wait_for(lambda:transports[-1].waiting)
+    bpy.data.objects.remove(missing, do_unlink=True)
+    yield from wait_for(lambda:s.target is None)
+    check('deletion while loading keeps the displayed camera',s.obj==scene.camera==g and transports[-1].closed)
+    s.controls.go('previous')
+    check('cached ordinary step after deletion',s.obj==d)
+    bpy.ops.ed.undo()
+    check('undo closes viewer and restores previous camera',viewport.current() is None
+          and not visibility._leases and window.scene.camera.get('mapillary_image_id')==key(6))
+    yield
+    # Open an already cached panorama through the original panel operator.
+    current = bpy.data.objects['Test '+key(1)]
+    window.view_layer.objects.active = current
+    bpy.ops.blosm.view_mapillary_panorama()
+    s = viewport.current().surface
+    yield from wait_for(lambda:s.cameras.index is not None)
+    s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
+    check('direct panorama entry can step back into a native camera',
+          s.obj==window.scene.camera and s.identity==key(0) and not current.hide_get())
+    space.region_3d.view_perspective = 'PERSP'
+    yield from wait_for(lambda:viewport.current() is None)
+    check('leaving camera view ends ordinary browsing',not visibility._leases)
+
+
+steps = scenario()
+
+
+def tick():
+    try:
+        if time.monotonic()-start>120:
+            raise TimeoutError('Test exceeded two minutes')
+        with bpy.context.temp_override(window=window,area=area,region=region):
+            next(steps)
+        return .06
+    except StopIteration:
+        report.update(status='passed')
+    except Exception:
+        report.update(status='failed',error=traceback.format_exc())
+    report['elapsed'] = time.monotonic()-start
+    (folder/'navigation.json').write_text(json.dumps(report,indent=2),encoding='utf8')
+    print(json.dumps(report),flush=True)
+    if viewport.current():
+        viewport.current().close('USER')
+    if runtime.active:
+        runtime.active.close(silent=True)
+    addon.unregister()
+    bpy.ops.wm.quit_blender()
+
+
+bpy.app.timers.register(tick,first_interval=.6)

@@ -1,6 +1,8 @@
 # Shared Blosm viewport framework proposal
 
-Status: foundation and basic panorama viewer implemented, 13 November 2026.
+Status: foundation and panorama viewer implemented, 13 November 2026.
+Stage 1 [Mapillary camera navigation](../mapillary/Navigation.md) adds
+ordinary photos, panoramas and immediate steps between them, 11 December 2026.
 See the [version 1 API and handoff](../viewport/README.md) for actual signatures,
 supported behavior and limits. This document remains the broader design: map
 selection, feeds, coordinated service admission and smooth transitions are future
@@ -36,7 +38,8 @@ The first uses are:
 
 | Feature | Main canvas | Supporting interface |
 | --- | --- | --- |
-| Mapillary panorama | Perspective view into a spherical photograph, aligned with the scene | Opacity, loading state, attribution, close button; capture navigation later |
+| Mapillary panorama | Perspective view into a spherical photograph, aligned with the scene | Opacity, loading state, attribution, close button, sequence and spatial steps |
+| Google Street View panorama (planned, §9.4) | Standalone, on-demand tiled panorama | Shared look, zoom and directional arrows; Google attribution and reporting link |
 | Photo navigation | Smooth changes between panoramas or between ordinary photos in camera view | Shared transition timing, ready-before-motion loading and interruption behavior |
 | Area selection | Pannable, zoomable geographic map with a selection rectangle | Coordinates, area information, Apply/Cancel, optional side cards |
 | Product/news content | Image and text cards alongside another canvas | Links, dismiss controls, scrolling and refresh state |
@@ -869,6 +872,35 @@ and the final native-camera handoff. Also test memory with two large images and
 repeated transitions, no per-frame undo records, and no source-camera mutation.
 Panorama-to-ordinary-photo transitions are a possible later adapter combination;
 they are not required to deliver the two same-type navigation paths above.
+
+### 9.4 Shared navigation for Mapillary and Google Street View
+
+Stage 1 implements the shared controls and Mapillary provider. The optional
+building matches list and the Google provider remain separate tasks.
+A destination can be an
+imported camera or a temporary panorama reference. The viewer must be able to
+open a destination, look around, zoom and follow a directional arrow without
+requiring a Blender camera, packed image, sequence ID or visibility module.
+Keep controls and interaction consistent. Each provider supplies its available
+destinations, their bearings, image loading and attribution.
+
+* **Mapillary:** derive neighbors from eligible imported cameras. Offer sequence
+  navigation when available. The optional visibility module can supply an
+  ordered set of building matches.
+* **Google Street View (planned):** use the [Street View Tiles API](https://developers.google.com/maps/documentation/tile/streetview).
+  Follow the current panorama's links and headings, handle expired panorama IDs
+  and load tiles on demand. Reserve space for Google Maps branding, per-panorama
+  copyright and a clickable problem-report link at bottom right. Follow the
+  [tile policies](https://developers.google.com/maps/documentation/tile/policies);
+  do not prefetch neighbors, pack imagery into the scene or run visibility
+  analysis on Google content.
+
+Plan a standalone Street View experience. The [standard terms](https://cloud.google.com/maps-platform/terms)
+restrict use with non-Google maps. Where the [EEA terms, part B §9.1](https://cloud.google.com/terms/maps-platform/eea/maps-service-terms)
+apply, the restriction covers any map, including visual association and certain
+links. Verify the proposed Blender workflow against the applicable terms before
+delivery. Do not assume that hiding a map or disabling transparency alone
+permits linking Street View to a georeferenced scene.
 
 ## 10. Area-selection adapter handoff
 

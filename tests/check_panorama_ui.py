@@ -173,6 +173,9 @@ def tick():
                 state.update(phase=3,frames=0)
             elif phase==3 and state['frames']>=5:
                 surface=state['surface']
+                # The wheel animates on the session timer, independently of
+                # this test's timer. Measure only the effect of resizing.
+                if surface.animating:return .1
                 check('look and zoom keep eye fixed',(area.spaces.active.region_3d.view_matrix.inverted().translation-obj.location).length<1e-4)
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'panorama_transparent.png'))
                 state['old_width']=region.width

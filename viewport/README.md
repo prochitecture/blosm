@@ -33,7 +33,7 @@ Subclass `viewport.session.Surface`. Its default hooks are no-ops:
 | `attach(session)` | Main-thread setup, capabilities validation and bounded preparation; call `super().attach(session)` |
 | `layout(frame)` | Allocate logical rectangles; called when available size or UI scale changes |
 | `handle(event)` | Return `ui.HANDLED` or `ui.PASS_THROUGH`; never block on IO |
-| `tick(budget_seconds)` | Bounded preparation; return next polling interval, clamped to 50–250 ms; default 200 ms |
+| `tick(budget_seconds)` | Bounded preparation; return next polling interval, normally 50–250 ms; default 200 ms |
 | `animate(elapsed_seconds)` | Optional per-frame main-thread update while `animating` is true; elapsed wall time is capped at 100 ms |
 | `draw(frame, painter)` | Draw prepared resources; no decoding, network, IDs or undo writes |
 | `cancel_gesture()` | Release canvas/widget capture on resizing or focus loss |
@@ -56,6 +56,12 @@ sanitized before they are raised into this layer.
 Closed modal instances finish on the next input event; graphics, assets, loading
 subscriptions and the registry are cleaned immediately. The lightweight global
 lifecycle timer stops at its next tick. No perpetual redraw is performed at idle.
+
+While a finite batch of CPU work is available, expose `preparing=True` and
+return a delay as short as 10 ms from `tick`. The time budget per call is
+unchanged. Clear the flag when the batch completes. Network waits and idle
+views should use the normal cadence. Mapillary uses this for indexing visible
+cameras; no separate thread or animation loop is needed.
 
 For transient animation, expose `animating=True` while frames are needed and
 call `session.request_animation()` once when beginning it (for example from a
@@ -84,6 +90,17 @@ and tested with ordinary Python. Layout is deliberately small: assign rectangles
 in `layout()`, show/hide optional children at meaningful widths, and use nested
 containers where useful. There is no fixed list of feature modes, HTML renderer,
 text-input implementation or general constraint solver.
+
+[`browse.BrowseControls`](browse.py) combines an optional ordered strip with
+independent directional links, an opacity slider, attribution and loading
+controls. `set_moves(moves, title, details)` takes an action-to-destination
+mapping, a label and optional hover details keyed by destination. Use
+`previous`/`next` for ordered steps and `forward`/`back`/`left`/`right` for
+spatial steps. Omit unavailable actions. The move callback receives the
+opaque destination. Pass `None` for the opacity callbacks to omit the slider
+on surfaces that must stay opaque. The component never looks up a Blender object, projects
+a geographic coordinate or downloads an image. The consumer handles source
+eligibility, attribution content and any provider-specific controls.
 
 `ui.ClickDrag(press_event, threshold)` distinguishes click jitter from deliberate
 dragging, retaining the press's modifiers and considering coalesced releases.
@@ -130,7 +147,8 @@ despite unrelated direct flag changes. No scene scan is performed per frame.
 
 The host creates `draw.Painter` while a graphics context is available. It provides:
 
-* `rect(rect, color)` and `text(text, x, y, max_width=..., size=...)`.
+* `rect(rect, color)`, `arrow(rect, direction, color)` (up, right, down, left)
+  and `text(text, x, y, max_width=..., size=..., center=False)`.
 * `image(image_ref, rect, fit='contain', opacity=1)`; `cover` and explicit
   `stretch` are also supported.
 * Nested `clip(rect)` and `pixel_clip()` for custom shaders.

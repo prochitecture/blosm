@@ -190,7 +190,7 @@ def load_photo(content, image_id, creator):
 
 
 class PhotoImport:
-    def __init__(self,context,obj,token,*,transport=None,activate=True,report_result=True):
+    def __init__(self,context,obj,token,*,transport=None,activate=True,report_result=True,browse=False):
         if not token or any(c.isspace() for c in token):
             raise ValueError('Set a valid Mapillary client access token in Blosm preferences')
         self.scene, self.view_layer = context.scene, context.view_layer
@@ -203,6 +203,8 @@ class PhotoImport:
         self.image = None
         self.result_error = None
         self.activate,self.report_result = activate,report_result
+        self.browse = browse
+        self.displayed = False
         self.transport = transport if transport is not None else DownloadTransport(
             max_requests=1,max_bytes=MAX_BYTES,max_buffer_bytes=MAX_BYTES)
         self.job = Job(self.steps(),self.transport,validate=self.validate)
@@ -235,6 +237,7 @@ class PhotoImport:
                 # selected a different camera (possibly queuing its photo).
                 if self.activate and self.view_layer.objects.active == self.obj:
                     show_photo(bpy.context,self.obj,image,self.area)
+                    self.displayed = True
         except Exception:
             bpy.data.images.remove(image)
             raise
@@ -250,14 +253,25 @@ class PhotoImport:
 
     def finish(self,silent=False):
         self.result_error = redact_text(self.job.error,headers=self.headers) if self.job.error else None
+        self.headers.clear()
+        if not silent and self.browse and self.displayed and not self.job.error and not self.job.cancelled:
+            from .. import viewport
+            from .panorama import browse_photo
+            # Start after publication and its undo checkpoint. Never replace
+            # another viewer that opened while this initial photo was loading.
+            if (viewport.current() is None and self.scene.camera == self.obj
+                    and self.view_layer.objects.active == self.obj and self.area in list(self.window.screen.areas)):
+                try:
+                    browse_photo(bpy.context,self.obj,self.area)
+                except RuntimeError as error:
+                    runtime.notify('WARNING', 'Mapillary navigation unavailable: '+str(error))
         if not silent and self.report_result:
             if self.job.error:
-                runtime.notify_result('ERROR','Mapillary photo failed: '+redact_text(self.job.error,headers=self.headers))
+                runtime.notify_result('ERROR','Mapillary photo failed: '+self.result_error)
             elif self.job.cancelled:
                 runtime.notify_result('INFO','Mapillary photo download cancelled')
-            else:
+            elif not self.browse:
                 runtime.notify_result('INFO','Mapillary photo loaded')
-        self.headers.clear()
 
     def run_blocking(self):
         while not self.job.done:
@@ -274,7 +288,7 @@ def start_download(context,obj):
     token = get_token(prefs.preferences.mapillaryAccessToken if prefs else '')
     task = None
     try:
-        task = PhotoImport(context,obj,token)
+        task = PhotoImport(context,obj,token,browse=not bpy.app.background)
         if bpy.app.background:
             return task.run_blocking()
         runtime.start(task,context)
@@ -297,9 +311,10 @@ def _pending_tick():
     item = pending
     if item is None:
         return None
-    window,scene,layer,obj = item
+    window,scene,layer,area,obj = item
     try:
-        if (window not in list(bpy.context.window_manager.windows)
+        if (window not in list(bpy.context.window_manager.windows) or area not in list(window.screen.areas)
+                or area.type != 'VIEW_3D'
                 or scene.objects.get(obj.name) != obj or layer.objects.active != obj):
             clear_pending()
             runtime.redraw()
@@ -307,7 +322,10 @@ def _pending_tick():
         if runtime.is_busy() or window.scene != scene or window.view_layer != layer or bpy.context.mode != 'OBJECT':
             return .1
         clear_pending()
-        with bpy.context.temp_override(window=window,scene=scene,view_layer=layer):
+        # A background file can contain saved areas with no initialized UI
+        # region types. Let Blender execute headless operators without a HUD.
+        owner = {} if bpy.app.background else {'area':area}
+        with bpy.context.temp_override(window=window,scene=scene,view_layer=layer,**owner):
             # Cached activation is a scene change too: preserve the operator's
             # ordinary undo step instead of mutating the camera from this timer.
             bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT',True)
@@ -339,10 +357,12 @@ class BLOSM_OT_ViewMapillaryPhoto(bpy.types.Operator):
             if image is not None:
                 clear_pending()
                 show_photo(context,obj,image)
+                from .panorama import browse_photo
+                browse_photo(context,obj,view_area(context))
                 return {'FINISHED'}
             if runtime.is_busy():
                 clear_pending()
-                pending = (context.window,context.scene,context.view_layer,obj)
+                pending = (context.window,context.scene,context.view_layer,view_area(context),obj)
                 bpy.app.timers.register(_pending_tick,first_interval=.1)
                 self.report({'INFO'},'Photo queued until the current Blosm import finishes or is cancelled')
                 runtime.redraw()
