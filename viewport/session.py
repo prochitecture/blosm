@@ -45,6 +45,7 @@ class Session:
         self.generation,self.layout_revision = 0,0
         self.frame,self._layout_key,self.painter,self.handler = None,None,None,None
         self.closed,self.attached,self.error = False,False,None
+        self._view_controls = None
         self.next_poll,self.animation_time,self.in_tick = 0.,time.monotonic(),False
 
     @contextmanager
@@ -69,6 +70,33 @@ class Session:
             return True
         except (ReferenceError,RuntimeError):
             return False
+
+    def hide_view_controls(self):
+        """Snapshot once per viewer, including across flat/panorama handoffs."""
+        if self._view_controls is None:
+            space = self.space
+            self._view_controls = (space.show_gizmo_navigate, space.overlay.show_text,
+                                   space.overlay.show_stats, space.show_region_toolbar)
+        self._apply_view_controls(False)
+
+    def _apply_view_controls(self, restore):
+        if self._view_controls is None:
+            return
+        try:
+            # The owner may now be an inactive workspace or editor. Never
+            # substitute the current context's area or active space here.
+            if self.area not in self.screen.areas[:] or self.space not in self.area.spaces[:]:
+                return
+            space = self.space
+            navigate, text, stats, toolbar = self._view_controls if restore else (False,)*4
+            space.show_gizmo_navigate = navigate
+            space.overlay.show_text = text
+            space.overlay.show_stats = stats
+            # A redundant write to a hidden toolbar can start another fade.
+            if self._view_controls[3] or space.show_region_toolbar:
+                space.show_region_toolbar = toolbar
+        except ReferenceError:
+            pass  # The editor was destroyed.
 
     def select_object(self, x, y, *, toggle=False):
         """Native Object Mode picking at logical WINDOW-region coordinates.
@@ -205,6 +233,7 @@ class Session:
                     self.attached=False
                     self.surface.detach(reason)
             finally:
+                self._apply_view_controls(True)
                 if self.painter: self.painter.release()
                 self.painter=None
                 try: self.area.tag_redraw()
@@ -312,14 +341,38 @@ def stop(*_):
     if bpy.app.timers.is_registered(_tick): bpy.app.timers.unregister(_tick)
 
 
+@persistent
+def _before_save(*_):
+    # Viewport settings are serialized with the screen in a .blend file.
+    if active is not None:
+        active._apply_view_controls(True)
+
+
+@persistent
+def _after_save(*_):
+    if active is not None:
+        active._apply_view_controls(False)
+
+
+def _handlers():
+    handlers = bpy.app.handlers
+    yield handlers.load_pre, stop
+    yield handlers.undo_pre, stop
+    yield handlers.redo_pre, stop
+    yield handlers.save_pre, _before_save
+    yield handlers.save_post, _after_save
+    if hasattr(handlers, 'save_post_fail'):
+        yield handlers.save_post_fail, _after_save
+
+
 def register():
     for cls in (BLOSM_OT_ViewportSession,BLOSM_OT_CloseViewport,BLOSM_OT_ViewportReport): bpy.utils.register_class(cls)
-    for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
-        handlers.append(stop)
+    for handlers, callback in _handlers():
+        handlers.append(callback)
 
 
 def unregister():
     stop()
-    for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
-        if stop in handlers: handlers.remove(stop)
+    for handlers, callback in _handlers():
+        if callback in handlers: handlers.remove(callback)
     for cls in (BLOSM_OT_ViewportReport,BLOSM_OT_CloseViewport,BLOSM_OT_ViewportSession): bpy.utils.unregister_class(cls)

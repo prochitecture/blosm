@@ -148,11 +148,16 @@ def click(item):
 
 
 def open_flat(obj):
-    layer.objects.active = obj
+    window.view_layer.objects.active = obj
     obj.select_set(True)
     assert bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT',True)=={'FINISHED'}
     assert viewport.current()
     return viewport.current().surface
+
+
+def view_controls(view):
+    return (view.show_gizmo_navigate, view.overlay.show_text,
+            view.overlay.show_stats, view.show_region_toolbar)
 
 
 def scenario():
@@ -251,6 +256,11 @@ def scenario():
         camera(i+20,100+i%300,100+i//300,sequence='scale',packed=False)
     layer.update()
     hidden.hide_set(True)
+    space.show_gizmo_navigate = space.overlay.show_text = True
+    space.overlay.show_stats = space.show_region_toolbar = True
+    original_controls = view_controls(space)
+    other_views = [(v, view_controls(v)) for screen in bpy.data.screens
+                   for a in screen.areas for v in a.spaces if v.type=='VIEW_3D' and v!=space]
     bpy.context.preferences.edit.use_global_undo = True
     started = time.monotonic()
     s = open_flat(a)
@@ -269,10 +279,19 @@ def scenario():
     s.cameras.advance = original
     report['indexed'] = len(s.cameras.index.images)
     check('visible imported cameras only',report['indexed']==8+args.count)
+    yield from wait_for(lambda:not space.show_region_toolbar)
+    report.update(initial=original_controls,during=view_controls(space),others=len(other_views),
+                  overlays=space.overlay.show_overlays,gizmo=space.show_gizmo)
+    check('photo hides only the owner controls',not any(view_controls(space))
+          and space.overlay.show_overlays and space.show_gizmo
+          and other_views and all(view_controls(v)==state for v,state in other_views))
     ui = s.controls
     check('native ordinary camera has ordered and directional navigation',
           scene.camera==a and ui.title=='Sequence  1 / 6'
           and ui.moves==dict(next=key(1),forward=key(1),left=key(5),right=key(4)))
+    # Wait for the toolbar fade and the resulting layout change before
+    # computing coordinates for a simulated click.
+    yield from wait_for(lambda:s.session.frame.available.x<1)
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'ordinary.png'))
     click(ui.arrows['next'])
@@ -280,6 +299,11 @@ def scenario():
     check('ordinary to panorama in one viewer',s.immersive and b.hide_get()
           and scene.camera==a and space.region_3d.view_perspective=='PERSP' and s.ready)
     check('temporary hide keeps sequence position',ui.title=='Sequence  2 / 6')
+    check('panorama handoff keeps the toolbar and labels hidden',not any(view_controls(space)))
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder/'during_view.blend'),copy=True)
+    yield
+    yield from wait_for(lambda:not space.show_region_toolbar)
+    check('saving keeps the live viewer clean',not any(view_controls(space)))
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'panorama.png'))
     s.set_opacity(.64)
@@ -368,6 +392,12 @@ def scenario():
     bpy.ops.ed.undo()
     check('undo closes viewer and restores previous camera',viewport.current() is None
           and not visibility._leases and window.scene.camera.get('mapillary_image_id')==key(6))
+    yield from wait_for(lambda:space.show_region_toolbar)
+    check('undo restores the initial viewport controls',view_controls(space)==original_controls)
+    yield
+    space.show_region_toolbar = space.overlay.show_text = False
+    yield from wait_for(lambda:not space.show_region_toolbar)
+    mixed = view_controls(space)
     yield
     # Open an already cached panorama through the original panel operator.
     current = bpy.data.objects['Test '+key(1)]
@@ -375,12 +405,35 @@ def scenario():
     bpy.ops.blosm.view_mapillary_panorama()
     s = viewport.current().surface
     yield from wait_for(lambda:s.cameras.index is not None)
+    yield
+    check('direct panorama hides controls',not any(view_controls(space)))
     s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
     check('direct panorama entry can step back into a native camera',
           s.obj==window.scene.camera and s.identity==key(0) and not current.hide_get())
     space.region_3d.view_perspective = 'PERSP'
     yield from wait_for(lambda:viewport.current() is None)
     check('leaving camera view ends ordinary browsing',not visibility._leases)
+    yield
+    yield from wait_for(lambda:not space.show_region_toolbar)
+    check('previously hidden toolbar and text stay hidden',view_controls(space)==mixed)
+    space.show_region_toolbar = True
+    space.overlay.show_stats = False
+    yield from wait_for(lambda:space.show_region_toolbar)
+    prior = view_controls(space)
+    s = open_flat(window.scene.camera)
+    yield from wait_for(lambda:not space.show_region_toolbar and s.session.frame.available.x<1)
+    click(s.controls.close)
+    yield from wait_for(lambda:viewport.current() is None)
+    yield from wait_for(lambda:space.show_region_toolbar)
+    check('Exit viewer restores toolbar and preserves disabled statistics',view_controls(space)==prior)
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'after_exit.png'))
+    s = open_flat(window.scene.camera)
+    window.event_simulate(type='ESC',value='PRESS')
+    window.event_simulate(type='ESC',value='RELEASE')
+    yield from wait_for(lambda:viewport.current() is None)
+    yield from wait_for(lambda:space.show_region_toolbar)
+    check('Escape restores the same viewport controls',view_controls(space)==prior)
 
 
 steps = scenario()

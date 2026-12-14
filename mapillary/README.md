@@ -84,7 +84,13 @@ with no background handlers or separate import/download job.
 
 Open **View Mapillary photo** or **View Mapillary panorama** on an imported
 camera. The controls appear in that 3D View. In Object Mode, with the pointer
-over the viewport:
+over the viewport, use the controls below.
+
+The viewer temporarily hides Blender's left toolbar, navigation gizmos,
+viewport text and statistics in this 3D View. Switching between photos
+and panoramas keeps them hidden. Leaving the viewer restores each setting
+to its original state, including a toolbar that was already hidden. Other
+views, object selection and geometry overlays remain available.
 
 | Action | Mouse | Keyboard |
 | --- | --- | --- |

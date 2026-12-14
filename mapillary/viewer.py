@@ -42,6 +42,7 @@ class PhotoBrowser(Surface):
 
     def attach(self, session):
         super().attach(session)
+        session.hide_view_controls()
         session.painter.prepare_ground_arrows()
         self.cameras = Cameras(session)
         self.controls = BrowseControls(self.move, session.request_close, lambda: self.opacity,

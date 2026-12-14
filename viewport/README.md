@@ -21,6 +21,11 @@ In an installed extension, use relative package imports rather than assuming
 or `None`. There is one interactive session across the addon; opening another
 replaces the previous one. The registry is the only place enforcing that limit.
 
+Surfaces can call `session.hide_view_controls()` during attachment to hide
+navigation gizmos, text, statistics and the left toolbar in the owning view.
+The session records the original settings once, restores them for file saves
+and reapplies them on exit, including failed startup and Undo.
+
 Call from the target 3D View, including its sidebar. The host resolves that
 area's WINDOW region and never chooses another editor. Background Blender,
 quad view and non-3D contexts are rejected. No network or scene transaction is
