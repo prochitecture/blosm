@@ -24,6 +24,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--artifacts',type=Path,required=True)
 parser.add_argument('--scene',type=Path)
 parser.add_argument('--previews',type=Path)
+parser.add_argument('--panorama',type=Path,help='Packed photos to pair with a real camera import')
 parser.add_argument('--count',type=int,default=0)
 args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
 folder = args.artifacts
@@ -134,12 +135,16 @@ def wait_for(predicate):
         yield
 
 
-def click(item):
+def pointer(item, event_type, value):
     r,s = item.rect,viewport.current().frame.scale
     assert item.visible
+    window.event_simulate(type=event_type,value=value,
+        x=round(region.x+s*(r.x+r.width/2)),y=round(region.y+s*(r.y+r.height/2)))
+
+
+def click(item):
     for value in ('PRESS','RELEASE'):
-        window.event_simulate(type='LEFTMOUSE',value=value,
-            x=round(region.x+s*(r.x+r.width/2)),y=round(region.y+s*(r.y+r.height/2)))
+        pointer(item,'LEFTMOUSE',value)
 
 
 def open_flat(obj):
@@ -155,6 +160,32 @@ def scenario():
         window.event_simulate(type='ESC',value=value)
     yield
     yield
+    if args.panorama:
+        with bpy.data.libraries.load(str(args.panorama),link=False) as (source,destination):
+            destination.images = source.images
+        obj = next(o for o in scene.objects if o.get('mapillary_image_id')=='1079237249490765')
+        layer.objects.active = obj
+        bpy.ops.blosm.view_mapillary_panorama()
+        s = viewport.current().surface
+        yield from wait_for(lambda:s.cameras.index is not None and s.ready)
+        ui = s.controls
+        report.update(indexed=len(s.cameras.index.images), moves=ui.moves, source=s.identity)
+        check('cached panorama supplies real directional links',s.immersive and ui.directions and not transports)
+        s.set_opacity(1.)
+        s.session.invalidate()
+        yield
+        action = 'back' if 'back' in ui.directions else next(iter(ui.directions))
+        arrow = ui.arrows[action]
+        pointer(arrow,'MOUSEMOVE','NOTHING')
+        yield from wait_for(lambda:ui.router.hover is arrow)
+        yield
+        bpy.ops.screen.screenshot(filepath=str(folder/'panorama_hover.png'))
+        destination_id = ui.moves[action]
+        click(arrow)
+        yield from wait_for(lambda:s.target is not None)
+        check('panorama click requests the highlighted destination',
+              s.target['mapillary_image_id']==destination_id)
+        return
     if args.scene:
         s = open_flat(scene.camera)
         yield from wait_for(lambda:s.cameras.index is not None)
@@ -175,6 +206,25 @@ def scenario():
                     obj = s.cameras.objects[dest]
                     creator = json.loads(obj['mapillary_metadata']).get('creator') or {}
                     photo.load_photo((args.previews/(dest+'.jpg')).read_bytes(),dest,creator.get('username',''))
+            frame = s.controls.image
+            space.region_3d.view_camera_zoom = 12.
+            space.region_3d.view_camera_offset = (.04,0.)
+            s.session.invalidate()
+            yield from wait_for(lambda:s.controls.image.width>frame.width*1.1)
+            check('spatial controls follow native zoom and pan inside the photo',
+                  abs(s.controls.pad.x-(frame.x+frame.width/2))>5 and
+                  all(s.controls.image.contains(a.rect.x,a.rect.y) for a in
+                      s.controls.arrows.values() if a.visible and a.key in s.controls.directions))
+            space.region_3d.view_camera_offset = (0.,0.)
+            space.region_3d.view_camera_zoom = 27.
+            s.set_opacity(1.)
+            s.session.invalidate()
+            yield from wait_for(lambda:s.controls.image.width>frame.width*1.7)
+            back = s.controls.arrows['back']
+            pointer(back,'MOUSEMOVE','NOTHING')
+            yield from wait_for(lambda:s.controls.router.hover is back)
+            yield
+            bpy.ops.screen.screenshot(filepath=str(folder/'berlin_hover.png'))
             space.region_3d.view_camera_zoom = 12.
             click(s.controls.arrows['previous'])
             yield from wait_for(lambda:s.identity==previous)
@@ -233,9 +283,13 @@ def scenario():
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'panorama.png'))
     s.set_opacity(.64)
+    before = ui.arrows['forward'].direction
     s.drag_look(-80,10)
     yaw, pitch = s.navigation.yaw, s.navigation.pitch
-    s.handle(InputEvent('UP_ARROW','PRESS',alt=True))
+    check('turning rotates the projected direction toward the target',
+          before != ui.arrows['forward'].direction and ui.moves['forward']==key(2))
+    click(ui.arrows['forward'])
+    yield from wait_for(lambda:s.obj==c)
     check('panorama step carries look direction and transfers temporary hiding',
           s.obj==c and not b.hide_get() and c.hide_get()
           and abs(s.navigation.yaw-yaw)<1e-5 and abs(s.navigation.pitch-pitch)<1e-5)

@@ -89,11 +89,17 @@ over the viewport:
 | Action | Mouse | Keyboard |
 | --- | --- | --- |
 | Previous / next in capture order | Arrows beside **Sequence** at the top | Alt + Left / Right (or Alt + Down / Up) |
-| Step to a nearby viewpoint | Directional arrows near the bottom | Up, Down, Left, Right |
+| Step to a nearby viewpoint | White chevrons near the bottom of the image | Up, Down, Left, Right |
 | End browsing | **Exit viewer** / **Exit panorama** | Esc |
 
-Hover over an arrow for the target type and distance. Missing directions are
-omitted. A sequence count such as **3 / 8** is for distinct, visible imported
+The chevrons point toward nearby cameras. They turn as you look around a
+panorama and stay within the visible part of an ordinary photo as you pan
+or zoom. Hover to see a blue highlight and the destination type and
+distance. Only available directions appear. The ground effect works without
+a terrain mesh. Perspective makes the forward arrow smaller than the back
+arrow regardless of the travel distance.
+
+A sequence count such as **3 / 8** is for distinct, visible imported
 images of that sequence with known capture times. There is no wraparound.
 The date and contributor identify the displayed image. Click its Mapillary
 credit to open the source. In smaller viewports the overlay drops secondary

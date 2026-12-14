@@ -5,7 +5,7 @@ import gpu
 from mathutils import Matrix, Vector
 from gpu_extras.batch import batch_for_shader
 from .. import viewport
-from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH
+from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
 from ..viewport.assets import ImageRef
 from ..viewport.navigation import PanoramaControls
 from ..viewport.visibility import TemporaryHide
@@ -113,6 +113,8 @@ class MapillaryViewer(PhotoBrowser):
         self.snapshot = self.view_state()
         if self.immersive:
             self.prepare_panorama(self.obj)
+        else:
+            self.session.space.region_3d.update()
 
     def prepare_panorama(self, obj, image=None):
         space = self.session.space
@@ -193,6 +195,8 @@ class MapillaryViewer(PhotoBrowser):
                 photo.show_photo(context, obj, image, self.session.area)
                 if not self.immersive:
                     rv.view_camera_zoom, rv.view_camera_offset = framing
+                # The next input can arrive before Blender redraws the frame.
+                rv.update()
                 self.release_panorama()
                 self.immersive = False
                 if was_active:
@@ -335,6 +339,18 @@ class MapillaryViewer(PhotoBrowser):
         if self.mode=='OBJECT' and event.type=='F' and event.value=='PRESS' and event.shift:self.session.request_close()
         return PASS_THROUGH
 
+    def photo_rect(self, frame):
+        # Blender updates this matrix when the user pans/zooms the native
+        # camera view, even when the WINDOW region has not been resized.
+        projection = self.session.space.region_3d.window_matrix
+        corners = self.obj.data.view_frame(scene=self.session.scene)
+        projected = [projection @ corner.to_4d() for corner in corners]
+        if any(p.w <= 0 for p in projected):
+            return Rect(0,0,0,0)
+        x = [(p.x/p.w+1)*frame.region.width/2 for p in projected]
+        y = [(p.y/p.w+1)*frame.region.height/2 for p in projected]
+        return Rect(min(x), min(y), max(x)-min(x), max(y)-min(y))
+
     def draw(self,frame,painter):
         # A native gizmo/operator can bypass our input handler. Never draw the
         # photograph using that unowned projection; the next event/tick exits.
@@ -353,6 +369,8 @@ class MapillaryViewer(PhotoBrowser):
             self.shader.uniform_float('clip_rect',painter.pixel_clip())
             self.shader.uniform_sampler('photo_texture',self.image_ref.texture)
             self.batch.draw(self.shader)
+        if not self.immersive:
+            self.controls.fit_ground(self.photo_rect(frame))
         self.controls.draw(painter)
 
     def detach(self, reason):

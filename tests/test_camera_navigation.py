@@ -8,6 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mapillary.neighbors import Capture, Index, spatial_steps
 from viewport.browse import BrowseControls
+from viewport.ground import DEPTH, DIRECTIONS, RADIUS, SQUASH, directions
 from viewport.ui import InputEvent, Rect, HANDLED, PASS_THROUGH
 
 
@@ -121,6 +122,52 @@ class Controls(unittest.TestCase):
         self.ui.set_moves(dict(next='X'),'Sequence')
         self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',r.x+5,r.y+5))
         self.assertFalse(self.visited)
+
+    def test_projected_clicks_and_empty_corners(self):
+        self.ui.set_moves(dict(forward='C',back='D'),'Sequence')
+        self.layout(1060,620)
+        front, back = (self.ui.arrows[key] for key in ('forward','back'))
+        self.assertGreater(front.rect.y,back.rect.y)
+        self.assertLess(front.rect.width,back.rect.width)
+        pad = self.ui.pad
+        # An off-center point within the projected disc is also clickable.
+        x,y = RADIUS*.8,-1.
+        scale = pad.scale/(1+DEPTH*y)
+        point = pad.x+x*scale,pad.y+y*SQUASH*scale
+        corner = back.rect.x+1,back.rect.y+1
+        self.assertFalse(self.ui.covers(*corner))
+        self.ui.handle(InputEvent('MOUSEMOVE','NOTHING',*point))
+        self.assertIs(self.ui.router.hover,back)
+        self.ui.handle(InputEvent('LEFTMOUSE','PRESS',*point))
+        self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',*corner))
+        self.assertFalse(self.visited)
+        for value in ('PRESS','RELEASE'):
+            self.ui.handle(InputEvent('LEFTMOUSE',value,*point))
+        self.assertEqual(self.visited,['D'])
+
+    def test_oblique_bearings_and_boundary_collisions(self):
+        self.ui.set_moves(dict(forward='C'),'Sequence',bearings={'forward':-math.pi/6})
+        self.layout(1060,620)
+        arrow = self.ui.arrows['forward']
+        self.assertAlmostEqual(arrow.direction[0],-.5)
+        self.assertLess(arrow.rect.x+arrow.rect.width/2,self.ui.pad.x)
+        for angles in [(44,46,224,226),(-44,134,136,-46),(44,46,136,226)]:
+            steps = directions(dict(zip(DIRECTIONS,map(math.radians,angles))))
+            points = list(steps.values())
+            for i,point in enumerate(points):
+                self.assertGreater(math.dist(point,points[i-1]),2*RADIUS)
+
+    def test_image_clipping_and_keyboard_fallback(self):
+        self.layout(1060,620)
+        self.ui.fit_ground(Rect(-130,70,480,250))
+        self.assertAlmostEqual(self.ui.pad.x,(13+350)/2)
+        front = self.ui.arrows['forward']
+        self.assertTrue(front.visible)
+        self.ui.fit_ground(Rect(900,70,40,250))
+        self.assertFalse(front.visible)
+        self.assertTrue(self.ui.arrows['next'].visible)
+        self.ui.handle(InputEvent('UP_ARROW','PRESS'))
+        self.assertEqual(self.visited,['C'])
 
 
 if __name__ == '__main__':

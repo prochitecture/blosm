@@ -1,10 +1,13 @@
 """Responsive ordered and directional navigation. No provider or RNA dependencies."""
+from math import pi
+
+from .ground import DIRECTIONS, GroundPad, directions
 from .ui import Button, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider
 
 PANEL = (.035, .05, .075, .94)
 ACCENT = (.12, .42, .69, 1.)
 KEYS = {'UP_ARROW':'forward', 'DOWN_ARROW':'back', 'LEFT_ARROW':'left', 'RIGHT_ARROW':'right'}
-ARROWS = {'previous':'left', 'next':'right', 'forward':'up', 'back':'down', 'left':'left', 'right':'right'}
+ORDERED = {'previous':'left', 'next':'right'}
 HINTS = {'previous':'Previous (Alt + Left)', 'next':'Next (Alt + Right)',
          'forward':'Move forward', 'back':'Move back', 'left':'Move left', 'right':'Move right'}
 
@@ -13,7 +16,18 @@ class Arrow(Button):
     def draw(self, painter, router):
         active = self in (router.hover, router.capture)
         painter.rect(self.rect, ACCENT if active else (.08, .13, .19, .96))
-        painter.arrow(self.rect, ARROWS[self.key], (.96, .98, 1., 1.))
+        painter.arrow(self.rect, ORDERED[self.key], (.96, .98, 1., 1.))
+
+
+class GroundArrow(Button):
+    pad = None
+    direction = None
+
+    def contains(self, x, y):
+        return self.pad is not None and self.pad.contains(self.direction, x, y)
+
+    def draw(self, painter, router):
+        painter.ground_arrow(self.pad, self.direction, self in (router.hover, router.capture))
 
 
 class BrowseControls:
@@ -29,11 +43,14 @@ class BrowseControls:
         self.credit = Button('credit', '', credit)
         self.retry = Button('retry', 'Retry', retry)
         self.cancel = Button('cancel', 'Cancel', cancel)
-        self.arrows = {key: Arrow(key, '', lambda k=key: self.go(k)) for key in ARROWS}
+        self.arrows = {key: (Arrow if key in ORDERED else GroundArrow)(
+            key, '', lambda k=key: self.go(k)) for key in (*ORDERED, *DIRECTIONS)}
         self.root = Container('viewer', [self.close, self.slider, self.credit, self.retry,
                                         self.cancel, *self.arrows.values()])
         self.router = Router(self.root)
         self.moves = {}
+        self.directions = {}
+        self.image = self.pad = None
         self.details = {}
         self.title = self.status = self.caption = ''
         self.enabled = True
@@ -43,15 +60,17 @@ class BrowseControls:
         if self.enabled and key in self.moves:
             self.move(self.moves[key])
 
-    def set_moves(self, moves, title, details=None):
+    def set_moves(self, moves, title, details=None, bearings=None):
         held = self.router.capture
-        if held and held.key in ARROWS and moves.get(held.key) != self.moves.get(held.key):
+        if held and held.key in self.arrows and moves.get(held.key) != self.moves.get(held.key):
             self.router.reset_capture()
         self.moves, self.title = moves, title
         self.details = details or {}
+        self.directions = directions({key:(bearings or {}).get(key, i*pi/2)
+                                      for i,key in enumerate(DIRECTIONS) if key in moves})
 
     def layout(self, available, *, ready, enabled, close_label, credit, caption, status,
-               pending, failed):
+               pending, failed, image=None):
         self.root.rect = available
         self.status, self.caption, self.enabled = status, caption, enabled
         pad = min(12., available.width/10, available.height/10)
@@ -82,13 +101,6 @@ class BrowseControls:
         self.arrows['previous'].rect = Rect(self.order.x, top-36, 36, 36)
         self.arrows['next'].rect = Rect(self.order.x+ow-36, top-36, 36, 36)
 
-        # A compact cross centred on the usable viewport. No placeholder
-        # buttons for directions without destinations.
-        base = y if w >= 790 else y+(82 if not together and self.credit.visible else 50)
-        size = 36 if w >= 340 else 30
-        positions = {'left':(-1,1), 'forward':(0,2), 'right':(1,1), 'back':(0,0)}
-        for key,(dx,dy) in positions.items():
-            self.arrows[key].rect = Rect(cx-size/2+dx*(size+2), base+dy*(size+2), size, size)
         row_top = top-(42 if ordered else 0)
         has_message = bool(status) and w >= 105 and row_top-y >= (124 if not together else 84)
         mw = min(w,540)
@@ -100,10 +112,29 @@ class BrowseControls:
         self.retry.rect = Rect(self.cancel.rect.x-(64 if self.cancel.visible else -10), self.message.y+3, 60, 30)
         if self.retry.visible and self.cancel.visible and w < 144:
             self.retry.visible = False
-        for key, arrow in self.arrows.items():
-            fits = ordered if key in ('previous','next') else (
-                w >= 106 and base+size*3+4 <= row_top-(40 if has_message else 0))
-            arrow.visible = enabled and fits and key in self.moves
+        for key in ORDERED:
+            self.arrows[key].visible = enabled and ordered and key in self.moves
+        self.ground_top = row_top-(40 if has_message else 0)
+        self.obstacles = [self.toolbar]
+        if self.credit.visible:
+            r = self.credit.rect
+            self.obstacles.append(Rect(r.x, r.y, r.width, r.height+(24 if self.caption else 0)))
+        self.image = None
+        self.fit_ground(image or available)
+
+    def fit_ground(self, image):
+        """Track the last drawn image frame, also used to hit-test the next click."""
+        if image == self.image:
+            return
+        self.image = image
+        self.pad = GroundPad.fit(image, self.root.rect, self.ground_top, self.obstacles)
+        for key in DIRECTIONS:
+            arrow = self.arrows[key]
+            arrow.visible = self.enabled and self.pad is not None and key in self.moves
+            arrow.pad = self.pad if arrow.visible else None
+            if arrow.visible:
+                arrow.direction = self.directions[key]
+                arrow.rect = self.pad.bounds(arrow.direction)
         for attr in ('focus','hover','capture'):
             widget = getattr(self.router, attr)
             if widget and not widget.visible:
@@ -160,9 +191,10 @@ class BrowseControls:
             hint = HINTS[hover.key] + ('  ·  '+detail if detail else '')
             a = self.root.rect
             width = min(296, a.width-12)
-            y = (self.order.y-31 if hover.key in ('next','previous')
-                 else self.arrows['forward'].rect.y+self.arrows['forward'].rect.height+5)
-            if a.y+42 <= y <= a.y+a.height-36:
+            # Keep destination information off the road and away from the arrows.
+            y = self.order.y-31 if self.order.width else self.ground_top-26
+            lower = self.pad.y+self.pad.scale*.65 if self.pad else a.y+42
+            if y >= lower:
                 tip = Rect(a.x+(a.width-width)/2, y, width, 26)
                 painter.rect(tip, PANEL)
                 painter.text(hint, tip.x+5, tip.y+7, size=12, max_width=tip.width-10, center=True)

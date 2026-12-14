@@ -129,7 +129,9 @@ class Cameras:
             title = 'Sequence  %d / %d' % (position, count)
         elif moves:
             title = 'Sequence'
-        moves.update(spatial_steps(self.nearby, origin.heading if yaw is None else yaw))
+        heading = origin.heading if yaw is None else yaw
+        steps = spatial_steps(self.nearby, heading)
+        moves.update(steps)
         if not title and not moves:
             title = 'No nearby cameras'
         details = {}
@@ -137,4 +139,8 @@ class Cameras:
             target = self.index.images[key]
             distance = math.hypot(target.x-origin.x, target.y-origin.y)
             details[key] = ('Panorama' if target.panoramic else 'Photo') + '  ·  %.1f m' % distance
-        return moves, title, details
+        bearings = {}
+        for action, key in steps.items():
+            target = self.index.images[key]
+            bearings[action] = math.atan2(target.x-origin.x, target.y-origin.y) - heading
+        return moves, title, details, bearings

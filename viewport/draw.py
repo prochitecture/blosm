@@ -4,6 +4,7 @@ import blf
 import gpu
 from gpu_extras.batch import batch_for_shader
 from .ui import Rect
+from .ground import DEPTH, RADIUS, SQUASH
 
 DISPLAY_RGB_GLSL = '''
 vec3 display_rgb(vec3 c) {
@@ -11,6 +12,54 @@ vec3 display_rgb(vec3 c) {
     return mix(12.92*c,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));
 }
 '''
+
+
+def ground_arrow_shader():
+    """Project a unit disc and its chevron onto a small virtual ground plane."""
+    info = gpu.types.GPUShaderCreateInfo()
+    info.vertex_in(0, 'VEC2', 'pos')
+    info.push_constant('VEC2', 'region_size')
+    info.push_constant('VEC4', 'pad')
+    info.push_constant('VEC4', 'step_data')
+    info.push_constant('VEC4', 'clip_rect')
+    info.push_constant('FLOAT', 'highlight')
+    interface = gpu.types.GPUStageInterfaceInfo('blosm_ground_arrow')
+    interface.smooth('VEC2', 'local_pos')
+    info.vertex_out(interface)
+    info.fragment_out(0, 'VEC4', 'fragColor')
+    info.vertex_source('''
+    void main() {
+        local_pos = 2.0 * pos - 1.0;
+        vec2 ground = step_data.xy + step_data.z * local_pos;
+        float w = 1.0 + step_data.w * ground.y;
+        vec2 screen = pad.xy * w + pad.zw * ground;
+        gl_Position = vec4(2.0 * screen / region_size - vec2(w), 0.0, w);
+    }''')
+    info.fragment_source('''
+    float chevron(vec2 p) {
+        vec2 dir = step_data.xy;
+        vec2 q = vec2(abs(dot(p, vec2(dir.y, -dir.x))), dot(p, dir) - 0.31);
+        vec2 arm = vec2(0.65, -0.60);
+        return length(q - arm * clamp(dot(q, arm) / dot(arm, arm), 0.0, 1.0)) - 0.115;
+    }
+    void main() {
+        if (any(lessThan(gl_FragCoord.xy, clip_rect.xy)) ||
+            any(greaterThanEqual(gl_FragCoord.xy, clip_rect.zw))) discard;
+        float d = chevron(local_pos);
+        float aa = max(0.001, 0.6 * fwidth(d));
+        float white = 1.0 - smoothstep(-aa, aa, d);
+        float shadow = 0.85 * (1.0 - smoothstep(-0.06, 0.15,
+                                            chevron(local_pos + vec2(0.0, 0.105))));
+        float radius = length(local_pos);
+        float halo = highlight * (1.0 - smoothstep(1.0-fwidth(radius), 1.0, radius));
+        // Composite the three layers locally, then supply straight alpha.
+        float blue = halo * (1.0 - shadow) * (1.0 - white);
+        float alpha = white + shadow * (1.0 - white) + blue;
+        vec3 rgb = vec3(white) + blue * vec3(0.0, 0.72, 0.98);
+        if (alpha < 0.001) discard;
+        fragColor = vec4(rgb / alpha, alpha);
+    }''')
+    return gpu.shader.create_from_info(info)
 
 
 class Painter:
@@ -26,6 +75,7 @@ class Painter:
             points = tuple((y,-x) for x,y in points)
         self.frame = None
         self.clip_rect = None
+        self.ground_shader = None
         info=gpu.types.GPUShaderCreateInfo()
         info.vertex_in(0,'VEC2','pos')
         info.push_constant('VEC4','bounds')
@@ -105,6 +155,21 @@ class Painter:
             self.shader.uniform_float('color',color)
             self.arrows[direction].draw(self.shader)
 
+    def prepare_ground_arrows(self):
+        if self.ground_shader is None:
+            self.ground_shader = ground_arrow_shader()
+
+    def ground_arrow(self, pad, direction, active):
+        shader = self.ground_shader
+        region = self.frame.region
+        shader.bind()
+        shader.uniform_float('region_size', (region.width, region.height))
+        shader.uniform_float('pad', (pad.x, pad.y, pad.scale, pad.scale*SQUASH))
+        shader.uniform_float('step_data', (*direction, RADIUS, DEPTH))
+        shader.uniform_float('clip_rect', self.pixel_clip())
+        shader.uniform_float('highlight', .43 if active else 0.)
+        self.batch.draw(shader)
+
     def text(self,value,x,y,*,size=13,color=(.94,.96,1,1),max_width=None,center=False):
         s = self.frame.scale
         r=self.clip_rect
@@ -124,6 +189,8 @@ class Painter:
         blf.position(0,x*s,y*s,0)
         blf.color(0,*color)
         blf.draw(0,value)
+        # Blender's font drawing can disable blending for subsequent widgets.
+        gpu.state.blend_set('ALPHA')
 
     def image(self,reference,rect,*,fit='contain',opacity=1.):
         """Draw a borrowed ImageRef; preserve aspect unless stretch is explicit."""
@@ -145,5 +212,6 @@ class Painter:
 
     def release(self):
         self.arrows.clear()
+        self.ground_shader = None
         self.batch = self.shader = None
         self.image_batch = self.image_shader = None

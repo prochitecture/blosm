@@ -93,14 +93,25 @@ text-input implementation or general constraint solver.
 
 [`browse.BrowseControls`](browse.py) combines an optional ordered strip with
 independent directional links, an opacity slider, attribution and loading
-controls. `set_moves(moves, title, details)` takes an action-to-destination
-mapping, a label and optional hover details keyed by destination. Use
+controls. `set_moves(moves, title, details=None, bearings=None)` takes an
+action-to-destination mapping, a label and optional hover details keyed by
+destination. Use
 `previous`/`next` for ordered steps and `forward`/`back`/`left`/`right` for
 spatial steps. Omit unavailable actions. The move callback receives the
 opaque destination. Pass `None` for the opacity callbacks to omit the slider
 on surfaces that must stay opaque. The component never looks up a Blender object, projects
 a geographic coordinate or downloads an image. The consumer handles source
 eligibility, attribution content and any provider-specific controls.
+
+Call `session.painter.prepare_ground_arrows()` on attachment. Optional
+`bearings` maps spatial action names to radians clockwise from straight
+ahead. Missing bearings use their cardinal directions. Pass the image
+rectangle in logical region pixels as `layout(..., image=rect)` or omit
+it for a full viewport. Call `fit_ground(rect)` before drawing if native
+framing can change independently of the region. [ground.py](ground.py)
+fits the targets into the visible area and clears the toolbar. Its inverse
+projection tests the same discs that the shader highlights. Override
+`Widget.contains(x,y)` for a custom hit shape on both press and release.
 
 `ui.ClickDrag(press_event, threshold)` distinguishes click jitter from deliberate
 dragging, retaining the press's modifiers and considering coalesced releases.

@@ -83,6 +83,9 @@ class Widget:
         self.key, self.rect = key, rect or Rect(0,0,0,0)
         self.visible, self.enabled = True, True
 
+    def contains(self, x, y):
+        return self.rect.contains(x, y)
+
     def handle(self, event, router):
         return PASS_THROUGH
 
@@ -106,7 +109,7 @@ class Button(Widget):
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             captured = router.capture is self
             router.capture = None
-            if captured and self.rect.contains(event.x,event.y):
+            if captured and self.contains(event.x,event.y):
                 self.action()
             return HANDLED
         if event.type in {'RET','SPACE'} and event.value == 'PRESS':
@@ -172,7 +175,7 @@ class Container(Widget):
             if isinstance(child,Container):
                 hit = child.hit(x,y)
                 if hit is not None: return hit
-            elif child.rect.contains(x,y):
+            elif child.contains(x,y):
                 return child
         return None
 

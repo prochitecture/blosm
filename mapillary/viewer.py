@@ -42,6 +42,7 @@ class PhotoBrowser(Surface):
 
     def attach(self, session):
         super().attach(session)
+        session.painter.prepare_ground_arrows()
         self.cameras = Cameras(session)
         self.controls = BrowseControls(self.move, session.request_close, lambda: self.opacity,
                                        self.set_opacity, self.open_credit, self.retry_load,
@@ -82,7 +83,8 @@ class PhotoBrowser(Surface):
         self.controls.layout(frame.available, ready=self.ready,
             enabled=self.ready and self.mode=='OBJECT', close_label=self.close_label,
             credit='Mapillary · CC-BY-SA', caption=caption, status=self.status,
-            pending=self.target is not None, failed=self.failed)
+            pending=self.target is not None, failed=self.failed,
+            image=None if self.immersive else self.photo_rect(frame))
 
     def update_mode(self):
         if self.mode != bpy.context.mode:

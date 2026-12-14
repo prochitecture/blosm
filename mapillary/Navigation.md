@@ -51,6 +51,16 @@ supply a different ordered list. No provider lookup happens inside drawing.
 See [the framework proposal](../docs/VIEWPORT_FRAMEWORK_PROPOSAL.md#94-shared-navigation-for-mapillary-and-google-street-view)
 for the separate Google Street View scope.
 
+For each spatial step, send the bearing from the displayed camera to the
+chosen destination relative to the current view. [GroundPad](../viewport/ground.py)
+places the targets one unit from a common centre on a virtual horizontal plane.
+Two targets near a sector boundary may be spread apart to keep both clickable.
+This only adjusts the display. The choices, distances, sequence and shortcuts
+are unchanged. The plane is a viewport overlay with no terrain sampling, scene
+objects or depth occlusion. Its tilt stays fixed even when looking up or down.
+For flat photos the camera frame is projected through Blender's current window
+matrix so the controls follow native offsets and zoom between layout updates.
+
 The initial flat-photo action opens the controls after the native background
 is published. A panoramic entry opens the session first and loads in place.
 On subsequent steps, try the packed image cache first. Missing images use a
@@ -75,14 +85,17 @@ camera changes. Undo, file load and add-on shutdown close the session.
 
 * [Standalone tests](../tests/test_camera_navigation.py): capture order and
   ties, missing data, grid boundaries, direction, mixed camera ranking, input
-  and changing destinations during a mouse press.
+  and changing destinations during a mouse press. The projection checks cover
+  oblique bearings, collisions, clipping and clicks at the edge of a disc.
 * [Native UI test](../tests/check_camera_navigation.py): use an isolated
   Blender process with `--factory-startup --disable-autoexec --offline-mode
   --enable-event-simulate` and pass `--artifacts <directory>` after `--`.
   It uses packed photos and delayed in-memory HTTP fixtures. Add
   `--count 10000` for the scale case. Alternatively use `--scene` for the
   Berlin visibility fixture and `--previews` for the local optics benchmark
-  JPG directory. The test does not save to the input file.
+  JPG directory. For a cached panorama, pair `--scene` from the live camera
+  test with `--panorama` pointing to the live photo fixture containing
+  image 1079237249490765. The test does not save to the input file.
 * The 10,008-entry Blender 5.3 run reached a usable index in 3.60 s from
   opening the cached photo. The 82 measured follow-up turns used 344 ms
   total, with an 11 ms maximum. The initial visible-object snapshot, sorting,
