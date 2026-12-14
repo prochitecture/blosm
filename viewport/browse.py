@@ -12,6 +12,16 @@ HINTS = {'previous':'Previous (Alt + Left)', 'next':'Next (Alt + Right)',
          'forward':'Move forward', 'back':'Move back', 'left':'Move left', 'right':'Move right'}
 
 
+class ExitButton(Button):
+    def contains(self, x, y):
+        r = self.rect
+        radius = r.width/2
+        return (x-r.x-radius)**2 + (y-r.y-radius)**2 <= radius**2
+
+    def draw(self, painter, router):
+        painter.exit_button(self.rect, router.hover is self)
+
+
 class Arrow(Button):
     def draw(self, painter, router):
         active = self in (router.hover, router.capture)
@@ -38,7 +48,7 @@ class BrowseControls:
     """
     def __init__(self, move, close, get_opacity, set_opacity, credit, retry, cancel):
         self.move = move
-        self.close = Button('close', 'Exit', close)
+        self.close = ExitButton('close', 'Exit viewer (Esc)', close)
         self.slider = Slider('opacity', 'Opacity', get_opacity, set_opacity)
         self.credit = Button('credit', '', credit)
         self.retry = Button('retry', 'Retry', retry)
@@ -69,7 +79,7 @@ class BrowseControls:
         self.directions = directions({key:(bearings or {}).get(key, i*pi/2)
                                       for i,key in enumerate(DIRECTIONS) if key in moves})
 
-    def layout(self, available, *, ready, enabled, close_label, credit, caption, status,
+    def layout(self, available, *, ready, enabled, credit, caption, status,
                pending, failed, image=None):
         self.root.rect = available
         self.status, self.caption, self.enabled = status, caption, enabled
@@ -77,31 +87,32 @@ class BrowseControls:
         x, y = available.x+pad, available.y+pad
         w, h = available.width-2*pad, available.height-2*pad
         cx, top = x+w/2, y+h
-        # The bottom strip never intercepts the whole width of a large editor.
-        wide = w >= 680
-        slider = ready and self.slider.set_value is not None and w >= 204
-        close_width = 118 if wide else 52
-        tw = min(w, close_width + (180 if slider else 0) + 12)
-        self.toolbar = Rect(x, y, tw, min(42, h))
-        self.close.visible = h >= 36 and w >= 56
-        self.close.label = close_label if wide else 'Exit'
-        self.close.rect = Rect(x+5, y+5, min(close_width, w-10), min(32,h-10))
-        self.slider.visible = slider and h >= 42
-        self.slider.rect = Rect(x+10+close_width, y+5, tw-close_width-15, 32)
+        # Anchor to the usable area, including when a sidebar covers the region.
+        size = min(36, w, h)
+        self.close.visible = size >= 24
+        self.close.rect = Rect(x+w-size, top-size, size, size)
+        reserve = size+8
 
-        # Leave Blender's native viewport labels and gizmo unobstructed.
-        together = w >= 460
+        wide = w >= 680
+        self.slider.visible = ready and self.slider.set_value is not None and w >= 144 and h >= 86
+        tw = min(w, 190)
+        self.toolbar = Rect(x, y, tw, 42) if self.slider.visible else Rect(0,0,0,0)
+        self.slider.rect = Rect(x+5, y+5, tw-10, 32)
+
+        together = w >= 390 or not self.slider.visible
         self.credit.visible = w >= 145 and h >= (104 if together else 200)
         self.credit.label = credit
         cw = min(w, 236 if wide else 185)
         self.credit.rect = Rect(x+w-cw, y+5 if together else y+46, cw, 32)
-        ordered = bool(self.title) and h >= 86 and w >= 128
-        ow = min(w, 236)
-        self.order = Rect(cx-ow/2, top-36, ow, 36) if ordered else Rect(0,0,0,0)
+        # Shift the sequence strip left only when centering would cover Exit.
+        ordered = bool(self.title) and h >= 86 and w-reserve >= 128
+        ow = min(w-reserve, 236)
+        ox = min(cx-ow/2, x+w-reserve-ow)
+        self.order = Rect(ox, top-36, ow, 36) if ordered else Rect(0,0,0,0)
         self.arrows['previous'].rect = Rect(self.order.x, top-36, 36, 36)
         self.arrows['next'].rect = Rect(self.order.x+ow-36, top-36, 36, 36)
 
-        row_top = top-(42 if ordered else 0)
+        row_top = top-42
         has_message = bool(status) and w >= 105 and row_top-y >= (124 if not together else 84)
         mw = min(w,540)
         self.message = Rect(cx-mw/2, row_top-38, mw, 36) if has_message else Rect(0,0,0,0)
@@ -115,7 +126,7 @@ class BrowseControls:
         for key in ORDERED:
             self.arrows[key].visible = enabled and ordered and key in self.moves
         self.ground_top = row_top-(40 if has_message else 0)
-        self.obstacles = [self.toolbar]
+        self.obstacles = [self.toolbar] if self.slider.visible else []
         if self.credit.visible:
             r = self.credit.rect
             self.obstacles.append(Rect(r.x, r.y, r.width, r.height+(24 if self.caption else 0)))
@@ -165,7 +176,8 @@ class BrowseControls:
         return PASS_THROUGH
 
     def draw(self, painter):
-        painter.rect(self.toolbar, PANEL)
+        if self.slider.visible:
+            painter.rect(self.toolbar, PANEL)
         r = self.order
         if r.width:
             painter.rect(r, PANEL)
@@ -186,7 +198,19 @@ class BrowseControls:
             painter.text(self.status, r.x+8, r.y+11, max_width=end-r.x-12)
         self.root.draw(painter, self.router)
         hover = self.router.hover
-        if hover and hover.key in self.moves and hover.visible and not self.message.width:
+        if hover is self.close and self.router.capture is None:
+            r = self.close.rect
+            a = self.root.rect
+            # Prefer the same row, away from loading notices and image content.
+            if r.x-142 >= max(a.x, self.order.x+self.order.width):
+                tip = Rect(r.x-136, r.y+(r.height-26)/2, 128, 26)
+            elif r.x+r.width-128 >= a.x and r.y-32 >= a.y:
+                tip = Rect(r.x+r.width-128, r.y-32, 128, 26)
+            else:
+                return
+            painter.rect(tip, PANEL)
+            painter.text(hover.label, tip.x+5, tip.y+7, size=12, max_width=tip.width-10, center=True)
+        elif hover and hover.key in self.moves and hover.visible and not self.message.width:
             detail = self.details.get(self.moves[hover.key])
             hint = HINTS[hover.key] + ('  ·  '+detail if detail else '')
             a = self.root.rect

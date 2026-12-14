@@ -96,7 +96,7 @@ views, object selection and geometry overlays remain available.
 | --- | --- | --- |
 | Previous / next in capture order | Arrows beside **Sequence** at the top | Alt + Left / Right (or Alt + Down / Up) |
 | Step to a nearby viewpoint | White chevrons near the bottom of the image | Up, Down, Left, Right |
-| End browsing | **Exit viewer** / **Exit panorama** | Esc |
+| End browsing | **×** in the upper-right corner | Esc |
 
 The chevrons point toward nearby cameras. They turn as you look around a
 panorama and stay within the visible part of an ordinary photo as you pan
@@ -151,7 +151,7 @@ including when another camera becomes active. Reduce **Photo opacity** to see
 the objects through the photograph.
 
 Drag with the left mouse button to look around, use the wheel to zoom, and adjust
-**Photo opacity** to reveal the Blender scene. **Esc** or **Exit panorama** removes
+**Photo opacity** to reveal the Blender scene. **Esc** or the upper-right **×** removes
 the overlay and keeps the final viewpoint, orientation and field of view.
 The imported camera, scene rendering camera and render settings are unchanged.
 Click/drag detection uses Blender's mouse drag threshold; small pointer movements

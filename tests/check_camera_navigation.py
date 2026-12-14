@@ -190,6 +190,9 @@ def scenario():
         yield from wait_for(lambda:s.target is not None)
         check('panorama click requests the highlighted destination',
               s.target['mapillary_image_id']==destination_id)
+        click(ui.close)
+        yield from wait_for(lambda:viewport.current() is None)
+        check('panorama cross exits during loading and releases the camera',not obj.hide_get())
         return
     if args.scene:
         s = open_flat(scene.camera)
@@ -230,6 +233,11 @@ def scenario():
             yield from wait_for(lambda:s.controls.router.hover is back)
             yield
             bpy.ops.screen.screenshot(filepath=str(folder/'berlin_hover.png'))
+            close = s.controls.close
+            pointer(close,'MOUSEMOVE','NOTHING')
+            yield from wait_for(lambda:s.controls.router.hover is close)
+            yield
+            bpy.ops.screen.screenshot(filepath=str(folder/'berlin_exit.png'))
             space.region_3d.view_camera_zoom = 12.
             click(s.controls.arrows['previous'])
             yield from wait_for(lambda:s.identity==previous)
@@ -241,6 +249,28 @@ def scenario():
             check('real return preserves framing',s.identity==source and space.region_3d.view_camera_zoom==12.)
             s.controls.go('right')
             check('real Berlin spatial step',s.identity==right and s.ready and not transports)
+            original_x = close.rect.x
+            space.show_region_ui = True
+            yield from wait_for(lambda:close.rect.x < original_x-50)
+            yield
+            available = s.session.frame.available
+            check('exit tracks sidebar and stays clear of sequence',
+                  abs(close.rect.x+close.rect.width+12-available.x-available.width)<.01
+                  and s.controls.order.x+s.controls.order.width<close.rect.x)
+            pointer(close,'MOUSEMOVE','NOTHING')
+            yield from wait_for(lambda:s.controls.router.hover is close)
+            yield
+            bpy.ops.screen.screenshot(filepath=str(folder/'berlin_exit_sidebar.png'))
+            # Jump directly across the edge without a move on the canvas.
+            scale = s.session.frame.scale
+            window.event_simulate(type='MOUSEMOVE',value='NOTHING',
+                x=round(region.x+scale*(available.x+available.width+24)),
+                y=round(region.y+scale*(close.rect.y+close.rect.height/2)))
+            yield from wait_for(lambda:s.controls.router.hover is None)
+            check('sidebar move clears the exit tooltip',viewport.current() is s.session)
+            click(close)
+            yield from wait_for(lambda:viewport.current() is None)
+            check('photo cross exits with sidebar open',space.show_region_ui)
         return
 
     a = camera(0,0,0)

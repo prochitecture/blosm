@@ -42,6 +42,7 @@ Subclass `viewport.session.Surface`. Its default hooks are no-ops:
 | `animate(elapsed_seconds)` | Optional per-frame main-thread update while `animating` is true; elapsed wall time is capped at 100 ms |
 | `draw(frame, painter)` | Draw prepared resources; no decoding, network, IDs or undo writes |
 | `cancel_gesture()` | Release canvas/widget capture on resizing or focus loss |
+| `pointer_leave()` | Clear hover hints when the pointer moves into another editor, sidebar or header without capture |
 | `detach(reason)` | Release owned resources; called once, including failed partial attachment |
 
 Set `requires_object_mode=True` for an adapter that depends on Object Mode.
@@ -108,7 +109,10 @@ on surfaces that must stay opaque. The component never looks up a Blender object
 a geographic coordinate or downloads an image. The consumer handles source
 eligibility, attribution content and any provider-specific controls.
 
-Call `session.painter.prepare_ground_arrows()` on attachment. Optional
+Call `session.painter.prepare_browse_controls()` on attachment. The round
+**×** button follows the upper-right corner of the available area. Its
+pointer target matches the visible disc. The lower-left strip appears
+only when there is an opacity slider. Optional
 `bearings` maps spatial action names to radians clockwise from straight
 ahead. Missing bearings use their cardinal directions. Pass the image
 rectangle in logical region pixels as `layout(..., image=rect)` or omit
@@ -218,7 +222,7 @@ Mapillary photo opacity is a shared, saved scene percentage (initially 30%),
 used by flat backgrounds and panoramic overlays. The host has no provider-specific
 opacity property; generic surfaces may keep their own values.
 
-Esc or Exit panorama retains the final eye position, rotation and FOV in normal
+Esc or the upper-right **×** retains the final eye position, rotation and FOV in normal
 perspective navigation. Click selects Blender objects; Shift-click extends/toggles
 selection; drag looks around once the mouse threshold is crossed. Selection keeps
 the current photo/capture pose active and remains after exit. Tab/mode-pie bindings

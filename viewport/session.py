@@ -27,6 +27,7 @@ class Surface:
     def draw(self,frame,painter): pass
     def detach(self,reason): pass
     def cancel_gesture(self): pass
+    def pointer_leave(self): pass
 
 
 class Session:
@@ -200,7 +201,9 @@ class Session:
             self.surface.cancel_gesture()
             return {'PASS_THROUGH'}
         captured=getattr(self.surface,'capturing',False)
-        if context.area!=self.area and not captured: return {'PASS_THROUGH'}
+        if context.area!=self.area and not captured:
+            if event.type=='MOUSEMOVE': self.surface.pointer_leave()
+            return {'PASS_THROUGH'}
         self.update_layout()
         if event.type=='ESC' and event.value=='PRESS':
             self.close('USER')
@@ -210,7 +213,9 @@ class Session:
                      event.shift,event.ctrl,event.alt)
         # Sidebar/header events stay with Blender, except a captured drag.
         inside = self.frame.available.contains(e.x,e.y)
-        if not inside and not captured: return {'PASS_THROUGH'}
+        if not inside and not captured:
+            if event.type=='MOUSEMOVE': self.surface.pointer_leave()
+            return {'PASS_THROUGH'}
         handled = self.surface.handle(e)==HANDLED
         if handled: self.invalidate()
         return {'RUNNING_MODAL'} if handled else {'PASS_THROUGH'}

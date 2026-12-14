@@ -14,6 +14,38 @@ vec3 display_rgb(vec3 c) {
 '''
 
 
+def exit_button_shader():
+    """Draw a round button and two rounded strokes in a single pass."""
+    info = gpu.types.GPUShaderCreateInfo()
+    info.vertex_in(0, 'VEC2', 'pos')
+    info.push_constant('VEC4', 'bounds')
+    info.push_constant('VEC4', 'background')
+    info.push_constant('VEC4', 'clip_rect')
+    interface = gpu.types.GPUStageInterfaceInfo('blosm_exit_button')
+    interface.smooth('VEC2', 'local_pos')
+    info.vertex_out(interface)
+    info.fragment_out(0, 'VEC4', 'fragColor')
+    info.vertex_source('''
+    void main() {
+        local_pos = 2.0 * pos - 1.0;
+        gl_Position = vec4(2.0 * (bounds.xy + pos * bounds.zw) - 1.0, 0.0, 1.0);
+    }''')
+    info.fragment_source('''
+    void main() {
+        if (any(lessThan(gl_FragCoord.xy, clip_rect.xy)) ||
+            any(greaterThanEqual(gl_FragCoord.xy, clip_rect.zw))) discard;
+        // Reflect both diagonals into one segment in the positive quadrant.
+        vec2 p = abs(local_pos);
+        float stroke = length(p - vec2(min(0.36, 0.5 * (p.x + p.y))));
+        float aa = 0.55 * fwidth(local_pos.x);
+        float white = 1.0 - smoothstep(0.065-aa, 0.065+aa, stroke);
+        float disc = 1.0 - smoothstep(1.0-2.0*aa, 1.0, length(p));
+        fragColor = mix(background, vec4(1.0), white);
+        fragColor.a *= disc;
+    }''')
+    return gpu.shader.create_from_info(info)
+
+
 def ground_arrow_shader():
     """Project a unit disc and its chevron onto a small virtual ground plane."""
     info = gpu.types.GPUShaderCreateInfo()
@@ -75,7 +107,7 @@ class Painter:
             points = tuple((y,-x) for x,y in points)
         self.frame = None
         self.clip_rect = None
-        self.ground_shader = None
+        self.ground_shader = self.exit_shader = None
         info=gpu.types.GPUShaderCreateInfo()
         info.vertex_in(0,'VEC2','pos')
         info.push_constant('VEC4','bounds')
@@ -155,9 +187,21 @@ class Painter:
             self.shader.uniform_float('color',color)
             self.arrows[direction].draw(self.shader)
 
-    def prepare_ground_arrows(self):
+    def prepare_browse_controls(self):
         if self.ground_shader is None:
             self.ground_shader = ground_arrow_shader()
+        if self.exit_shader is None:
+            self.exit_shader = exit_button_shader()
+
+    def exit_button(self, rect, hovered):
+        shader = self.exit_shader
+        region = self.frame.region
+        shader.bind()
+        shader.uniform_float('bounds', (rect.x/region.width, rect.y/region.height,
+                                        rect.width/region.width, rect.height/region.height))
+        shader.uniform_float('background', (.10,.40,.66,.92) if hovered else (.055,.07,.095,.78))
+        shader.uniform_float('clip_rect', self.pixel_clip())
+        self.batch.draw(shader)
 
     def ground_arrow(self, pad, direction, active):
         shader = self.ground_shader
@@ -212,6 +256,6 @@ class Painter:
 
     def release(self):
         self.arrows.clear()
-        self.ground_shader = None
+        self.ground_shader = self.exit_shader = None
         self.batch = self.shader = None
         self.image_batch = self.image_shader = None

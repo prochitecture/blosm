@@ -43,7 +43,7 @@ class PhotoBrowser(Surface):
     def attach(self, session):
         super().attach(session)
         session.hide_view_controls()
-        session.painter.prepare_ground_arrows()
+        session.painter.prepare_browse_controls()
         self.cameras = Cameras(session)
         self.controls = BrowseControls(self.move, session.request_close, lambda: self.opacity,
                                        self.set_opacity, self.open_credit, self.retry_load,
@@ -75,6 +75,11 @@ class PhotoBrowser(Surface):
     def toolbar(self):
         return self.controls.toolbar
 
+    def pointer_leave(self):
+        if self.controls.router.hover is not None:
+            self.controls.router.hover = None
+            self.session.invalidate()
+
     def layout(self, frame):
         if frame is None:
             return
@@ -82,7 +87,7 @@ class PhotoBrowser(Surface):
         creator = self.image.get('mapillary_creator','') if self.ready else ''
         caption = '  ·  '.join(part for part in (date_label(self.obj), creator) if part)
         self.controls.layout(frame.available, ready=self.ready,
-            enabled=self.ready and self.mode=='OBJECT', close_label=self.close_label,
+            enabled=self.ready and self.mode=='OBJECT',
             credit='Mapillary · CC-BY-SA', caption=caption, status=self.status,
             pending=self.target is not None, failed=self.failed,
             image=None if self.immersive else self.photo_rect(frame))

@@ -180,7 +180,7 @@ def tick():
                     bpy.ops.screen.screenshot(filepath=str(args.artifacts/'camera_selected.png'))
                     toolbar=state['surface'].toolbar
                     scale=state['session'].frame.scale
-                    where=((toolbar.x+toolbar.width-10)*scale,(toolbar.y+toolbar.height*.5)*scale)
+                    where=((toolbar.x+2)*scale,(toolbar.y+toolbar.height*.5)*scale)
                     native_event('LEFTMOUSE',point=where)
                     native_event('LEFTMOUSE','RELEASE',where)
                     state.update(step=6,toolbar_pending=True)

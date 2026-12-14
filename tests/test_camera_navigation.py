@@ -99,7 +99,7 @@ class Controls(unittest.TestCase):
 
     def layout(self, w, h, enabled=True):
         self.ui.layout(Rect(13,11,w,h), ready=True, enabled=enabled,
-                       close_label='Exit viewer', credit='Source', caption='2026',
+                       credit='Source', caption='2026',
                        status='',pending=False,failed=False)
 
     def test_shortcuts_and_resize(self):
@@ -122,6 +122,43 @@ class Controls(unittest.TestCase):
         self.ui.set_moves(dict(next='X'),'Sequence')
         self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',r.x+5,r.y+5))
         self.assertFalse(self.visited)
+
+    def test_exit_circle_and_release_outside(self):
+        self.ui.close.action = lambda:self.visited.append('exit')
+        self.layout(1060,620)
+        r = self.ui.close.rect
+        center = r.x+r.width/2, r.y+r.height/2
+        corner = r.x+1, r.y+1
+        self.assertFalse(self.ui.covers(*corner))
+        self.assertEqual(self.ui.handle(InputEvent('MOUSEMOVE','NOTHING',*center)),HANDLED)
+        self.assertIs(self.ui.router.hover,self.ui.close)
+        self.ui.handle(InputEvent('LEFTMOUSE','PRESS',*center))
+        self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',*corner))
+        self.assertFalse(self.visited)
+        for value in ('PRESS','RELEASE'):
+            self.ui.handle(InputEvent('LEFTMOUSE',value,*center))
+        self.assertEqual(self.visited,['exit'])
+
+    def test_exit_layout(self):
+        self.ui.slider.set_value = lambda value:None
+        for width in (960,414,330,204,150):
+            for ready in (True,False):
+                with self.subTest(width=width,ready=ready):
+                    area = Rect(35,21,width,320)
+                    self.ui.layout(area,ready=ready,enabled=False,credit='Source',caption='',
+                                   status='' if ready else 'Loading',pending=not ready,failed=False)
+                    r = self.ui.close.rect
+                    self.assertTrue(self.ui.close.visible)
+                    self.assertEqual(r.x+r.width,area.x+width-12)
+                    self.assertEqual(r.y+r.height,area.y+area.height-12)
+                    self.assertLess(self.ui.order.x+self.ui.order.width,r.x)
+                    self.assertLess(self.ui.message.y+self.ui.message.height,r.y)
+                    if self.ui.slider.visible:
+                        self.assertEqual(self.ui.slider.rect.x,self.ui.toolbar.x+5)
+                    else:
+                        self.assertFalse(self.ui.toolbar.width)
+                        if width >= 330:
+                            self.assertFalse(self.ui.covers(area.x+18,area.y+18))
 
     def test_projected_clicks_and_empty_corners(self):
         self.ui.set_moves(dict(forward='C',back='D'),'Sequence')
