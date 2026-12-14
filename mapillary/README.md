@@ -101,7 +101,10 @@ information and may omit the directional pad; keyboard navigation still works.
 
 Spatial steps can cross sequences. **Forward** means in the direction you
 are looking, including after rotating a panorama. It does not mean the next
-photo in time. Candidates come from the current view layer and viewport,
+photo in time. When the spatial scores are close, the arrows favor newer
+photos, even if you're viewing an older one. Use the date filters to explore
+a specific period. Sequence arrows still follow capture order.
+Candidates come from the current view layer and viewport,
 respect applied date/type filters and skip hidden cameras. The currently
 displayed panorama's temporary hide does not exclude it from its sequence.
 Filter changes update the choices; the current image can remain on screen

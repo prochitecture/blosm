@@ -53,6 +53,42 @@ class Neighbors(unittest.TestCase):
         self.assertEqual(spatial_steps(data.nearby(center),0),dict(forward='2'))
         self.assertEqual(spatial_steps([],0),{})
 
+    def test_recency_is_independent_of_sequence_order_and_source_date(self):
+        origin = point(0, timestamp=1_500_000_000_000)
+        old = point(1, y=4, timestamp=origin.timestamp+1000)
+        recent = point(2, y=4.8, seq='b', timestamp=1_750_000_000_000, pano=True)
+        data = index(origin, old, recent)
+        self.assertEqual(data.timeline(origin)[2], {'next':'1'})
+        self.assertEqual(spatial_steps(data.nearby(origin),0), {'forward':'2'})
+
+    def test_age_weight_and_cap(self):
+        origin = point(0)
+        old = point(1, y=4, timestamp=1_500_000_000_000)
+        # A year compensates for half a metre, and a decade for at most two.
+        for years, extra, winner in [(1,.49,'2'), (1,.51,'1'), (10,2,'2'), (10,2.01,'1')]:
+            with self.subTest(years=years, extra=extra):
+                newer = point(2, y=4+extra, timestamp=old.timestamp+years*31_557_600_000)
+                data = index(origin, newer, old)
+                self.assertEqual(spatial_steps(data.nearby(origin),0)['forward'], winner)
+
+    def test_only_comparable_candidates_in_same_direction_set_reference_date(self):
+        origin = point(0)
+        old = point(1, y=4, timestamp=1_500_000_000_000)
+        newer = point(2, y=4.5, timestamp=1_560_000_000_000)
+        far = point(3, y=12, timestamp=1_760_000_000_000)
+        side = point(4, x=2, timestamp=1_760_000_000_000)
+        for items in [(old,newer,far,side), (side,far,newer,old)]:
+            data = index(origin,*items)
+            self.assertEqual(spatial_steps(data.nearby(origin),0), {'forward':'2','right':'4'})
+
+    def test_undated_cameras_remain_available(self):
+        origin = point(0)
+        a = point(1, y=4, timestamp=None)
+        b = point(2, y=5, timestamp=None)
+        dated = point(3, y=5.5, timestamp=1_700_000_000_000)
+        self.assertEqual(spatial_steps(index(a,b).nearby(origin),0), {'forward':'1'})
+        self.assertEqual(spatial_steps(index(a,b,dated).nearby(origin),0), {'forward':'3'})
+
 
 class Controls(unittest.TestCase):
     def setUp(self):

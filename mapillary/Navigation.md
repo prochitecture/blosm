@@ -26,11 +26,17 @@ dependency on the optional building analysis package.
 * A grid of 30 m cells limits searches to the current cell and its eight
   neighbors. Horizontal steps from 0.5 through 30 m are eligible. Use the
   camera's projected forward direction or the current panoramic yaw to divide
-  nearby bearings into four 90° sectors. In each sector minimize distance in
+  nearby bearings into four 90° sectors. The spatial score is distance in
   metres plus `24 × (1 − cos(off-axis angle))` plus
   `5 × (1 − cos(change in viewing direction))`, subtracting 1 for the same
-  known sequence. A panorama can face any direction. Distance and image ID
-  resolve ties. Reuse the local candidate list while looking around.
+  known sequence. A panorama can face any direction.
+* In each sector, compare candidates within 2 points of the best spatial
+  score. Add 0.5 points per year (365.25 days) older than the newest photo
+  in that group, capped at 2 points. Undated photos receive the full penalty
+  if a dated alternative exists; otherwise use the original spatial ranking.
+  Lowest total wins, with ties resolved by newer date, shorter distance and
+  image ID. Neither today's date nor the displayed photo's date enters the
+  calculation. Reuse the local candidate list while looking around.
   These are Blosm heuristics, not a reconstruction of Mapillary's website
   graph. They assume Blosm's metre coordinates and do not infer street
   connectivity, avoid walls or distinguish stacked road levels.

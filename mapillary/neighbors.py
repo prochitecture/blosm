@@ -9,6 +9,9 @@ from math import atan2, cos, floor, hypot, pi
 # direction in which a vehicle happened to record a panorama.
 RADIUS = 30.
 DIRECTIONS = ('forward', 'right', 'back', 'left')
+YEAR_MS = 31_557_600_000  # 365.25 days
+AGE_PENALTY_PER_YEAR = .5
+MAX_AGE_PENALTY = 2.
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,28 @@ class Index:
                         yield other, distance, atan2(dx, dy), same
 
 
+def _choose_step(candidates):
+    """Prefer recent captures among spatially comparable steps in one sector."""
+    best = min(candidates)
+    if len(candidates) == 1:
+        return best[2]
+    # A worse step cannot win even with the full age advantage. Exclude it
+    # from the date reference too, so it cannot make all nearby photos tie.
+    limit = best[0] + MAX_AGE_PENALTY
+    pool = [item for item in candidates if item[0] <= limit]
+    newest = max((stamp for _, _, _, stamp in pool if stamp is not None), default=None)
+    if newest is None:
+        return best[2]
+
+    def rank(item):
+        score, distance, key, stamp = item
+        age = float(newest - stamp) / YEAR_MS if stamp is not None else float('inf')
+        penalty = min(MAX_AGE_PENALTY, age * AGE_PENALTY_PER_YEAR)
+        return score + penalty, age, distance, key
+
+    return min(pool, key=rank)[2]
+
+
 def spatial_steps(nearby, yaw):
     """Choose one neighbor per 90-degree sector in the current view.
 
@@ -86,14 +111,12 @@ def spatial_steps(nearby, yaw):
     off-axis camera. Panoramas can match any heading. A small sequence bonus
     keeps a street traversal coherent without preventing changes of sequence.
     """
-    best = {}
+    sectors = defaultdict(list)
     for other, distance, bearing, same in nearby:
         turn = round((bearing-yaw)/(pi/2))
         direction = DIRECTIONS[turn % 4]
         alignment = cos(bearing-yaw-turn*pi/2)
         facing = 1. if other.panoramic else cos(other.heading-yaw)
         score = distance + 24*(1-alignment) + 5*(1-facing) - (1 if same else 0)
-        candidate = (score, distance, other.key)
-        if direction not in best or candidate < best[direction]:
-            best[direction] = candidate
-    return {direction: item[2] for direction, item in best.items()}
+        sectors[direction].append((score, distance, other.key, other.timestamp))
+    return {direction: _choose_step(items) for direction, items in sectors.items()}
