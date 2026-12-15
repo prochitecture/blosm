@@ -135,9 +135,13 @@ displayed panorama's temporary hide does not exclude it from its sequence.
 Filter changes update the choices; the current image can remain on screen
 even if it no longer qualifies as a destination.
 
-Ordinary destinations open the native camera background, preserving the
-viewport's camera zoom and offset between flat photos. Spherical destinations
-open a 360° view. Panorama-to-panorama steps keep the world-space look
+Ordinary photos open centered and as large as possible inside the usable
+3D View, preserving the full image and its aspect ratio. The frame refits
+when the sidebar or viewport size changes. After a manual pan or zoom,
+browsing preserves your framing and compensates for sidebar movement.
+Reopen the photo to restore automatic fitting. Fitting adjusts only the
+viewport zoom and offset, leaving the camera and its lens unchanged.
+Spherical destinations open a 360° view. Panorama-to-panorama steps keep the world-space look
 direction and zoom. The viewport **Opacity** slider is shared across camera types.
 Exiting closes the controls and leaves the final camera view or panorama
 viewpoint in place. Native navigation out of camera view also ends browsing.

@@ -63,11 +63,11 @@ def check(label,condition):
     checks.append(label)
 
 
-def png(color):
+def png(color, width=320, height=160):
     def chunk(key,payload):
         return struct.pack('>I',len(payload))+key+payload+struct.pack('>I',zlib.crc32(key+payload)&0xffffffff)
-    rows = (b'\0'+bytes((*color,255))*320)*160
-    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',320,160,8,6,0,0,0))
+    rows = (b'\0'+bytes((*color,255))*width)*height
+    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))
             +chunk(b'IDAT',zlib.compress(rows))+chunk(b'IEND',b''))
 
 
@@ -155,6 +155,22 @@ def open_flat(obj):
     return viewport.current().surface
 
 
+def frame_error(viewer):
+    """Signed displacement of the projected camera border in physical pixels."""
+    frame = viewer.session.frame
+    r = viewer.photo_rect(frame)
+    a = frame.available
+    return ((r.x+r.width/2-a.x-a.width/2)*frame.scale,
+            (r.y+r.height/2-a.y-a.height/2)*frame.scale)
+
+
+def fitted(viewer):
+    frame = viewer.session.frame
+    r, a = viewer.photo_rect(frame), frame.available
+    gap = min(a.width-r.width, a.height-r.height)
+    return max(map(abs,frame_error(viewer)))<1 and 0 <= gap < 3
+
+
 def view_controls(view):
     return (view.show_gizmo_navigate, view.overlay.show_text,
             view.overlay.show_stats, view.show_region_toolbar)
@@ -210,6 +226,8 @@ def scenario():
         yield
         bpy.ops.screen.screenshot(filepath=str(folder/'berlin.png'))
         if args.previews:
+            yield from wait_for(lambda:s.session.frame.available.x<1)
+            check('initial camera fits below viewport headers',fitted(s))
             # Use two original JPGs from the existing optics benchmark.
             source = s.identity
             previous = s.controls.moves['previous']
@@ -223,16 +241,17 @@ def scenario():
             space.region_3d.view_camera_zoom = 12.
             space.region_3d.view_camera_offset = (.04,0.)
             s.session.invalidate()
-            yield from wait_for(lambda:s.controls.image.width>frame.width*1.1)
+            yield from wait_for(lambda:abs(s.controls.image.width-frame.width)>5)
             check('spatial controls follow native zoom and pan inside the photo',
                   abs(s.controls.pad.x-(frame.x+frame.width/2))>5 and
                   all(s.controls.image.contains(a.rect.x,a.rect.y) for a in
                       s.controls.arrows.values() if a.visible and a.key in s.controls.directions))
+            panned_width = s.controls.image.width
             space.region_3d.view_camera_offset = (0.,0.)
             space.region_3d.view_camera_zoom = 27.
             s.set_opacity(1.)
             s.session.invalidate()
-            yield from wait_for(lambda:s.controls.image.width>frame.width*1.7)
+            yield from wait_for(lambda:s.controls.image.width>panned_width*1.2)
             back = s.controls.arrows['back']
             pointer(back,'MOUSEMOVE','NOTHING')
             yield from wait_for(lambda:s.controls.router.hover is back)
@@ -280,6 +299,7 @@ def scenario():
             for _ in range(8):
                 yield
             available = s.session.frame.available
+            check('sidebar centers the zoomed photo horizontally',abs(frame_error(s)[0])<1)
             check('exit tracks sidebar and stays clear of sequence',
                   abs(close.rect.x+close.rect.width+12-available.x-available.width)<.01
                   and s.controls.order.x+s.controls.order.width<close.rect.x)
@@ -300,12 +320,49 @@ def scenario():
             click(close)
             yield from wait_for(lambda:viewport.current() is None)
             check('photo cross exits with sidebar open',space.show_region_ui)
+            source_camera = scene.camera
+            pose, lens = source_camera.matrix_world.copy(), source_camera.data.lens
+            s = open_flat(source_camera)
+            yield from wait_for(lambda:s.session.frame.available.x<1 and s.cameras.index is not None)
+            yield
+            report['center_error_px'] = frame_error(s)
+            check('opening cached photo with sidebar centers and fits both axes',fitted(s))
+            bpy.ops.screen.screenshot(filepath=str(folder/'centered_sidebar.png'))
+            # Drag the native N-panel edge far enough to change the limiting axis.
+            x, y = sidebar.x, sidebar.y + sidebar.height//2
+            for kind, value, delta in [('MOUSEMOVE','NOTHING',0),('LEFTMOUSE','PRESS',0),
+                                       ('MOUSEMOVE','NOTHING',140),('MOUSEMOVE','NOTHING',280),
+                                       ('LEFTMOUSE','RELEASE',280)]:
+                window.event_simulate(type=kind,value=value,x=x-delta,y=y)
+                yield
+            yield from wait_for(lambda:s.session.frame.available.width < available.width-100)
+            yield
+            available = s.session.frame.available
+            check('widening sidebar refits the projected border',fitted(s))
+            bpy.ops.screen.screenshot(filepath=str(folder/'wide_sidebar.png'))
+            rv = space.region_3d
+            rv.view_camera_offset[0] += .03
+            rv.update()
+            pan = frame_error(s)
+            check('manual pan moves the camera border',abs(pan[0])>10)
+            space.show_region_ui = False
+            yield from wait_for(lambda:s.session.frame.available.width > available.width+50)
+            yield
+            check('closing sidebar preserves manual pan',math.dist(pan,frame_error(s))<1)
+            space.show_region_ui = True
+            yield from wait_for(lambda:abs(s.session.frame.available.width-available.width)<1)
+            yield
+            check('reopening sidebar preserves pan without drift',math.dist(pan,frame_error(s))<1)
+            check('centering leaves camera pose and lens untouched',
+                  source_camera.matrix_world==pose and source_camera.data.lens==lens)
+            s.session.request_close()
         return
 
     a = camera(0,0,0)
     b = camera(1,0,4,True)
     c = camera(2,0,8,True)
-    d = camera(3,0,12)
+    d = camera(3,0,12,packed=False)
+    photo.load_photo(png((151,63,61),160,320), key(3), 'Portrait test')
     e = camera(4,4,0,sequence='other')
     f = camera(5,-4,0,True,sequence='other')
     g = camera(6,0,16,packed=False)
@@ -379,12 +436,19 @@ def scenario():
     check('look sensitivity after a move uses logical pixels',
           (s.navigation.width,s.navigation.height)==(s.session.frame.region.width,s.session.frame.region.height))
     check('eye moves to the requested panorama',(space.region_3d.view_matrix.inverted().translation-c.location).length<1e-4)
+    space.show_region_ui = True
+    yield from wait_for(lambda:s.session.frame.available.width < s.session.frame.region.width-50)
     s.handle(InputEvent('RIGHT_ARROW','PRESS',alt=True))
     check('panorama to ordinary restores visibility and native camera state',
           s.obj==scene.camera==d and layer.objects.active==d and not c.hide_get()
           and not s.immersive and not visibility._leases and space.region_3d.view_perspective=='CAMERA')
     check('flat background inherits panorama opacity',abs(photo.photo_background(d).alpha-.64)<1e-5)
+    check('panorama to portrait photo fits the visible area',fitted(s))
     s.move(key(0))
+    check('portrait to wide photo preserves fit',fitted(s))
+    space.show_region_ui = False
+    yield from wait_for(lambda:s.session.frame.available.width > s.session.frame.region.width-2)
+    check('closing sidebar refits the wide image',fitted(s))
     click(ui.arrows['right'])
     yield from wait_for(lambda:s.obj==e)
     check('spatial move crosses sequences',ui.title=='1 / 2' and scene.camera==e)
