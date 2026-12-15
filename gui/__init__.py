@@ -435,8 +435,6 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             cancel_label = getattr(progressiveImport.active.adapter, 'cancel_label', 'Cancel import')
             box.operator('blosm.cancel_progressive', text=cancel_label, icon='CANCEL')
         from ..mapillary import photo
-        from ..mapillary import filters
-        filters.draw(layout, context)
         if photo.pending is not None:
             layout.label(text='Mapillary photo queued until the current import finishes')
             layout.operator('blosm.cancel_mapillary_photo')
@@ -474,6 +472,29 @@ class BLOSM_PT_Extent(bpy.types.Panel):
                     photo_box.label(text='Photo by '+creator)
                 source = photo_box.operator('wm.url_open', text='Mapillary · CC-BY-SA', icon='URL')
                 source.url = 'https://www.mapillary.com/app/?pKey='+str(image['mapillary_image_id'])
+
+
+class BLOSM_PT_MapillaryFilters(bpy.types.Panel):
+    bl_label = ""  # draw_header supplies the complete title, even when collapsed.
+    bl_parent_id = "BLOSM_PT_Extent"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_context = "objectmode"
+    bl_category = "Blosm"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        from ..mapillary import filters
+        return filters.panel_visible(context)
+
+    def draw_header(self, context):
+        from ..mapillary import filters
+        self.layout.label(text=filters.panel_title(context.view_layer.blosm_mapillary_filters))
+
+    def draw(self, context):
+        from ..mapillary import filters
+        filters.draw(self.layout, context)
 
 
 class PanelRealisticTools():#(bpy.types.Panel):
@@ -1390,6 +1411,7 @@ _classes = (
     BLOSM_OT_LevelsDelete,
     BLOSM_PT_Copyright,
     BLOSM_PT_Extent,
+    BLOSM_PT_MapillaryFilters,
     BLOSM_PT_Settings,
     BLOSM_PT_Tools,
     BLOSM_PT_BpyProj,

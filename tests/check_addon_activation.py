@@ -44,6 +44,9 @@ def enable():
     state['enabled']=True
     check('Preference and runtime enabled flags agree',addon_utils.check(ROOT.name)==(True,True))
     check('Blosm sidebar panel is registered',hasattr(bpy.types,'BLOSM_PT_Extent'))
+    filters=bpy.types.BLOSM_PT_MapillaryFilters
+    check('Camera filters use a native collapsed Blosm subpanel',
+          filters.bl_parent_id=='BLOSM_PT_Extent' and 'DEFAULT_CLOSED' in filters.bl_options)
     panel=bpy.types.BLOSM_PT_Extent
     check('Panel belongs to the Object Mode 3D View sidebar',
           (panel.bl_space_type,panel.bl_region_type,panel.bl_context,panel.bl_category)==
@@ -59,7 +62,8 @@ def disable(visibility):
     check('Normal disable succeeds',not errors)
     check('No deferred recovery survives disable',not bpy.app.timers.is_registered(visibility._recover_timer))
     check('Sidebar panel and temporary records are unregistered',
-          not hasattr(bpy.types,'BLOSM_PT_Extent') and not hasattr(bpy.types.ViewLayer,'blosm_temporary_hidden'))
+          not hasattr(bpy.types,'BLOSM_PT_Extent') and not hasattr(bpy.types,'BLOSM_PT_MapillaryFilters')
+          and not hasattr(bpy.types.ViewLayer,'blosm_temporary_hidden'))
     check('Visibility handlers are removed',all(callback not in group for group,callback in visibility.handlers()))
 
 

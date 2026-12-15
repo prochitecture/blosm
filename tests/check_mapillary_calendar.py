@@ -40,10 +40,21 @@ def apply():return bpy.ops.blosm.apply_mapillary_filters('EXEC_DEFAULT',True)
 def reset():return bpy.ops.blosm.reset_mapillary_filters('EXEC_DEFAULT',True)
 
 
+def toggle_panel(window, area):
+    # Factory Layout, Blosm sidebar at its initial scroll position. Measure
+    # from the sidebar top in UI units so window height and DPI can vary.
+    sidebar=next(r for r in area.regions if r.type=='UI')
+    scale=bpy.context.preferences.system.ui_scale
+    x=sidebar.x+round(64*scale)
+    y=sidebar.y+sidebar.height-round(252*scale)
+    window.event_simulate(type='MOUSEMOVE',value='NOTHING',x=x,y=y)
+    for value in ('PRESS','RELEASE'):
+        window.event_simulate(type='LEFTMOUSE',value=value,x=x,y=y)
+
+
 class Layout:
     """Record the actual draw routine's conditional properties and enablement."""
     def __init__(self,calls=None):self.calls=[] if calls is None else calls;self.enabled=True
-    def box(self,**_):return Layout(self.calls)
     def row(self,**_):return Layout(self.calls)
     def column(self,**_):return Layout(self.calls)
     def split(self,**_):return Layout(self.calls)
@@ -53,7 +64,8 @@ class Layout:
 
 
 def drawn():
-    layout=Layout();filters.draw(layout,bpy.context)
+    layout=Layout()
+    bpy.types.BLOSM_PT_MapillaryFilters.draw(SimpleNamespace(layout=layout),bpy.context)
     return dict(layout.calls)
 
 
@@ -77,7 +89,29 @@ def fixtures():
 
 
 def basic():
-    s=settings();s.expanded=True;bpy.context.scene.blosm.dataType='mapillary'
+    s=settings()
+    panel=bpy.types.BLOSM_PT_MapillaryFilters
+    bpy.context.scene.blosm.dataType='osm'
+    check('unrelated imports without a Mapillary camera do not show camera filters',
+          not panel.poll(bpy.context))
+    bpy.context.scene.blosm.dataType='mapillary'
+    check('Mapillary import shows a closed-by-default native subpanel',
+          panel.poll(bpy.context) and panel.bl_parent_id=='BLOSM_PT_Extent'
+          and 'DEFAULT_CLOSED' in panel.bl_options and filters.panel_title(s)=='Camera filters')
+    s.panoramic=False
+    check('draft photo types leave header inactive',filters.panel_title(s)=='Camera filters')
+    apply()
+    s.panoramic=True
+    bpy.context.scene.blosm.dataType='osm'
+    check('applied type restriction remains visible across import types and draft changes',
+          panel.poll(bpy.context) and filters.panel_title(s)=='Camera filters (active)')
+    s.include_undated=True
+    apply()
+    check('unrestricted Apply leaves header inactive',filters.panel_title(s)=='Camera filters')
+    reset()
+    check('Reset removes header indicator and restores conditional display',
+          filters.panel_title(s)=='Camera filters' and not panel.poll(bpy.context))
+    bpy.context.scene.blosm.dataType='mapillary'
     check('default years are unbounded and months/days are January 1 / December 31',
           (s.year_from,s.year_to,s.month_from,s.month_to,s.day_from,s.day_to)==('ANY','ANY','01','12','01','31'))
     ui=drawn()
@@ -127,7 +161,15 @@ def basic():
     reset()
     check('Reset restores No limit and January 1 / December 31 defaults',
           (s.year_from,s.year_to,s.month_from,s.month_to,s.day_from,s.day_to)==('ANY','ANY','01','12','01','31') and s.to_month_end)
-    fixtures();s.year_from=s.year_to='2024';s.month_from=s.month_to='02';apply()
+    fixtures()
+    bpy.context.scene.blosm.dataType='osm'
+    layer=bpy.context.view_layer
+    active=layer.objects.active
+    layer.objects.active=cameras()[0]
+    check('active imported camera shows filters for other import types',panel.poll(bpy.context))
+    layer.objects.active=active
+    bpy.context.scene.blosm.dataType='mapillary'
+    s.year_from=s.year_to='2024';s.month_from=s.month_to='02';apply()
     check('applied calendar bounds include the complete From/To days',visibility()==[False,True,True,False,False]
           and json.loads(s.applied)['date_to']=='2024-02-29')
     s.include_undated=True;apply()
@@ -164,6 +206,8 @@ def basic():
 
 
 def finish(error=None):
+    if 'body_patch' in state:
+        state['body_patch'].stop()
     addon.unregister()
     result=dict(status='failed' if error else 'passed',error=error,checks=checks,
                 blender=bpy.app.version_string,elapsed=time.monotonic()-state['start'])
@@ -198,17 +242,38 @@ def tick():
                 check('Redo restores the new selected day',settings().day_to=='21'
                       and json.loads(settings().applied)['date_to']=='2024-02-21')
                 area.spaces.active.show_region_ui=True
-                settings().expanded=True
             elif p==3:
+                state['body_patch']=patch.object(filters,'draw',wraps=filters.draw)
+                state['body']=state['body_patch'].start()
                 next(r for r in area.regions if r.type=='UI').active_panel_category='Blosm'
                 area.tag_redraw()
             elif p==4:
+                check('applied date range is indicated while collapsed',
+                      filters.panel_title(settings())=='Camera filters (active)' and not state['body'].called)
+                bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed_active.png'))
+                toggle_panel(window,area)
+            elif p==5:
+                check('native click expands the calendar controls',state['body'].called)
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'calendar_dates.png'))
                 settings().year_from=settings().year_to='ANY';area.tag_redraw()
-            elif p==5:
+            elif p==6:
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'calendar_no_limit.png'))
                 check('actual sidebar hides month and day after No limit is chosen',not any(name in drawn()
                       for name in ('month_from','month_to','day_from','day_to')))
+                toggle_panel(window,area)
+            elif p==7:
+                state['body'].reset_mock()
+                area.tag_redraw()
+            elif p==8:
+                check('collapsing retains both unapplied dates and the active snapshot',
+                      not state['body'].called and settings().year_from==settings().year_to=='ANY'
+                      and json.loads(settings().applied)['date_to']=='2024-02-21')
+                reset()
+                area.tag_redraw()
+            elif p==9:
+                check('Reset clears the active marker without opening the panel',
+                      not state['body'].called and filters.panel_title(settings())=='Camera filters')
+                bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed.png'))
                 finish();return None
         state['phase']+=1
         return .05

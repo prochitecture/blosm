@@ -18,9 +18,15 @@ Blender's Transform panel.
 
 ### Filter camera visibility
 
-Open **Camera filters** in the Blosm panel with **Mapillary cameras** selected
-as the import type (the controls also appear for an active Mapillary camera or
-an applied filter). Set the desired values and click **Apply filters**:
+Select **Mapillary cameras** as the import type and expand **Camera filters**
+under **Blosm**. The subpanel also appears for an active Mapillary camera or
+an applied filter. It starts collapsed. Blender remembers its open or closed
+state, and collapsing it preserves both draft choices and applied settings.
+
+**Camera filters (active)** means a date or photo-type restriction is in
+effect for the current view layer. Editing the controls leaves the header
+unchanged until you click **Apply filters**. **Reset** or applying all photo
+types with both dates set to **No limit** clears the indicator.
 
 - **From / To**: year, month and day dropdowns for inclusive UTC capture dates.
   Year options are **No limit**, then 2014 through the current UTC year, updated

@@ -158,7 +158,6 @@ def basic():
           and not other.blosm_mapillary_filters.applied)
     other.name = 'Renamed view layer'
     # Save/reload exercises RNA settings and owned object references together.
-    s.expanded = True
     scene.blosm.dataType = 'mapillary'
     path = args.artifacts/'filtered_cameras.blend'
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
@@ -248,7 +247,9 @@ def ui_tick():
             area.tag_redraw()
         elif phase == 'screenshot' and state['ticks'] > 9:
             area = next(a for a in bpy.context.screen.areas if a.type=='VIEW_3D')
-            check('filter controls are displayed in the actual Blosm sidebar', settings().expanded
+            check('active filter panel is available in the Blosm sidebar',
+                  bpy.types.BLOSM_PT_MapillaryFilters.poll(bpy.context)
+                  and filters.panel_title(settings())=='Camera filters (active)'
                   and next(r for r in area.regions if r.type=='UI').active_panel_category=='Blosm')
             bpy.ops.screen.screenshot(filepath=str(args.artifacts/'filters.png'))
             # Import checkpoints after Apply are a separate undo group; Undo

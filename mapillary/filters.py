@@ -262,7 +262,6 @@ class BLOSM_PG_FilterHiddenCamera(bpy.types.PropertyGroup):
 
 
 class BLOSM_PG_MapillaryFilters(bpy.types.PropertyGroup):
-    expanded: BoolProperty(name='Camera filters', default=False)
     year_from: EnumProperty(name='From',description='First capture year; No limit leaves the lower boundary open',
         items=year_items,default=0,update=calendar_changed)
     year_to: EnumProperty(name='To',description='Last capture year; No limit leaves the upper boundary open',
@@ -347,23 +346,30 @@ class BLOSM_OT_ResetMapillaryFilters(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def draw(layout, context):
+def panel_visible(context):
     settings = context.view_layer.blosm_mapillary_filters
+    return (context.scene.blosm.dataType == 'mapillary' or bool(settings.applied)
+            or is_imported_camera(context.view_layer.objects.active))
+
+
+def panel_title(settings):
     if settings.calendar_version<2 and (settings.date_from or settings.date_to or settings.applied):
         # Covers old scenes appended after registration without mutating IDs
         # inside panel drawing. Normal file loads migrate via load_post.
         schedule_migration()
-    if (context.scene.blosm.dataType != 'mapillary' and not settings.applied
-            and not is_imported_camera(context.view_layer.objects.active)):
-        return
-    box = layout.box()
-    box.prop(settings, 'expanded', emboss=False,
-             icon='TRIA_DOWN' if settings.expanded else 'TRIA_RIGHT')
-    if not settings.expanded:
-        return
-    box.label(text='Capture date (UTC)')
+    # Apply also stores a snapshot for unrestricted defaults. Only flag
+    # restrictions in effect, independently of draft edits and camera count.
+    spec = compiled(settings.applied)
+    if spec.start is not None or spec.end is not None or not spec.categories.issuperset(CATEGORIES):
+        return 'Camera filters (active)'
+    return 'Camera filters'
+
+
+def draw(layout, context):
+    settings = context.view_layer.blosm_mapillary_filters
+    layout.label(text='Capture date (UTC)')
     for side,label in (('from','From'),('to','To')):
-        row=box.split(factor=.17,align=True)
+        row=layout.split(factor=.17,align=True)
         row.label(text=label+':')
         if getattr(settings,'year_'+side)!=ANY_YEAR:
             fields=row.split(factor=.31,align=True)
@@ -373,23 +379,23 @@ def draw(layout, context):
             rest.prop(settings,'day_'+side,text='')
         else:
             row.prop(settings,'year_'+side,text='')
-    row = box.row()
+    row = layout.row()
     row.enabled = settings.year_from!=ANY_YEAR or settings.year_to!=ANY_YEAR
     row.prop(settings, 'include_undated')
-    box.label(text='Photo type')
-    column = box.column(align=True)
+    layout.label(text='Photo type')
+    column = layout.column(align=True)
     for key in CATEGORIES:
         column.prop(settings, key)
-    row = box.row(align=True)
+    row = layout.row(align=True)
     row.operator('blosm.apply_mapillary_filters', icon='FILTER')
     row.operator('blosm.reset_mapillary_filters', text='Reset', icon='LOOP_BACK')
     if settings.applied:
-        box.label(text=('Saved date range active' if settings.legacy_applied else
+        layout.label(text=('Saved date range active' if settings.legacy_applied else
                         'Changes not applied' if encode(draft(settings)) != settings.applied
                         else 'Applied to this view layer'))
-        if settings.legacy_applied:box.label(text='Apply to use these dates')
+        if settings.legacy_applied:layout.label(text='Apply to use these dates')
     else:
-        box.label(text='Existing and incoming cameras')
+        layout.label(text='Existing and incoming cameras')
 
 
 CLASSES = (BLOSM_PG_FilterHiddenCamera, BLOSM_PG_MapillaryFilters,
