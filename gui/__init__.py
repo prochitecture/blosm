@@ -463,7 +463,6 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             if background is not None:
                 image = background.image
                 photo_box = layout.box()
-                photo_box.prop(context.scene.blosm,'mapillaryPhotoOpacity',text='Photo opacity',slider=True)
                 if camera == viewed and image.get('mapillary_image_id') == viewed.get('mapillary_image_id'):
                     from ..mapillary import rectification
                     rectification.draw(photo_box, viewed, image)

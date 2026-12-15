@@ -154,11 +154,11 @@ open panorama does not save its source camera as temporarily hidden.
 Click to select any visible, selectable Blender object; **Shift-click** extends
 the selection or toggles an object out. Click empty space to deselect; Shift-click
 empty space preserves selection. Selection keeps the current panorama open,
-including when another camera becomes active. Reduce **Photo opacity** to see
-the objects through the photograph.
+including when another camera becomes active.
 
 Drag with the left mouse button to look around, use the wheel to zoom, and adjust
-**Photo opacity** to reveal the Blender scene. **Esc** or the upper-right **×** removes
+**Opacity** in the lower-left corner of the viewport to reveal the Blender scene.
+**Esc** or the upper-right **×** removes
 the overlay and keeps the final viewpoint, orientation and field of view.
 The imported camera, scene rendering camera and render settings are unchanged.
 Click/drag detection uses Blender's mouse drag threshold; small pointer movements
@@ -186,9 +186,9 @@ The first view downloads and packs the usual 2048-pixel preview; later views reu
 the image. If an import is running, the viewer queues its request and remains
 closable. Failed downloads show a retry control. An unfinished photo download
 pauses scene publication outside Object Mode and resumes on returning; the viewer
-stays open. **Photo opacity** is a shared scene setting, initially **30%**, used by
-ordinary, fisheye and panoramic photos. Changing either the panel or panorama
-slider updates the shared value, which is saved in the `.blend` file and reused
+stays open. **Opacity** is a shared scene setting, initially **30%**, used by
+ordinary, fisheye and panoramic photos. The viewport slider updates the shared
+value, which is saved in the `.blend` file and reused
 when switching cameras. Cached photographs remain viewable in other modes.
 Controls adapt to viewport size and sidebars. Mirrored/ambiguous image layouts,
 quad view, locked views and Local View are currently unsupported.
@@ -208,7 +208,7 @@ fills the camera frame as a front background at the shared opacity; the scene's 
 resolution/aspect is set to the photo dimensions with square pixels. Camera
 position, rotation and lens remain unchanged. Background photos are viewport
 references, not rendered geometry or a compositor background.
-Use **Photo opacity** below the button to see the scene through the photo:
+Use the **Opacity** slider in the lower-left corner of the viewport to see the scene through the photo.
 **100%** is opaque and **0%** is fully transparent. The initial value is **30%**.
 This setting is shared by every Mapillary camera type in the scene, including the
 panorama overlay, and survives saving/reopening the `.blend` file. User-created
