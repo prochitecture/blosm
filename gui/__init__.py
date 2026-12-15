@@ -469,8 +469,6 @@ class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
             layout.label(text='Select a Mapillary camera', icon='CAMERA_DATA')
         from .. import viewport
         session = viewport.current()
-        if session is not None and session.area == context.area:
-            layout.operator('blosm.close_viewport', text=session.surface.close_label, icon='X')
         # Credit the displayed photo even when selecting another object hides
         # the action button. This is the scene camera selected by the viewer.
         # A panorama can be open while the scene camera still points to a
