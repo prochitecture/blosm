@@ -235,7 +235,7 @@ Undo, file loading and disabling the addon clear pending work. The panel offers
 **Cancel queued photo** while a request is waiting.
 
 The image's contributor (when available), Mapillary/CC-BY-SA attribution and a
-source link appear below the button. OAuth credentials are sent only to the
+source link appear in the 3D View overlay. OAuth credentials are sent only to the
 Graph API, never to the photo CDN. Signed photo URLs and credentials are not
 stored in scene/image metadata. Temporary download files are packed and removed.
 

@@ -261,7 +261,7 @@ def scenario():
             sidebar.active_panel_category='Blosm'
             area.tag_redraw()
             yield
-            # Collapse Blosm so the full viewer and credits fit in the screenshot.
+            # Collapse Blosm so the full viewer panel fits in the screenshot.
             scale = bpy.context.preferences.system.ui_scale
             for value in ('PRESS','RELEASE'):
                 window.event_simulate(type='LEFTMOUSE',value=value,
@@ -272,6 +272,9 @@ def scenario():
             check('exit tracks sidebar and stays clear of sequence',
                   abs(close.rect.x+close.rect.width+12-available.x-available.width)<.01
                   and s.controls.order.x+s.controls.order.width<close.rect.x)
+            check('viewport retains the contributor and source button with the sidebar open',
+                  s.controls.credit.visible and s.controls.credit.label == 'Mapillary · CC-BY-SA'
+                  and s.image['mapillary_creator'] in s.controls.caption)
             pointer(close,'MOUSEMOVE','NOTHING')
             yield from wait_for(lambda:s.controls.router.hover is close)
             yield
