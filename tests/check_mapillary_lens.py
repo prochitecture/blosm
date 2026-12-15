@@ -109,8 +109,12 @@ def run():
     task = rc.Rectify(bpy.context, camera, source, lens, cache_key)
     task.job.step(max_steps=2)
     bpy.context.view_layer.objects.active = other
+    task.job.step(max_steps=2)
+    check('selection change keeps correction running', not task.job.done and not task.job.error)
+    scene.camera = other
     task.job.step()
-    check('stale selection prevents publication', bool(task.job.error) and bg.image == source)
+    check('changed view prevents publication', bool(task.job.error) and bg.image == source)
+    scene.camera = camera
     bpy.context.view_layer.objects.active = camera
     shared = camera.copy()
     scene.collection.objects.link(shared)

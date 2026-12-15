@@ -8,6 +8,12 @@ background slot and scene opacity. The first correction takes a moment and can
 be cancelled. Original is the default for new views. A camera already showing a
 compatible corrected image keeps it when reopened.
 
+The switch follows the photo displayed in that 3D View. In Object Mode you can
+select a building, another camera, or nothing and keep comparing the same
+photo. Changing the selection during correction is safe. Switching the view
+to a different photo stops the pending correction. **View Mapillary photo**
+still opens the selected camera.
+
 **Lens corrected** resamples the packed preview. A fixed camera frame can crop
 the outside of the original or leave transparent margins. A coverage percentage
 describes valid pixels in the output frame. Even a fully filled frame can omit

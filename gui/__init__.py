@@ -454,7 +454,7 @@ class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
         return context.scene.blosm.dataType == 'mapillary'
 
     def draw(self, context):
-        from ..mapillary import photo
+        from ..mapillary import photo, rectification
         layout = self.layout
         if photo.pending is not None:
             layout.label(text='Mapillary photo queued until the current import finishes')
@@ -466,21 +466,13 @@ class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
                 layout.operator('blosm.view_mapillary_panorama', icon='WORLD')
             else:
                 layout.operator('blosm.view_mapillary_photo', icon='CAMERA_DATA')
-        else:
+        displayed, image = rectification.displayed_photo(context.scene, context.area)
+        if displayed is not None:
+            if camera is not None and camera != displayed:
+                layout.label(text='Current photo')
+            rectification.draw(layout, displayed, image)
+        elif camera is None:
             layout.label(text='Select a Mapillary camera', icon='CAMERA_DATA')
-            return
-        if camera != context.scene.camera or not camera.data.show_background_images:
-            return
-        from .. import viewport
-        session = viewport.current()
-        # A panorama can leave the previous flat photo assigned to the scene camera.
-        if session is not None and session.area == context.area and getattr(session.surface, 'immersive', False):
-            return
-        background = photo.photo_background(camera)
-        if (background is not None and background.show_background_image
-                and background.image.get('mapillary_image_id') == camera.get('mapillary_image_id')):
-            from ..mapillary import rectification
-            rectification.draw(layout, camera, background.image)
 
 
 class BLOSM_PT_MapillaryFilters(bpy.types.Panel):

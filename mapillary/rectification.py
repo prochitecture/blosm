@@ -11,9 +11,37 @@ import bpy
 
 from ..progressive import blender as runtime
 from ..progressive.core import Job, LazyTransport
+from .. import viewport
 from . import photo
+from .filters import is_imported_camera
 from .perspective import Perspective, remap_rows
 from .photo_data import MAX_PIXELS, MAX_SIDE
+
+
+def displayed_photo(scene, area):
+    """Resolve the perspective background in the invoking view, independent of selection."""
+    obj = scene.camera
+    if area is not None:
+        if area.type != 'VIEW_3D':
+            return None, None
+        space = area.spaces.active
+        if space.region_3d.view_perspective != 'CAMERA':
+            return None, None
+        session = viewport.current()
+        if session is not None and session.area == area and getattr(session.surface, 'immersive', False):
+            return None, None
+        if space.use_local_camera:
+            obj = space.camera
+    elif not bpy.app.background:
+        return None, None
+    if (not is_imported_camera(obj) or obj.name not in scene.objects
+            or obj.get('mapillary_camera_model') != 'perspective' or not obj.data.show_background_images):
+        return None, None
+    bg = photo.photo_background(obj)
+    if (bg is None or not bg.show_background_image
+            or bg.image.get('mapillary_image_id') != obj['mapillary_image_id']):
+        return None, None
+    return obj, bg.image
 
 
 def calibration(obj, source):
@@ -126,6 +154,8 @@ class Rectify:
 
     def __init__(self, context, obj, source, lens, cache_key):
         self.scene, self.view_layer = context.scene, context.view_layer
+        # Timer callbacks may run with a different area under the pointer.
+        self.window, self.area = context.window, context.area
         self.obj, self.data, self.source = obj, obj.data, source
         self.lens, self.cache_key = lens, cache_key
         self.displayed = photo.photo_background(obj).image
@@ -140,10 +170,10 @@ class Rectify:
         # Job can finish draining on a separate turn after the final commit.
         if self.revision:
             return
-        obj = self.obj
-        bg = photo.photo_background(obj)
-        if (self.scene.camera != obj or self.view_layer.objects.active != obj or
-                obj.data != self.data or bg is None or bg.image != self.displayed or
+        if self.area is not None and self.area not in self.window.screen.areas[:]:
+            raise RuntimeError('The 3D View closed during correction')
+        obj, image = displayed_photo(self.scene, self.area)
+        if (obj != self.obj or image != self.displayed or obj.data != self.data or
                 obj.get('mapillary_image_id') != self.source.get('mapillary_image_id') or
                 self.source.is_dirty or calibration(obj, self.source) != self.lens):
             raise RuntimeError('Mapillary camera or photo changed during correction')
@@ -206,15 +236,15 @@ class BLOSM_OT_MapillaryLens(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        obj = photo.imported_camera(context)
-        if (obj is None or context.mode != 'OBJECT' or context.scene.camera != obj or
-                obj.get('mapillary_camera_model') != 'perspective' or runtime.is_busy()):
+        if context.mode != 'OBJECT' or runtime.is_busy():
             return False
-        bg = photo.photo_background(obj)
-        return bg is not None and bg.image.get('mapillary_image_id') == obj['mapillary_image_id']
+        obj, _ = displayed_photo(context.scene, context.area)
+        return obj is not None
 
     def execute(self, context):
-        obj = photo.imported_camera(context)
+        obj, _ = displayed_photo(context.scene, context.area)
+        if obj is None:
+            return {'CANCELLED'}
         try:
             source = photo.cached_image(obj['mapillary_image_id'])
             if not source:
@@ -245,8 +275,6 @@ class BLOSM_OT_MapillaryLens(bpy.types.Operator):
 
 
 def draw(layout, obj, image):
-    if obj.get('mapillary_camera_model') != 'perspective':
-        return
     corrected = bool(image.get('mapillary_rectification'))
     has_distortion = corrected
     if not corrected:

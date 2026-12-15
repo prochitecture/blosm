@@ -196,6 +196,42 @@ def view_controls(view):
             view.overlay.show_stats, view.show_region_toolbar)
 
 
+def compare_lens(s, other):
+    """Compare a real Berlin photo while inspecting a building in the viewer."""
+    camera, original = s.obj, s.image
+    building = next(o for o in layer.objects if str(o.get('id'))=='288224757')
+    bpy.ops.object.select_all(action='DESELECT')
+    building.select_set(True)
+    layer.objects.active = building
+    area.tag_redraw()
+    yield
+    lens = bpy.ops.blosm.mapillary_lens
+    check('lens available with building active',lens.poll() and photo.imported_camera(bpy.context) is None)
+    bpy.ops.screen.screenshot(filepath=str(folder/'building_original.png'))
+    check('start correction with building active',lens(corrected=True)=={'FINISHED'})
+    yield from wait_for(lambda:runtime.active is None)
+    corrected = s.image
+    check('correcting preserves building selection and view',
+          corrected.get('mapillary_rectification') and scene.camera==camera
+          and layer.objects.active==building and building.select_get())
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'building_corrected.png'))
+    check('restore original with building active',lens(corrected=False)=={'FINISHED'}
+          and s.image==original and layer.objects.active==building)
+    layer.objects.active = None
+    check('reuse corrected image without active object',lens(corrected=True)=={'FINISHED'}
+          and s.image==corrected and layer.objects.active is None)
+    other.select_set(True)
+    layer.objects.active = other
+    background = photo.photo_background(other).image
+    check('selecting another camera still targets the displayed photo',
+          lens(corrected=False)=={'FINISHED'} and s.image==original and scene.camera==camera
+          and layer.objects.active==other and photo.photo_background(other).image==background)
+    camera.data.show_background_images = False
+    check('hidden photo has no switch',not lens.poll())
+    camera.data.show_background_images = True
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
@@ -389,7 +425,19 @@ def scenario():
                   math.dist(adjusted,relative_framing(s))<1e-5)
             check('centering leaves camera pose and lens untouched',
                   source_camera.matrix_world==pose and source_camera.data.lens==lens)
+            yield from compare_lens(s,s.cameras.objects[source])
             s.session.request_close()
+            yield from wait_for(lambda:viewport.current() is None)
+            space.use_local_camera = True
+            space.camera = layer.objects.active
+            bpy.ops.blosm.mapillary_lens(corrected=True)
+            yield from wait_for(lambda:runtime.active is None)
+            check('local camera override targets its own photo',
+                  photo.photo_background(space.camera).image.get('mapillary_rectification')
+                  and not photo.photo_background(scene.camera).image.get('mapillary_rectification'))
+            space.use_local_camera = False
+            space.region_3d.view_perspective = 'PERSP'
+            check('no lens switch outside camera view',not bpy.ops.blosm.mapillary_lens.poll())
         return
 
     a = camera(0,0,0)
