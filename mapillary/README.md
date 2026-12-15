@@ -116,7 +116,10 @@ a terrain mesh. Perspective makes the forward arrow smaller than the back
 arrow regardless of the travel distance.
 
 A sequence count such as **3 / 8** is for distinct, visible imported
-images of that sequence with known capture times. There is no wraparound.
+images of that sequence with known capture times. Hover over the count
+for an explanation or an arrow for its keyboard shortcut. The strip
+disappears when only one image is available. If the displayed photo
+is filtered out, a dash replaces its position. There is no wraparound.
 The date and contributor identify the displayed image. Click its Mapillary
 credit to open the source. In smaller viewports the overlay drops secondary
 information and may omit the directional pad; keyboard navigation still works.

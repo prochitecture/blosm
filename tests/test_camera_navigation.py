@@ -95,7 +95,7 @@ class Controls(unittest.TestCase):
     def setUp(self):
         self.visited = []
         self.ui = BrowseControls(self.visited.append,None,lambda:.3,None,None,None,None)
-        self.ui.set_moves(dict(next='B',forward='C',left='D'),'Sequence  1 / 2')
+        self.ui.set_moves(dict(next='B',forward='C',left='D'),'1 / 2')
 
     def layout(self, w, h, enabled=True):
         self.ui.layout(Rect(13,11,w,h), ready=True, enabled=enabled,
@@ -134,9 +134,25 @@ class Controls(unittest.TestCase):
             self.ui.handle(InputEvent('LEFTMOUSE',value,left.rect.x+10,left.rect.y+10))
         self.assertIsNone(self.ui.router.hover)
         self.assertFalse(self.visited)
-        self.ui.set_moves({'previous':'A'}, 'Sequence  2 / 2')
+        self.ui.set_moves({'previous':'A'}, '2 / 2')
         self.layout(1060,620)
         self.assertTrue(left.enabled and not right.enabled)
+
+    def test_compact_counter_width_hover_and_removal(self):
+        self.layout(1060,620)
+        width = self.ui.order.width
+        self.assertLess(width,120)
+        self.ui.set_moves({'next':'B'}, '12 / 123')
+        self.layout(1060,620)
+        self.assertGreater(self.ui.order.width,width)
+        r = self.ui.counter.rect
+        self.assertEqual(self.ui.handle(InputEvent('MOUSEMOVE','NOTHING',r.x+5,r.y+5)),HANDLED)
+        self.assertIs(self.ui.router.hover,self.ui.counter)
+        self.ui.set_moves({'left':'D'}, '')
+        self.layout(1060,620)
+        self.assertFalse(self.ui.counter.visible or self.ui.order.width)
+        self.assertIsNone(self.ui.router.hover)
+        self.assertTrue(self.ui.arrows['left'].visible)
 
     def test_source_card_stacking_and_input(self):
         self.ui.slider.set_value = lambda value:None

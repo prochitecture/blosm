@@ -325,7 +325,7 @@ class Painter:
         size = min(self.theme.font_size - int(small), max(1., rect.height-5))
         cy = rect.y+rect.height/2
         if icon and not value:
-            side = min(rect.width, rect.height, size*1.5)
+            side = min(rect.width*.6, rect.height*.6, size*1.5)
             self.icon(Rect(rect.x+(rect.width-side)/2, cy-side/2, side, side), icon, color)
             return
         blf.size(0, size*s)

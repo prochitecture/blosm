@@ -146,9 +146,11 @@ the built-in uniform-color shader.
 
 [`browse.BrowseControls`](browse.py) combines an optional ordered strip with
 independent directional links, an opacity slider, attribution and loading
-controls. `set_moves(moves, title, details=None, bearings=None)` takes an
+controls. `set_moves(moves, title, details=None, bearings=None, hints=None)` takes an
 action-to-destination mapping, a label and optional hover details keyed by
-destination. Use
+destination. The strip adapts to the label length. Pass an empty title to
+hide it. Optional `hints` maps `counter` and action names to full tooltip
+text, overriding the generic movement descriptions. Use
 `previous`/`next` for ordered steps and `forward`/`back`/`left`/`right` for
 spatial steps. Omit unavailable actions. The move callback receives the
 opaque destination. Pass `None` for the opacity callbacks to omit the slider

@@ -244,6 +244,16 @@ def scenario():
             yield
             bpy.ops.screen.screenshot(filepath=str(folder/'berlin_exit.png'))
             space.region_3d.view_camera_zoom = 12.
+            pointer(s.controls.counter,'MOUSEMOVE','NOTHING')
+            yield from wait_for(lambda:s.controls.router.hover is s.controls.counter)
+            yield
+            check('compact sequence counter explains the current position',
+                  s.controls.title=='8 / 8' and s.controls.hints['counter']=='Photo 8 of 8 in the current sequence')
+            bpy.ops.screen.screenshot(filepath=str(folder/'sequence_hint.png'))
+            pointer(s.controls.arrows['previous'],'MOUSEMOVE','NOTHING')
+            yield from wait_for(lambda:s.controls.router.hover is s.controls.arrows['previous'])
+            yield
+            bpy.ops.screen.screenshot(filepath=str(folder/'previous_hint.png'))
             click(s.controls.arrows['previous'])
             yield from wait_for(lambda:s.identity==previous)
             check('real Berlin sequence loads a different packed photo',
@@ -254,6 +264,7 @@ def scenario():
             check('real return preserves framing',s.identity==source and space.region_3d.view_camera_zoom==12.)
             s.controls.go('right')
             check('real Berlin spatial step',s.identity==right and s.ready and not transports)
+            check('single-image sequence hides the strip',not s.controls.order.width)
             original_x = close.rect.x
             space.show_region_ui = True
             yield from wait_for(lambda:close.rect.x < original_x-50)
@@ -335,7 +346,7 @@ def scenario():
           and other_views and all(view_controls(v)==state for v,state in other_views))
     ui = s.controls
     check('native ordinary camera has ordered and directional navigation',
-          scene.camera==a and ui.title=='Sequence  1 / 6'
+          scene.camera==a and ui.title=='1 / 6'
           and ui.moves==dict(next=key(1),forward=key(1),left=key(5),right=key(4)))
     # Wait for the toolbar fade and the resulting layout change before
     # computing coordinates for a simulated click.
@@ -346,7 +357,7 @@ def scenario():
     yield from wait_for(lambda:s.obj==b)
     check('ordinary to panorama in one viewer',s.immersive and b.hide_get()
           and scene.camera==a and space.region_3d.view_perspective=='PERSP' and s.ready)
-    check('temporary hide keeps sequence position',ui.title=='Sequence  2 / 6')
+    check('temporary hide keeps sequence position',ui.title=='2 / 6')
     check('panorama handoff keeps the toolbar and labels hidden',not any(view_controls(space)))
     bpy.ops.wm.save_as_mainfile(filepath=str(folder/'during_view.blend'),copy=True)
     yield
@@ -376,7 +387,7 @@ def scenario():
     s.move(key(0))
     click(ui.arrows['right'])
     yield from wait_for(lambda:s.obj==e)
-    check('spatial move crosses sequences',ui.title=='Sequence  1 / 2' and scene.camera==e)
+    check('spatial move crosses sequences',ui.title=='1 / 2' and scene.camera==e)
     s.move(key(0))
     check('already packed images never start downloads',not transports)
 
@@ -413,6 +424,8 @@ def scenario():
     yield from wait_for(lambda:s.failed)
     check('failure leaves panorama, credit and controls usable',
           s.obj==h and s.ready and s.identity==key(7) and ui.retry.visible and h.hide_get())
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'error.png'))
     click(ui.retry)
     yield from wait_for(lambda:len(transports)==4 and transports[-1].waiting)
     g.hide_set(True)

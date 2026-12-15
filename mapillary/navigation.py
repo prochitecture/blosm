@@ -125,14 +125,19 @@ class Cameras:
         cursor = self.index.images.get(requested, origin)
         position, count, moves = self.index.timeline(cursor)
         title = ''
-        if count and position:
-            title = 'Sequence  %d / %d' % (position, count)
-        elif moves:
-            title = 'Sequence'
+        hints = {}
+        if count > 1:
+            title = f'{position or "–"} / {count}'
+            hints = {
+                'counter': (f'Photo {position} of {count} in the current sequence' if position
+                            else f'Current photo filtered out. {count} photos in the sequence'),
+                'previous': 'Previous photo in sequence (Alt + Left)',
+                'next': 'Next photo in sequence (Alt + Right)',
+            }
         heading = origin.heading if yaw is None else yaw
         steps = spatial_steps(self.nearby, heading)
         moves.update(steps)
-        if not title and not moves:
+        if not count and not moves:
             title = 'No nearby cameras'
         details = {}
         for key in set(moves.values()):
@@ -143,4 +148,4 @@ class Cameras:
         for action, key in steps.items():
             target = self.index.images[key]
             bearings[action] = math.atan2(target.x-origin.x, target.y-origin.y) - heading
-        return moves, title, details, bearings
+        return moves, title, details, bearings, hints

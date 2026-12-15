@@ -2,7 +2,7 @@
 from math import pi
 
 from .ground import DIRECTIONS, GroundPad, directions
-from .ui import Button, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider
+from .ui import Button, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider, Widget
 
 KEYS = {'UP_ARROW':'forward', 'DOWN_ARROW':'back', 'LEFT_ARROW':'left', 'RIGHT_ARROW':'right'}
 ORDERED = {'previous':'left', 'next':'right'}
@@ -49,13 +49,15 @@ class BrowseControls:
                        for key, direction in ORDERED.items()}
         self.arrows.update({key: GroundArrow(key, '', lambda k=key: self.go(k))
                             for key in DIRECTIONS})
-        self.root = Container('viewer', [self.close, self.slider, self.credit, self.retry,
+        self.counter = Widget('counter')
+        self.root = Container('viewer', [self.close, self.counter, self.slider, self.credit, self.retry,
                                         self.cancel, *self.arrows.values()])
         self.router = Router(self.root)
         self.moves = {}
         self.directions = {}
         self.image = self.pad = None
         self.details = {}
+        self.hints = {}
         self.title = self.status = self.caption = ''
         self.enabled = True
         self.order = self.toolbar = self.message = self.source_box = Rect(0,0,0,0)
@@ -64,12 +66,13 @@ class BrowseControls:
         if self.enabled and key in self.moves:
             self.move(self.moves[key])
 
-    def set_moves(self, moves, title, details=None, bearings=None):
+    def set_moves(self, moves, title, details=None, bearings=None, hints=None):
         held = self.router.capture
         if held and held.key in self.arrows and moves.get(held.key) != self.moves.get(held.key):
             self.router.reset_capture()
         self.moves, self.title = moves, title
         self.details = details or {}
+        self.hints = hints or {}
         self.directions = directions({key:(bearings or {}).get(key, i*pi/2)
                                       for i,key in enumerate(DIRECTIONS) if key in moves})
 
@@ -102,32 +105,38 @@ class BrowseControls:
         self.caption_rect = Rect(x+w-cw, cy+31, cw, caption_height)
         self.credit.rect = Rect(x+w-cw+5, cy+5, cw-10, 24)
         # Shift the sequence strip left only when centering would cover Exit.
-        ordered = bool(self.title) and h >= 86 and w-reserve >= 128
-        ow = min(w-reserve, 210)
+        has_steps = enabled and any(key in self.moves for key in ORDERED)
+        cap = 24 if has_steps else 0
+        # Reserve a digit cell per character so layout and pointer hits do
+        # not depend on access to Blender's drawing context.
+        ow = min(210, 2*cap + 16 + 8*len(self.title))
+        ordered = bool(self.title) and h >= 86 and w-reserve >= ow
         ox = min(cx-ow/2, x+w-reserve-ow)
-        self.order = Rect(ox, top-28, ow, 28) if ordered else Rect(0,0,0,0)
-        self.arrows['previous'].rect = Rect(ox, top-28, 32, 28)
-        self.arrows['next'].rect = Rect(ox+ow-32, top-28, 32, 28)
+        self.order = Rect(ox, top-22, ow, 22) if ordered else Rect(0,0,0,0)
+        self.counter.rect = Rect(ox+cap, top-22, ow-2*cap, 22)
+        self.counter.visible = ordered
+        self.arrows['previous'].rect = Rect(ox, top-22, cap, 22)
+        self.arrows['next'].rect = Rect(ox+ow-cap, top-22, cap, 22)
         # Keep the counter centered at sequence endpoints. The inactive end
         # cap is drawn disabled and never participates in input or focus.
-        has_steps = enabled and ordered and any(key in self.moves for key in ORDERED)
         for key in ORDERED:
-            self.arrows[key].visible = has_steps
+            self.arrows[key].visible = ordered and has_steps
             self.arrows[key].enabled = key in self.moves
 
         row_top = top-36
         lower = max(y+self.toolbar.height, self.source_box.y+self.source_box.height)
         has_message = bool(status) and w >= 105 and row_top-lower >= 40
-        mw = min(w,540)
-        self.message = Rect(cx-mw/2, row_top-34, mw, 34) if has_message else Rect(0,0,0,0)
+        actions = (64 if failed else 0) + (76 if pending and ready else 0)
+        mw = min(w, 540, 24 + 7*len(status) + actions)
+        self.message = Rect(cx-mw/2, row_top-28, mw, 28) if has_message else Rect(0,0,0,0)
         self.retry.visible = has_message and failed
         self.cancel.visible = has_message and pending and ready
         self.cancel.label = 'Dismiss' if failed else 'Cancel'
-        self.cancel.rect = Rect(self.message.x+self.message.width-77, self.message.y+5, 72, 24)
-        self.retry.rect = Rect(self.cancel.rect.x-(64 if self.cancel.visible else -12), self.message.y+5, 60, 24)
+        self.cancel.rect = Rect(self.message.x+self.message.width-77, self.message.y+3, 72, 22)
+        self.retry.rect = Rect(self.cancel.rect.x-(64 if self.cancel.visible else -12), self.message.y+3, 60, 22)
         if self.retry.visible and self.cancel.visible and w < 144:
             self.retry.visible = False
-        self.ground_top = row_top-(40 if has_message else 0)
+        self.ground_top = row_top-(34 if has_message else 0)
         self.obstacles = [self.toolbar] if self.slider.visible else []
         if self.credit.visible:
             self.obstacles.append(self.source_box)
@@ -182,11 +191,7 @@ class BrowseControls:
         r = self.order
         if r.width:
             painter.panel(r)
-            margin = self.arrows['previous'].rect.width if self.arrows['previous'].visible else 0
-            title = self.title
-            if r.width < 190:
-                title = title.split('  ')[-1]
-            painter.label(Rect(r.x+margin, r.y, r.width-2*margin, r.height), title)
+            painter.label(self.counter.rect, self.title)
         if self.credit.visible:
             painter.panel(self.source_box)
             if self.caption_rect.height:
@@ -196,7 +201,7 @@ class BrowseControls:
             painter.panel(r)
             end = self.retry.rect.x if self.retry.visible else (
                 self.cancel.rect.x if self.cancel.visible else r.x+r.width)
-            painter.label(Rect(r.x+2, r.y, end-r.x-2, r.height), self.status, center=False)
+            painter.label(Rect(r.x+2, r.y, end-r.x-2, r.height), self.status, center=False, small=True)
         self.root.draw(painter, self.router)
         hover = self.router.hover
         if hover is None or self.router.capture is not None:
@@ -212,11 +217,13 @@ class BrowseControls:
             else:
                 return
             hint = hover.label
-        elif hover.key in self.moves and hover.visible and not self.message.width:
-            detail = self.details.get(self.moves[hover.key])
-            hint = HINTS[hover.key] + ('  ·  '+detail if detail else '')
+        elif hover.visible and not self.message.width and (hover.key in self.hints or hover.key in self.moves):
+            hint = self.hints.get(hover.key)
+            if not hint:
+                detail = self.details.get(self.moves[hover.key])
+                hint = HINTS[hover.key] + ('  ·  '+detail if detail else '')
             a = self.root.rect
-            width = min(296, a.width-12)
+            width = min(320, a.width-12, 20+7*len(hint))
             # Keep destination information off the road and away from the arrows.
             y = self.order.y-31 if self.order.width else self.ground_top-26
             lower = self.pad.y+self.pad.scale*.65 if self.pad else a.y+42
