@@ -476,7 +476,6 @@ class BLOSM_PT_Extent(bpy.types.Panel):
 
 class BLOSM_PT_MapillaryFilters(bpy.types.Panel):
     bl_label = ""  # draw_header supplies the complete title, even when collapsed.
-    bl_parent_id = "BLOSM_PT_Extent"
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_context = "objectmode"

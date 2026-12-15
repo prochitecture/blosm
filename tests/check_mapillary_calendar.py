@@ -40,13 +40,13 @@ def apply():return bpy.ops.blosm.apply_mapillary_filters('EXEC_DEFAULT',True)
 def reset():return bpy.ops.blosm.reset_mapillary_filters('EXEC_DEFAULT',True)
 
 
-def toggle_panel(window, area):
+def toggle_panel(window, area, offset=253):
     # Factory Layout, Blosm sidebar at its initial scroll position. Measure
     # from the sidebar top in UI units so window height and DPI can vary.
     sidebar=next(r for r in area.regions if r.type=='UI')
     scale=bpy.context.preferences.system.ui_scale
     x=sidebar.x+round(64*scale)
-    y=sidebar.y+sidebar.height-round(252*scale)
+    y=sidebar.y+sidebar.height-round(offset*scale)
     window.event_simulate(type='MOUSEMOVE',value='NOTHING',x=x,y=y)
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='LEFTMOUSE',value=value,x=x,y=y)
@@ -95,8 +95,8 @@ def basic():
     check('unrelated imports without a Mapillary camera do not show camera filters',
           not panel.poll(bpy.context))
     bpy.context.scene.blosm.dataType='mapillary'
-    check('Mapillary import shows a closed-by-default native subpanel',
-          panel.poll(bpy.context) and panel.bl_parent_id=='BLOSM_PT_Extent'
+    check('Mapillary import shows an independent closed-by-default panel',
+          panel.poll(bpy.context) and not getattr(panel,'bl_parent_id','')
           and 'DEFAULT_CLOSED' in panel.bl_options and filters.panel_title(s)=='Camera filters')
     s.panoramic=False
     check('draft photo types leave header inactive',filters.panel_title(s)=='Camera filters')
@@ -274,6 +274,13 @@ def tick():
                 check('Reset clears the active marker without opening the panel',
                       not state['body'].called and filters.panel_title(settings())=='Camera filters')
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed.png'))
+                toggle_panel(window,area,14)  # Collapse the main Blosm panel.
+            elif p==10:
+                state['body'].reset_mock()
+                toggle_panel(window,area,39)  # Open the second panel independently.
+            elif p==11:
+                check('Camera filters can open with Blosm collapsed',state['body'].called)
+                bpy.ops.screen.screenshot(filepath=str(args.artifacts/'independent.png'))
                 finish();return None
         state['phase']+=1
         return .05

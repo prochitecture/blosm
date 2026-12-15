@@ -45,8 +45,9 @@ def enable():
     check('Preference and runtime enabled flags agree',addon_utils.check(ROOT.name)==(True,True))
     check('Blosm sidebar panel is registered',hasattr(bpy.types,'BLOSM_PT_Extent'))
     filters=bpy.types.BLOSM_PT_MapillaryFilters
-    check('Camera filters use a native collapsed Blosm subpanel',
-          filters.bl_parent_id=='BLOSM_PT_Extent' and 'DEFAULT_CLOSED' in filters.bl_options)
+    check('Camera filters are a separate collapsed panel in the Blosm tab',
+          filters.bl_category=='Blosm' and not getattr(filters,'bl_parent_id','')
+          and 'DEFAULT_CLOSED' in filters.bl_options)
     panel=bpy.types.BLOSM_PT_Extent
     check('Panel belongs to the Object Mode 3D View sidebar',
           (panel.bl_space_type,panel.bl_region_type,panel.bl_context,panel.bl_category)==

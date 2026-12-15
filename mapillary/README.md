@@ -19,8 +19,9 @@ Blender's Transform panel.
 ### Filter camera visibility
 
 Select **Mapillary cameras** as the import type and expand **Camera filters**
-under **Blosm**. The subpanel also appears for an active Mapillary camera or
-an applied filter. It starts collapsed. Blender remembers its open or closed
+in the **Blosm** sidebar tab. This separate panel remains accessible when
+the main Blosm panel is collapsed. It also appears for an active Mapillary
+camera or an applied filter. It starts collapsed. Blender remembers its open or closed
 state, and collapsing it preserves both draft choices and applied settings.
 
 **Camera filters (active)** means a date or photo-type restriction is in
