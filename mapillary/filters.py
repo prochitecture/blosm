@@ -347,9 +347,7 @@ class BLOSM_OT_ResetMapillaryFilters(bpy.types.Operator):
 
 
 def panel_visible(context):
-    settings = context.view_layer.blosm_mapillary_filters
-    return (context.scene.blosm.dataType == 'mapillary' or bool(settings.applied)
-            or is_imported_camera(context.view_layer.objects.active))
+    return context.scene.blosm.dataType == 'mapillary'
 
 
 def panel_title(settings):

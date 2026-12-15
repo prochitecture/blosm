@@ -91,6 +91,7 @@ def fixtures():
 def basic():
     s=settings()
     panel=bpy.types.BLOSM_PT_MapillaryFilters
+    panels=(bpy.types.BLOSM_PT_MapillaryViewer,panel,bpy.types.BLOSM_PT_Visibility)
     bpy.context.scene.blosm.dataType='osm'
     check('unrelated imports without a Mapillary camera do not show camera filters',
           not panel.poll(bpy.context))
@@ -103,8 +104,12 @@ def basic():
     apply()
     s.panoramic=True
     bpy.context.scene.blosm.dataType='osm'
-    check('applied type restriction remains visible across import types and draft changes',
-          panel.poll(bpy.context) and filters.panel_title(s)=='Camera filters (on)')
+    check('OSM hides all three panels without clearing the filter',
+          not any(p.poll(bpy.context) for p in panels) and filters.panel_title(s)=='Camera filters (on)')
+    bpy.context.scene.blosm.dataType='mapillary'
+    check('returning to Mapillary restores all panels with the filter active',
+          all(p.poll(bpy.context) for p in panels) and filters.panel_title(s)=='Camera filters (on)')
+    bpy.context.scene.blosm.dataType='osm'
     s.include_undated=True
     apply()
     check('unrestricted Apply leaves header inactive',filters.panel_title(s)=='Camera filters (off)')
@@ -166,7 +171,7 @@ def basic():
     layer=bpy.context.view_layer
     active=layer.objects.active
     layer.objects.active=cameras()[0]
-    check('active imported camera shows filters for other import types',panel.poll(bpy.context))
+    check('active imported camera cannot reveal panels for OSM',not any(p.poll(bpy.context) for p in panels))
     layer.objects.active=active
     bpy.context.scene.blosm.dataType='mapillary'
     s.year_from=s.year_to='2024';s.month_from=s.month_to='02';apply()

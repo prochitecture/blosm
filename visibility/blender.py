@@ -101,6 +101,10 @@ class BLOSM_PT_Visibility(bpy.types.Panel):
     bl_category = 'Blosm'
     bl_options = {'DEFAULT_CLOSED'}
 
+    @classmethod
+    def poll(cls, context):
+        return context.scene.blosm.dataType == 'mapillary'
+
     def draw(self, context):
         layout = self.layout
         options = context.scene.blosm_visibility
