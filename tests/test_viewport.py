@@ -3,6 +3,7 @@ import importlib.util
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -13,7 +14,59 @@ def module(name,path):
     spec.loader.exec_module(result)
     return result
 ui=module('viewport_ui_test','viewport/ui.py')
+framing=module('viewport_framing_test','viewport/framing.py')
 pano=module('panorama_math_test','mapillary/panorama_math.py')
+
+
+class FramingTests(unittest.TestCase):
+    def setUp(self):
+        self.control = framing.CameraFraming()
+        self.view = SimpleNamespace(view_camera_zoom=0., view_camera_offset=(0.,0.))
+
+    def resize(self, width, height, area):
+        frame = ui.Frame(ui.Rect(0,0,width,height), area, 1.)
+        # A synthetic 2:1 image half the region width at native zoom zero.
+        w = width * .5 * (1+self.view.view_camera_zoom/math.sqrt(5000))**2
+        self.assertTrue(self.control.apply(self.view,frame,ui.Rect(0,0,w,w/2)))
+        factor = (1+self.view.view_camera_zoom/math.sqrt(5000))**2
+        x,y = self.view.view_camera_offset
+        return (width*.5*factor/min(area.width-2,2*(area.height-2)),
+                ((.5-x*factor)*width-area.x)/area.width,
+                ((.5-y*factor)*height-area.y)/area.height)
+
+    def test_relative_zoom_and_pan_across_region_and_header_changes(self):
+        original = (1200,800,ui.Rect(100,50,802,602))
+        self.assertLess(math.dist(self.resize(*original),(1.,.5,.5)),1e-8)
+        # Zooming to native zero gives 600/800 of fit and a center at (660, 320).
+        self.view.view_camera_zoom = 0.
+        self.view.view_camera_offset = (-.05,.10)
+        expected = (.75,560/802,270/602)
+        for _ in range(25):
+            for size in [(1720,460,ui.Rect(0,0,1520,390)), (840,960,ui.Rect(40,20,600,910)), original]:
+                self.assertLess(math.dist(self.resize(*size),expected),1e-8)
+
+    def test_pan_only_and_temporary_zoom_limit(self):
+        class LimitedView:
+            view_camera_offset = (0.,0.)
+            _zoom = 0.
+            @property
+            def view_camera_zoom(self):
+                return self._zoom
+            @view_camera_zoom.setter
+            def view_camera_zoom(self,value):
+                self._zoom = max(-30.,value)
+
+        self.view = LimitedView()
+        original = (1000,700,ui.Rect(0,0,1000,700))
+        self.resize(*original)
+        self.view.view_camera_offset = (.05,-.03)
+        panned = self.resize(*original)
+        self.assertAlmostEqual(panned[0],1.)
+        self.assertLess(panned[1],.5)
+        self.assertGreater(panned[2],.5)
+        self.resize(1000,700,ui.Rect(0,0,100,700))
+        self.assertEqual(self.view.view_camera_zoom,-30.)
+        self.assertLess(math.dist(self.resize(*original),panned),1e-8)
 
 
 class ViewportTests(unittest.TestCase):

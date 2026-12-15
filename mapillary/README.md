@@ -137,9 +137,11 @@ even if it no longer qualifies as a destination.
 
 Ordinary photos open centered and as large as possible inside the usable
 3D View, preserving the full image and its aspect ratio. The frame refits
-when the sidebar or viewport size changes. After a manual pan or zoom,
-browsing preserves your framing and compensates for sidebar movement.
-Reopen the photo to restore automatic fitting. Fitting adjusts only the
+when the sidebar or viewport size changes, even after manual adjustments.
+For example, zooming to 150% of fit and moving the photo center 10% of
+the usable width to the right preserves both proportions as you resize
+or browse other ordinary photos. Vertical displacement follows the usable
+height. Reopen the photo to return to a centered 100% fit. This adjusts only the
 viewport zoom and offset, leaving the camera and its lens unchanged.
 Spherical destinations open a 360° view. Panorama-to-panorama steps keep the world-space look
 direction and zoom. The viewport **Opacity** slider is shared across camera types.

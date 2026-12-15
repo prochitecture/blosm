@@ -1,0 +1,50 @@
+"""Relative framing for a native camera view with overlapping editor regions."""
+import math
+
+
+def _factor(zoom):
+    # Blender's view_camera_zoom is nonlinear. The border dimensions scale
+    # by this factor, and its center moves by -offset * factor in WINDOW units.
+    return (math.sqrt(2.) + zoom/50.)**2 / 2.
+
+
+class CameraFraming:
+    """Keep zoom relative to fit and the border center relative to usable space."""
+
+    def __init__(self):
+        self.zoom = 1.
+        self.center = (.5, .5)
+        self.applied = None
+
+    def apply(self, view, frame, border):
+        """Reframe on layout or image changes, leaving native interaction alone.
+
+        Measure border with the new projection and the current camera view
+        settings. The previous frame is needed to interpret any manual edits.
+        """
+        region, area = frame.region, frame.available
+        if min(area.width, area.height) <= 2 or min(border.width, border.height) <= 0:
+            return False
+
+        zoom, offset = view.view_camera_zoom, tuple(view.view_camera_offset)
+        factor = _factor(zoom)
+        if self.applied is not None and (zoom, offset) != self.applied:
+            # Only re-sample user edits. Repeated resizes must not accumulate
+            # Blender's float rounding or make a temporary zoom limit permanent.
+            old, usable = self.frame.region, self.frame.available
+            if zoom != self.applied[0]:
+                self.zoom = factor / self.fit
+            self.center = (((.5 - offset[0]*factor)*old.width - usable.x) / usable.width,
+                           ((.5 - offset[1]*factor)*old.height - usable.y) / usable.height)
+
+        # Leave one logical pixel for the camera outline on each side.
+        self.fit = factor * min((area.width-2)/border.width, (area.height-2)/border.height)
+        view.view_camera_zoom = 50 * (math.sqrt(2*self.fit*self.zoom) - math.sqrt(2.))
+        # Use the actual zoom after Blender has applied its viewport limits.
+        factor = _factor(view.view_camera_zoom)
+        x = area.x + self.center[0]*area.width
+        y = area.y + self.center[1]*area.height
+        view.view_camera_offset = ((.5 - x/region.width)/factor, (.5 - y/region.height)/factor)
+        self.applied = view.view_camera_zoom, tuple(view.view_camera_offset)
+        self.frame = frame
+        return True

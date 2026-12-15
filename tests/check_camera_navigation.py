@@ -171,6 +171,26 @@ def fitted(viewer):
     return max(map(abs,frame_error(viewer)))<1 and 0 <= gap < 3
 
 
+def relative_framing(viewer):
+    """Measure the projected image, independently of Blender's zoom formula."""
+    frame = viewer.session.frame
+    r, a = viewer.photo_rect(frame), frame.available
+    dx, dy = frame_error(viewer)
+    return (max(r.width/(a.width-2), r.height/(a.height-2)),
+            dx/(frame.scale*a.width), dy/(frame.scale*a.height))
+
+
+def zoom_and_pan():
+    rv = space.region_3d
+    # Enlarge a fitted view by 50% and move the center away from both axes.
+    base = 50*math.sqrt(2.)
+    rv.view_camera_zoom = (base+rv.view_camera_zoom)*math.sqrt(1.5)-base
+    x, y = rv.view_camera_offset
+    rv.view_camera_offset = (x/1.5+.02, y/1.5-.015)
+    rv.update()
+    area.tag_redraw()
+
+
 def view_controls(view):
     return (view.show_gizmo_navigate, view.overlay.show_text,
             view.overlay.show_stats, view.show_region_toolbar)
@@ -273,6 +293,7 @@ def scenario():
             yield from wait_for(lambda:s.controls.router.hover is s.controls.arrows['previous'])
             yield
             bpy.ops.screen.screenshot(filepath=str(folder/'previous_hint.png'))
+            framing = relative_framing(s)
             click(s.controls.arrows['previous'])
             yield from wait_for(lambda:s.identity==previous)
             check('real Berlin sequence loads a different packed photo',
@@ -280,7 +301,7 @@ def scenario():
             yield
             bpy.ops.screen.screenshot(filepath=str(folder/'berlin_previous.png'))
             s.controls.go('next')
-            check('real return preserves framing',s.identity==source and space.region_3d.view_camera_zoom==12.)
+            check('real return preserves framing',s.identity==source and math.dist(framing,relative_framing(s))<1e-5)
             s.controls.go('right')
             check('real Berlin spatial step',s.identity==right and s.ready and not transports)
             check('single-image sequence hides the strip',not s.controls.order.width)
@@ -328,6 +349,14 @@ def scenario():
             report['center_error_px'] = frame_error(s)
             check('opening cached photo with sidebar centers and fits both axes',fitted(s))
             bpy.ops.screen.screenshot(filepath=str(folder/'centered_sidebar.png'))
+            zoom_and_pan()
+            yield
+            framing = relative_framing(s)
+            report['manual'] = framing
+            check('150 percent zoom with two-axis pan',abs(framing[0]-1.5)<1e-5
+                  and min(abs(v) for v in framing[1:])>.01)
+            before_width = s.photo_rect(s.session.frame).width
+            bpy.ops.screen.screenshot(filepath=str(folder/'manual.png'))
             # Drag the native N-panel edge far enough to change the limiting axis.
             x, y = sidebar.x, sidebar.y + sidebar.height//2
             for kind, value, delta in [('MOUSEMOVE','NOTHING',0),('LEFTMOUSE','PRESS',0),
@@ -338,21 +367,26 @@ def scenario():
             yield from wait_for(lambda:s.session.frame.available.width < available.width-100)
             yield
             available = s.session.frame.available
-            check('widening sidebar refits the projected border',fitted(s))
+            report['wide_sidebar'] = relative_framing(s)
+            check('widening sidebar scales the manually adjusted border',
+                  s.photo_rect(s.session.frame).width < before_width-5
+                  and math.dist(framing,report['wide_sidebar'])<1e-5)
             bpy.ops.screen.screenshot(filepath=str(folder/'wide_sidebar.png'))
             rv = space.region_3d
             rv.view_camera_offset[0] += .03
             rv.update()
-            pan = frame_error(s)
-            check('manual pan moves the camera border',abs(pan[0])>10)
+            adjusted = relative_framing(s)
+            check('a second manual pan moves the border',abs(adjusted[1]-framing[1])>.01)
             space.show_region_ui = False
             yield from wait_for(lambda:s.session.frame.available.width > available.width+50)
             yield
-            check('closing sidebar preserves manual pan',math.dist(pan,frame_error(s))<1)
+            check('closing sidebar preserves zoom and updated relative pan',
+                  math.dist(adjusted,relative_framing(s))<1e-5)
             space.show_region_ui = True
             yield from wait_for(lambda:abs(s.session.frame.available.width-available.width)<1)
             yield
-            check('reopening sidebar preserves pan without drift',math.dist(pan,frame_error(s))<1)
+            check('reopening sidebar preserves relative framing without drift',
+                  math.dist(adjusted,relative_framing(s))<1e-5)
             check('centering leaves camera pose and lens untouched',
                   source_camera.matrix_world==pose and source_camera.data.lens==lens)
             s.session.request_close()
@@ -444,11 +478,15 @@ def scenario():
           and not s.immersive and not visibility._leases and space.region_3d.view_perspective=='CAMERA')
     check('flat background inherits panorama opacity',abs(photo.photo_background(d).alpha-.64)<1e-5)
     check('panorama to portrait photo fits the visible area',fitted(s))
+    zoom_and_pan()
+    portrait_framing = relative_framing(s)
     s.move(key(0))
-    check('portrait to wide photo preserves fit',fitted(s))
+    check('portrait to wide photo preserves relative framing',
+          math.dist(portrait_framing,relative_framing(s))<1e-5)
     space.show_region_ui = False
     yield from wait_for(lambda:s.session.frame.available.width > s.session.frame.region.width-2)
-    check('closing sidebar refits the wide image',fitted(s))
+    check('closing sidebar refits the wide image at the same relative zoom and pan',
+          math.dist(portrait_framing,relative_framing(s))<1e-5)
     click(ui.arrows['right'])
     yield from wait_for(lambda:s.obj==e)
     check('spatial move crosses sequences',ui.title=='1 / 2' and scene.camera==e)

@@ -260,6 +260,22 @@ independent transports. `Job` owns and closes its transport; raw transports
 cannot be shared among independently cancellable jobs. The current HTTP limits
 are per helper, not global. Do not add one helper per card.
 
+## Native camera framing
+
+Keep one [CameraFraming](framing.py) instance while browsing ordinary photos.
+When the layout or image changes, update the region projection and call
+`apply(region_3d, frame, border)` with the newly projected camera rectangle
+in logical pixels. Preserve the previous native zoom and offset through a
+camera switch so the helper can measure any manual adjustments against the
+previous layout. Update the projection again after a successful fit.
+
+The helper scales the fitted rectangle by the user's relative zoom and places
+its center at the same fractions of the available width and height. It reads
+back Blender's applied values to distinguish manual edits from rounding and
+temporary zoom limits. A fresh instance starts centered at 100% of fit.
+Run this on layout changes outside drawing. Native pan and zoom remain under
+Blender's control between changes.
+
 ## Panorama-specific behavior
 
 The Mapillary adapter owns image interpretation, pose validation, spherical shader

@@ -7,6 +7,7 @@ from gpu_extras.batch import batch_for_shader
 from .. import viewport
 from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
 from ..viewport.assets import ImageRef
+from ..viewport.framing import CameraFraming
 from ..viewport.navigation import PanoramaControls
 from ..viewport.visibility import TemporaryHide
 from ..viewport.draw import DISPLAY_RGB_GLSL
@@ -79,7 +80,7 @@ class MapillaryViewer(PhotoBrowser):
         super().__init__(obj, immersive=immersive)
         self.image_ref = self.shader = self.batch = self.visibility = None
         self.drag = self.navigation = self.snapshot = self.last_shape = self.expected_view = None
-        self.photo_layout = self.auto_frame = None
+        self.photo_layout = self.framing = None
 
     @property
     def capturing(self):
@@ -158,7 +159,7 @@ class MapillaryViewer(PhotoBrowser):
         self.look = Matrix(navigation.matrix()).to_quaternion()
         self.immersive = True
         # A later handoff to a flat photo starts with a fresh camera offset.
-        self.photo_layout = self.auto_frame = None
+        self.photo_layout = self.framing = None
 
     @staticmethod
     def panorama_ref(image, orientation):
@@ -275,38 +276,17 @@ class MapillaryViewer(PhotoBrowser):
             self.apply_view()
 
     def frame_photo(self, frame):
-        """Fit on entry and layout changes until the user pans or zooms."""
-        region, area = frame.region, frame.available
+        """Share relative framing across flat photos, including aspect changes."""
         key = (frame.revision, self.identity)
-        if self.photo_layout == key or min(area.width, area.height) <= 2:
+        if self.photo_layout == key:
             return
-        center = ((area.x + area.width/2) / region.width - .5,
-                  (area.y + area.height/2) / region.height - .5)
+        if self.framing is None:
+            self.framing = CameraFraming()
         rv = self.session.space.region_3d
-        zoom, offset = rv.view_camera_zoom, tuple(rv.view_camera_offset)
-        fit = self.photo_layout is None or self.auto_frame == (zoom, offset)
-        if fit:
-            # Measure the actual projected camera border, including sensor fit
-            # and image aspect. Leave one logical pixel for the border per side.
-            rv.update()
-            border = self.photo_rect(frame)
-            if min(border.width, border.height) <= 0:
-                return
-            ratio = min((area.width-2)/border.width, (area.height-2)/border.height)
-            rv.view_camera_zoom = 50 * ((math.sqrt(2.) + zoom/50.) * math.sqrt(ratio) - math.sqrt(2.))
-        # Blender's camera offset moves the frame in the opposite direction
-        # by twice the camera zoom factor, in units of the full WINDOW region.
-        factor = (math.sqrt(2.) + rv.view_camera_zoom/50.)**2 / 2.
-        if fit:
-            rv.view_camera_offset = tuple(-c/factor for c in center)
-            self.auto_frame = (rv.view_camera_zoom, tuple(rv.view_camera_offset))
-        else:
-            # Preserve native framing, compensating only for a moving sidebar.
-            rv.view_camera_offset = tuple(v + (old-new)/factor for v, old, new in
-                                          zip(offset, self.photo_center, center))
-            self.auto_frame = None
-        self.photo_center, self.photo_layout = center, key
         rv.update()
+        if self.framing.apply(rv, frame, self.photo_rect(frame)):
+            self.photo_layout = key
+            rv.update()
 
     def drag_look(self, x, y):
         if self.ready and self.navigation.drag(x, y):
