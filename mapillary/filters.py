@@ -361,8 +361,8 @@ def panel_title(settings):
     # restrictions in effect, independently of draft edits and camera count.
     spec = compiled(settings.applied)
     if spec.start is not None or spec.end is not None or not spec.categories.issuperset(CATEGORIES):
-        return 'Camera filters (active)'
-    return 'Camera filters'
+        return 'Camera filters (on)'
+    return 'Camera filters (off)'
 
 
 def draw(layout, context):

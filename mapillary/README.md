@@ -24,10 +24,10 @@ the main Blosm panel is collapsed. It also appears for an active Mapillary
 camera or an applied filter. It starts collapsed. Blender remembers its open or closed
 state, and collapsing it preserves both draft choices and applied settings.
 
-**Camera filters (active)** means a date or photo-type restriction is in
+**Camera filters (on)** means a date or photo-type restriction is in
 effect for the current view layer. Editing the controls leaves the header
 unchanged until you click **Apply filters**. **Reset** or applying all photo
-types with both dates set to **No limit** clears the indicator.
+types with both dates set to **No limit** changes the header to **Camera filters (off)**.
 
 - **From / To**: year, month and day dropdowns for inclusive UTC capture dates.
   Year options are **No limit**, then 2014 through the current UTC year, updated

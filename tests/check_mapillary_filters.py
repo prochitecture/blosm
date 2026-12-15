@@ -249,7 +249,7 @@ def ui_tick():
             area = next(a for a in bpy.context.screen.areas if a.type=='VIEW_3D')
             check('active filter panel is available in the Blosm sidebar',
                   bpy.types.BLOSM_PT_MapillaryFilters.poll(bpy.context)
-                  and filters.panel_title(settings())=='Camera filters (active)'
+                  and filters.panel_title(settings())=='Camera filters (on)'
                   and next(r for r in area.regions if r.type=='UI').active_panel_category=='Blosm')
             bpy.ops.screen.screenshot(filepath=str(args.artifacts/'filters.png'))
             # Import checkpoints after Apply are a separate undo group; Undo

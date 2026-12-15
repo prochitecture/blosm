@@ -97,20 +97,20 @@ def basic():
     bpy.context.scene.blosm.dataType='mapillary'
     check('Mapillary import shows an independent closed-by-default panel',
           panel.poll(bpy.context) and not getattr(panel,'bl_parent_id','')
-          and 'DEFAULT_CLOSED' in panel.bl_options and filters.panel_title(s)=='Camera filters')
+          and 'DEFAULT_CLOSED' in panel.bl_options and filters.panel_title(s)=='Camera filters (off)')
     s.panoramic=False
-    check('draft photo types leave header inactive',filters.panel_title(s)=='Camera filters')
+    check('draft photo types leave header inactive',filters.panel_title(s)=='Camera filters (off)')
     apply()
     s.panoramic=True
     bpy.context.scene.blosm.dataType='osm'
     check('applied type restriction remains visible across import types and draft changes',
-          panel.poll(bpy.context) and filters.panel_title(s)=='Camera filters (active)')
+          panel.poll(bpy.context) and filters.panel_title(s)=='Camera filters (on)')
     s.include_undated=True
     apply()
-    check('unrestricted Apply leaves header inactive',filters.panel_title(s)=='Camera filters')
+    check('unrestricted Apply leaves header inactive',filters.panel_title(s)=='Camera filters (off)')
     reset()
     check('Reset removes header indicator and restores conditional display',
-          filters.panel_title(s)=='Camera filters' and not panel.poll(bpy.context))
+          filters.panel_title(s)=='Camera filters (off)' and not panel.poll(bpy.context))
     bpy.context.scene.blosm.dataType='mapillary'
     check('default years are unbounded and months/days are January 1 / December 31',
           (s.year_from,s.year_to,s.month_from,s.month_to,s.day_from,s.day_to)==('ANY','ANY','01','12','01','31'))
@@ -249,7 +249,7 @@ def tick():
                 area.tag_redraw()
             elif p==4:
                 check('applied date range is indicated while collapsed',
-                      filters.panel_title(settings())=='Camera filters (active)' and not state['body'].called)
+                      filters.panel_title(settings())=='Camera filters (on)' and not state['body'].called)
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed_active.png'))
                 toggle_panel(window,area)
             elif p==5:
@@ -272,7 +272,7 @@ def tick():
                 area.tag_redraw()
             elif p==9:
                 check('Reset clears the active marker without opening the panel',
-                      not state['body'].called and filters.panel_title(settings())=='Camera filters')
+                      not state['body'].called and filters.panel_title(settings())=='Camera filters (off)')
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed.png'))
                 toggle_panel(window,area,14)  # Collapse the main Blosm panel.
             elif p==10:
