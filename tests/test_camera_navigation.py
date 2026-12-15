@@ -123,6 +123,31 @@ class Controls(unittest.TestCase):
         self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',r.x+5,r.y+5))
         self.assertFalse(self.visited)
 
+    def test_lock_tracks_host_and_clears_arrow_hits(self):
+        state = [False]
+        self.ui = BrowseControls(self.visited.append,None,lambda:.3,None,None,None,None,
+            get_lock=lambda:state[0],set_lock=lambda value:state.__setitem__(0,value))
+        ui = self.ui
+        ui.set_moves(dict(next='B',forward='C'),'1 / 2')
+        for width in (114,190,290,370,940):
+            self.layout(width,460)
+            self.assertTrue(ui.lock.visible)
+            self.assertFalse(ui.lock.rect.overlaps(ui.close.rect))
+            self.assertFalse(ui.lock.rect.overlaps(ui.order))
+        r = ui.lock.rect
+        for value in ('PRESS','RELEASE'):
+            ui.handle(InputEvent('LEFTMOUSE',value,r.x+10,r.y+10))
+        self.assertTrue(state[0])
+        ui.router.hover = ui.router.capture = ui.arrows['next']
+        self.layout(940,460,False)
+        self.assertIsNone(ui.router.capture)
+        self.assertIsNone(ui.router.hover)
+        self.assertFalse(any(a.visible for a in ui.arrows.values()))
+        ui.go('next')
+        self.assertFalse(self.visited)
+        state[0] = False
+        self.assertFalse(ui.lock.get_value())
+
     def test_sequence_endcaps_and_tooltip_targets(self):
         self.layout(1060,620)
         left, right = (self.ui.arrows[key] for key in ('previous','next'))

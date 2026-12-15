@@ -105,6 +105,9 @@ class MapillaryViewer(PhotoBrowser):
         return self.ready and self.immersive and self.navigation.animating
 
     def animate(self, seconds):
+        if self.locked:
+            self.navigation.stop_zoom()
+            return
         if not self.owns_view():
             self.session.request_close('VIEW_CHANGED')
             return
@@ -120,7 +123,7 @@ class MapillaryViewer(PhotoBrowser):
 
     def prepare_panorama(self, obj, image=None):
         space = self.session.space
-        if space.lock_camera or space.lock_object or space.region_3d.lock_rotation or space.local_view:
+        if space.lock_object or space.region_3d.lock_rotation or space.local_view:
             raise RuntimeError('Unlock the viewport and leave Local View before opening a panorama')
         orientation = int(obj.get('mapillary_exif_orientation', 1))
         if orientation not in (1,3,6,8):
@@ -289,7 +292,7 @@ class MapillaryViewer(PhotoBrowser):
             rv.update()
 
     def drag_look(self, x, y):
-        if self.ready and self.navigation.drag(x, y):
+        if self.ready and not self.locked and self.navigation.drag(x, y):
             self.look = Matrix(self.navigation.matrix()).to_quaternion()
             self.apply_view()
             self.refresh()
@@ -303,6 +306,21 @@ class MapillaryViewer(PhotoBrowser):
         # Mode changes keep the photo/view and switch gesture ownership.
         if event.type=='TAB':
             return PASS_THROUGH
+        if self.locked:
+            # Keep the projection fixed. Native selection, box selection and
+            # mesh transforms still receive their usual mouse and key events.
+            if self.mode=='EDIT_MESH' and event.ctrl and event.type in {'NUMPAD_PLUS','NUMPAD_MINUS'}:
+                return PASS_THROUGH  # Select More/Less
+            if event.type in {'MIDDLEMOUSE','TRACKPADPAN','TRACKPADZOOM','MOUSEROTATE',
+                    'MOUSESMARTZOOM','NDOF_MOTION','WHEELUPMOUSE','WHEELDOWNMOUSE',
+                    'WHEELINMOUSE','WHEELOUTMOUSE','NUMPAD_PLUS','NUMPAD_MINUS',
+                    'NUMPAD_0','NUMPAD_1','NUMPAD_2','NUMPAD_3','NUMPAD_4','NUMPAD_5',
+                    'NUMPAD_6','NUMPAD_7','NUMPAD_8','NUMPAD_9','NUMPAD_PERIOD',
+                    'NUMPAD_SLASH','HOME','ACCENT_GRAVE','UP_ARROW','DOWN_ARROW','LEFT_ARROW','RIGHT_ARROW'}:
+                return HANDLED
+            if event.shift and (event.type=='B' or (event.type=='F' and self.mode=='OBJECT')):
+                return HANDLED
+            return self.controls.handle(event)
         # A canvas drag owns its release even when crossing a toolbar button.
         if not self.immersive:
             # Blender retains its native framing, zoom, selection and editing.

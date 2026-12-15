@@ -2,7 +2,7 @@
 from math import pi
 
 from .ground import DIRECTIONS, GroundPad, directions
-from .ui import Button, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider, Widget
+from .ui import Button, Checkbox, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider, Widget
 
 KEYS = {'UP_ARROW':'forward', 'DOWN_ARROW':'back', 'LEFT_ARROW':'left', 'RIGHT_ARROW':'right'}
 ORDERED = {'previous':'left', 'next':'right'}
@@ -37,10 +37,12 @@ class BrowseControls:
     A target is opaque to the UI. A different provider can supply links instead
     of scene objects, and a different ordered list need not be a sequence.
     """
-    def __init__(self, move, close, get_opacity, set_opacity, credit, retry, cancel):
+    def __init__(self, move, close, get_opacity, set_opacity, credit, retry, cancel,
+                 *, get_lock=None, set_lock=None):
         self.move = move
         self.close = ExitButton('close', 'Exit viewer (Esc)', close)
         self.slider = Slider('opacity', 'Opacity', get_opacity, set_opacity)
+        self.lock = Checkbox('lock', 'Lock camera', get_lock, set_lock) if set_lock else None
         self.credit = Button('credit', '', credit, icon='EXTERNAL')
         self.retry = Button('retry', 'Retry', retry)
         self.cancel = Button('cancel', 'Cancel', cancel)
@@ -52,6 +54,8 @@ class BrowseControls:
         self.counter = Widget('counter')
         self.root = Container('viewer', [self.close, self.counter, self.slider, self.credit, self.retry,
                                         self.cancel, *self.arrows.values()])
+        if self.lock:
+            self.root.children.append(self.lock)
         self.router = Router(self.root)
         self.moves = {}
         self.directions = {}
@@ -89,6 +93,14 @@ class BrowseControls:
         self.close.visible = size >= 24
         self.close.rect = Rect(x+w-size, top-size, size, size)
         reserve = size+8
+        left = x
+        if self.lock:
+            self.lock.visible = ready and h >= 68 and w-reserve >= 30
+            width = 126 if w-reserve >= 126 else 30
+            self.lock.label = 'Lock camera' if width > 30 else ''
+            self.lock.rect = Rect(x,top-28,width,28)
+            if self.lock.visible:
+                left += width+8
 
         self.slider.visible = ready and self.slider.set_value is not None and w >= 144 and h >= 86
         tw = min(w, 184)
@@ -104,14 +116,14 @@ class BrowseControls:
         self.source_box = Rect(x+w-cw, cy, cw, 34+caption_height) if self.credit.visible else Rect(0,0,0,0)
         self.caption_rect = Rect(x+w-cw, cy+31, cw, caption_height)
         self.credit.rect = Rect(x+w-cw+5, cy+5, cw-10, 24)
-        # Shift the sequence strip left only when centering would cover Exit.
+        # Center the sequence in the view while keeping both corner controls clear.
         has_steps = enabled and any(key in self.moves for key in ORDERED)
         cap = 24 if has_steps else 0
         # Reserve a digit cell per character so layout and pointer hits do
         # not depend on access to Blender's drawing context.
         ow = min(210, 2*cap + 16 + 8*len(self.title))
-        ordered = bool(self.title) and h >= 86 and w-reserve >= ow
-        ox = min(cx-ow/2, x+w-reserve-ow)
+        ordered = bool(self.title) and h >= 86 and x+w-reserve-left >= ow
+        ox = max(left, min(cx-ow/2, x+w-reserve-ow))
         self.order = Rect(ox, top-22, ow, 22) if ordered else Rect(0,0,0,0)
         self.counter.rect = Rect(ox+cap, top-22, ow-2*cap, 22)
         self.counter.visible = ordered
@@ -210,7 +222,8 @@ class BrowseControls:
             r = self.close.rect
             a = self.root.rect
             # Prefer the same row, away from loading notices and image content.
-            if r.x-142 >= max(a.x, self.order.x+self.order.width):
+            left = self.lock.rect.x+self.lock.rect.width if self.lock and self.lock.visible else a.x
+            if r.x-142 >= max(left, self.order.x+self.order.width):
                 tip = Rect(r.x-136, r.y+(r.height-26)/2, 128, 26)
             elif r.x+r.width-128 >= a.x and r.y-32 >= a.y:
                 tip = Rect(r.x+r.width-128, r.y-32, 128, 26)

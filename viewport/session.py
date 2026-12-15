@@ -47,6 +47,7 @@ class Session:
         self.frame,self._layout_key,self.painter,self.handler = None,None,None,None
         self.closed,self.attached,self.error = False,False,None
         self._view_controls = None
+        self._initial_camera_lock = self._resume_camera_lock = None
         self.next_poll,self.animation_time,self.in_tick = 0.,time.monotonic(),False
 
     @contextmanager
@@ -72,12 +73,14 @@ class Session:
         except (ReferenceError,RuntimeError):
             return False
 
-    def hide_view_controls(self):
+    def hide_view_controls(self, *, manage_camera_lock=False):
         """Snapshot once per viewer, including across flat/panorama handoffs."""
         if self._view_controls is None:
             space = self.space
             self._view_controls = (space.show_gizmo_navigate, space.overlay.show_text,
                                    space.overlay.show_stats, space.show_region_toolbar)
+            if manage_camera_lock:
+                self._initial_camera_lock = space.lock_camera
         self._apply_view_controls(False)
 
     def _apply_view_controls(self, restore):
@@ -89,6 +92,15 @@ class Session:
             if self.area not in self.screen.areas[:] or self.space not in self.area.spaces[:]:
                 return
             space = self.space
+            # Restore the original camera lock on exit and while saving. A live
+            # viewer resumes the user's latest setting after save or save failure.
+            if self._initial_camera_lock is not None:
+                if restore:
+                    self._resume_camera_lock = space.lock_camera
+                    space.lock_camera = self._initial_camera_lock
+                elif self._resume_camera_lock is not None:
+                    space.lock_camera = self._resume_camera_lock
+                    self._resume_camera_lock = None
             navigate, text, stats, toolbar = self._view_controls if restore else (False,)*4
             space.show_gizmo_navigate = navigate
             space.overlay.show_text = text

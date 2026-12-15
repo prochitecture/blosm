@@ -126,6 +126,16 @@ class Button(Widget):
         painter.button(self.rect, self.label, router.state(self), icon=self.icon, corners=self.corners)
 
 
+class Checkbox(Button):
+    """Use the host's current value, including changes made outside the overlay."""
+    def __init__(self, key, label, get_value, set_value):
+        self.get_value = get_value
+        super().__init__(key, label, lambda: set_value(not get_value()))
+
+    def draw(self, painter, router):
+        painter.checkbox(self.rect, self.label, self.get_value(), router.state(self))
+
+
 class Slider(Widget):
     focusable = True
     def __init__(self,key,label,get_value,set_value):

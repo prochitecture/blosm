@@ -35,7 +35,7 @@ addon = importlib.import_module(ROOT.name)
 addon.register()
 from blosm import viewport
 from blosm.mapillary import photo
-from blosm.viewport.ui import InputEvent
+from blosm.viewport.ui import InputEvent, HANDLED, PASS_THROUGH
 from blosm.viewport import visibility
 
 if args.scene:
@@ -232,6 +232,59 @@ def compare_lens(s, other):
     camera.data.show_background_images = True
 
 
+def check_camera_lock(s):
+    ui, rv = s.controls, space.region_3d
+    title = 'panorama' if s.immersive else 'photo'
+    camera = s.obj
+    pose = camera.matrix_world.copy()
+    if s.immersive:
+        s.handle(InputEvent('WHEELUPMOUSE','PRESS'))
+        check('zoom running before external lock',s.animating)
+        space.lock_camera = True
+    else:
+        click(ui.lock)
+    yield from wait_for(lambda:space.lock_camera and not ui.enabled)
+    check(title+' lock hides both kinds of arrows',
+          ui.lock.get_value() and not any(a.visible for a in ui.arrows.values()))
+    view = s.view_state(), rv.view_camera_zoom, tuple(rv.view_camera_offset)
+    for event in ('WHEELUPMOUSE','NUMPAD_MINUS','TRACKPADPAN','MIDDLEMOUSE','NUMPAD_0','UP_ARROW'):
+        check(title+' blocks '+event,s.handle(InputEvent(event,'PRESS',145,175))==HANDLED)
+    s.handle(InputEvent('RIGHT_ARROW','PRESS',alt=True))
+    ui.go('next')
+    s.move(ui.moves['next'])
+    check(title+' blocks camera switches',s.obj==camera and s.target is None)
+    if s.immersive:
+        s.drag_look(90,40)
+        check('locking stops the zoom tail',not s.animating)
+    mesh = scene.objects['Cube']
+    bpy.ops.object.select_all(action='DESELECT')
+    mesh.select_set(True)
+    layer.objects.active = mesh
+    bpy.ops.object.mode_set(mode='EDIT')
+    check(title+' passes mesh editing inputs',all(
+        s.handle(InputEvent(k,'PRESS',145,175))==PASS_THROUGH for k in ('LEFTMOUSE','G','R','S','TAB')))
+    check(title+' passes mesh select more and less',all(
+        s.handle(InputEvent(k,'PRESS',ctrl=True))==PASS_THROUGH for k in ('NUMPAD_PLUS','NUMPAD_MINUS')))
+    bpy.ops.mesh.select_all(action='SELECT')
+    x = mesh.data.vertices[0].co.x
+    bpy.ops.transform.translate(value=(.125,0,0))
+    yield
+    check(title+' lock remains accessible in Edit Mode',ui.lock.visible and ui.slider.visible and ui.close.visible)
+    bpy.ops.screen.screenshot(filepath=str(folder/(title+'_locked.png')))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    yield
+    check(title+' allows mesh edits without moving the view',
+          math.isclose(mesh.data.vertices[0].co.x,x+.125,abs_tol=1e-5)
+          and camera.matrix_world==pose and viewport.current() is s.session
+          and view==(s.view_state(),rv.view_camera_zoom,tuple(rv.view_camera_offset)))
+    if s.immersive:
+        click(ui.lock)
+    else:
+        space.lock_camera = False
+    yield from wait_for(lambda:not space.lock_camera and ui.enabled)
+    check(title+' unlock restores navigation',ui.arrows['next'].visible and not ui.lock.get_value())
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
@@ -425,9 +478,13 @@ def scenario():
                   math.dist(adjusted,relative_framing(s))<1e-5)
             check('centering leaves camera pose and lens untouched',
                   source_camera.matrix_world==pose and source_camera.data.lens==lens)
+            click(s.controls.lock)
+            yield from wait_for(lambda:s.locked)
             yield from compare_lens(s,s.cameras.objects[source])
+            check('lens comparison preserves camera lock',space.lock_camera and not s.controls.enabled)
             s.session.request_close()
             yield from wait_for(lambda:viewport.current() is None)
+            check('closing locked photo restores original lock',not space.lock_camera)
             space.use_local_camera = True
             space.camera = layer.objects.active
             bpy.ops.blosm.mapillary_lens(corrected=True)
@@ -492,13 +549,18 @@ def scenario():
     yield from wait_for(lambda:s.session.frame.available.x<1)
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'ordinary.png'))
+    yield from check_camera_lock(s)
     click(ui.arrows['next'])
     yield from wait_for(lambda:s.obj==b)
     check('ordinary to panorama in one viewer',s.immersive and b.hide_get()
           and scene.camera==a and space.region_3d.view_perspective=='PERSP' and s.ready)
     check('temporary hide keeps sequence position',ui.title=='2 / 6')
     check('panorama handoff keeps the toolbar and labels hidden',not any(view_controls(space)))
+    yield from check_camera_lock(s)
+    space.lock_camera = True
     bpy.ops.wm.save_as_mainfile(filepath=str(folder/'during_view.blend'),copy=True)
+    check('save resumes the live camera lock',space.lock_camera)
+    space.lock_camera = False
     yield
     yield from wait_for(lambda:not space.show_region_toolbar)
     check('saving keeps the live viewer clean',not any(view_controls(space)))
@@ -595,12 +657,21 @@ def scenario():
     yield from wait_for(lambda:s.controls.moves.get('left')==key(9))
     s.controls.go('left')
     yield from wait_for(lambda:transports[-1].waiting)
+    space.lock_camera = True
+    yield from wait_for(lambda:s.target is None)
+    check('external lock cancels pending navigation',s.obj==g and transports[-1].closed)
+    space.lock_camera = False
+    yield from wait_for(lambda:s.controls.enabled)
+    s.controls.go('left')
+    yield from wait_for(lambda:transports[-1].waiting and not transports[-1].closed)
     bpy.data.objects.remove(missing, do_unlink=True)
     yield from wait_for(lambda:s.target is None)
     check('deletion while loading keeps the displayed camera',s.obj==scene.camera==g and transports[-1].closed)
     s.controls.go('previous')
     check('cached ordinary step after deletion',s.obj==d)
+    space.lock_camera = True
     bpy.ops.ed.undo()
+    check('undo restores the prior camera lock',not space.lock_camera)
     check('undo closes viewer and restores previous camera',viewport.current() is None
           and not visibility._leases and window.scene.camera.get('mapillary_image_id')==key(6))
     yield from wait_for(lambda:space.show_region_toolbar)
@@ -613,17 +684,22 @@ def scenario():
     # Open an already cached panorama through the original panel operator.
     current = bpy.data.objects['Test '+key(1)]
     window.view_layer.objects.active = current
+    space.lock_camera = True
     bpy.ops.blosm.view_mapillary_panorama()
     s = viewport.current().surface
     yield from wait_for(lambda:s.cameras.index is not None)
     yield
     check('direct panorama hides controls',not any(view_controls(space)))
+    check('prelocked panorama opens with controls locked',s.ready and s.locked and not s.controls.enabled)
+    space.lock_camera = False
     s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
     check('direct panorama entry can step back into a native camera',
           s.obj==window.scene.camera and s.identity==key(0) and not current.hide_get())
     space.region_3d.view_perspective = 'PERSP'
     yield from wait_for(lambda:viewport.current() is None)
     check('leaving camera view ends ordinary browsing',not visibility._leases)
+    check('exit restores a previously enabled lock',space.lock_camera)
+    space.lock_camera = False
     yield
     yield from wait_for(lambda:not space.show_region_toolbar)
     check('previously hidden toolbar and text stay hidden',view_controls(space)==mixed)

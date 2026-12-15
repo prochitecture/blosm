@@ -73,7 +73,7 @@ def widget_shader():
     return gpu.shader.create_from_info(info)
 
 
-_ICONS = {'CLOSE':0, 'EXTERNAL':1, 'LEFT':2, 'RIGHT':3, 'UP':4, 'DOWN':5}
+_ICONS = {'CLOSE':0, 'EXTERNAL':1, 'LEFT':2, 'RIGHT':3, 'UP':4, 'DOWN':5, 'CHECK':6}
 
 
 def icon_shader():
@@ -100,6 +100,9 @@ def icon_shader():
                     segment(q, vec2(-0.74,0.54), vec2(-0.20,0.54)));
             d = min(d, segment(q, vec2(0.12,0.74), vec2(0.74)));
             d = min(d, segment(q, vec2(-0.08), vec2(0.74))) - 0.082;
+        } else if (symbol == 6) {
+            d = min(segment(p, vec2(-0.59,0.02), vec2(-0.16,-0.43)),
+                    segment(p, vec2(-0.16,-0.43), vec2(0.62,0.49))) - 0.12;
         } else {
             if (symbol < 4) p = p.yx;
             if (symbol == 2 || symbol == 5) p.y = -p.y;
@@ -293,6 +296,15 @@ class Painter:
         self.rounded_rect(rect, style.background, radius, outline=style.outline,
                           corners=corners, shading=style.shading)
         self.label(rect, label, color=style.text, icon=icon)
+
+    def checkbox(self, rect, label, checked, state='NORMAL'):
+        self.panel(rect)
+        box = Rect(rect.x+7, rect.y+(rect.height-16)/2, 16, 16)
+        style = self.theme.button['PRESSED' if checked else state]
+        self.rounded_rect(box, style.background, 4, outline=style.outline)
+        if checked:
+            self.icon(box, 'CHECK', style.text)
+        self.label(Rect(rect.x+23, rect.y, rect.width-23, rect.height), label, center=False)
 
     def slider(self, rect, label, value, state='NORMAL'):
         style = self.theme.slider[state]

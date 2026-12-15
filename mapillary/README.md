@@ -102,6 +102,18 @@ and panoramas keeps them hidden. Leaving the viewer restores each setting
 to its original state, including a toolbar that was already hidden. Other
 views, object selection and geometry overlays remain available.
 
+Use **Lock camera** in the upper-left corner to edit a building against the
+current photo or panorama. Both sets of navigation arrows disappear. Locking
+stops zoom and drag navigation and cancels a pending step to another photo.
+You can still select geometry, switch to Edit Mode, transform the mesh, change
+opacity and exit the viewer. Uncheck the box to navigate again in Object Mode.
+
+The checkbox reads and writes this viewport's `SpaceView3D.lock_camera`.
+Changing **Camera to View** in Blender or setting the property from Python
+has the same effect, including when it was enabled before opening the viewer.
+Blosm restores the previous viewport setting on exit and while saving. The
+imported camera's transform locks remain unchanged.
+
 | Action | Mouse | Keyboard |
 | --- | --- | --- |
 | Previous / next in capture order | Arrows beside **Sequence** at the top | Alt + Left / Right (or Alt + Down / Up) |
@@ -182,7 +194,8 @@ the panorama. Returning to Object Mode restores left-drag look and object pickin
 Mode changes cancel a captured gesture/zoom tail without resetting the view.
 The panel action starts from an active Mapillary camera in Object Mode. Selection
 follows Blender's visibility, selectability and occlusion rules and remains after
-exiting panorama mode. Object Mode transform shortcuts still exit before proceeding.
+exiting panorama mode. With the view unlocked, Object Mode transform shortcuts
+exit before proceeding.
 
 Navigation keeps world up vertical: pitch stops at ±89° and dragging cannot
 accumulate roll. Drag to grab the image, with movement scaled by current field
@@ -203,7 +216,7 @@ ordinary, fisheye and panoramic photos. The viewport slider updates the shared
 value, which is saved in the `.blend` file and reused
 when switching cameras. Cached photographs remain viewable in other modes.
 Controls adapt to viewport size and sidebars. Mirrored/ambiguous image layouts,
-quad view, locked views and Local View are currently unsupported.
+quad view, view locks to an object or rotation, and Local View are currently unsupported.
 
 The photograph and 3D scene use the same view matrices. Geographic accuracy still
 depends on the capture pose and assumed 2 m camera height. No depth or parallax is

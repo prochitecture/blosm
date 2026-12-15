@@ -37,19 +37,28 @@ class PhotoBrowser(Surface):
     def set_opacity(self, value):
         photo.set_opacity(self.session.scene, value)
 
+    @property
+    def locked(self):
+        return self.session.space.lock_camera
+
+    def set_locked(self, value):
+        self.session.space.lock_camera = value
+        self.update_mode()
+
     def open_credit(self):
         bpy.ops.wm.url_open(url='https://www.mapillary.com/app/?pKey='+self.identity)
 
     def attach(self, session):
         super().attach(session)
-        session.hide_view_controls()
+        session.hide_view_controls(manage_camera_lock=True)
         session.painter.prepare_browse_controls()
         self.cameras = Cameras(session)
         self.controls = BrowseControls(self.move, session.request_close, lambda: self.opacity,
                                        self.set_opacity, self.open_credit, self.retry_load,
-                                       self.cancel_load)
+                                       self.cancel_load, get_lock=lambda: self.locked, set_lock=self.set_locked)
         self.close, self.slider = self.controls.close, self.controls.slider
         self.mode = bpy.context.mode
+        self.last_lock = self.locked
         photo.clear_pending()
         self.prepare_initial_view()
         if self.immersive:
@@ -87,19 +96,24 @@ class PhotoBrowser(Surface):
         creator = self.image.get('mapillary_creator','') if self.ready else ''
         caption = '  ·  '.join(part for part in (date_label(self.obj), creator) if part)
         self.controls.layout(frame.available, ready=self.ready,
-            enabled=self.ready and self.mode=='OBJECT',
+            enabled=self.ready and self.mode=='OBJECT' and not self.locked,
             credit='Mapillary · CC-BY-SA', caption=caption, status=self.status,
             pending=self.target is not None, failed=self.failed,
             image=None if self.immersive else self.photo_rect(frame))
 
     def update_mode(self):
-        if self.mode != bpy.context.mode:
+        # Sync Blender's native checkbox on input and idle ticks alike. The
+        # cached value only detects transitions. The viewport owns the setting.
+        if self.mode != bpy.context.mode or self.last_lock != self.locked:
             self.cancel_gesture()
             self.mode = bpy.context.mode
+            self.last_lock = self.locked
+            if self.locked and self.ready and self.target is not None:
+                self.stop_load()
             self.refresh()
 
     def move(self, key):
-        if not self.ready or self.mode != 'OBJECT':
+        if not self.ready or self.mode != 'OBJECT' or self.locked:
             return
         if self.image_ticket and not self.failed and self.image_ticket.key == key:
             return  # repeated spatial input while the same image is in flight

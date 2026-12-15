@@ -207,18 +207,26 @@ def tick():
                 check('panorama slider updates the shared percentage',abs(bpy.context.scene.blosm.mapillaryPhotoOpacity-50)<2)
                 bpy.context.scene.blosm.mapillaryPhotoOpacity=27.
                 check('ordinary photo percentage updates a live panorama',abs(state['surface'].opacity-.27)<1e-6)
+                area.spaces.active.lock_camera=True
                 click(mesh)
             elif step==11:
-                check('mesh can be selected after looking around',bpy.context.object==mesh and selected()=={mesh})
+                check('native click selects a mesh with external lock enabled',
+                      bpy.context.object==mesh and selected()=={mesh} and state['surface'].locked)
                 state['final_look']=area.spaces.active.region_3d.view_rotation.copy()
                 native_event('TAB');native_event('TAB','RELEASE')
             elif step==12:
                 check('native Tab enters Edit Mode while keeping panorama',viewport.current() is state['session']
                       and not state['session'].closed and bpy.context.mode=='EDIT_MESH')
                 check('mode change retains final viewport orientation',area.spaces.active.region_3d.view_rotation.rotation_difference(state['final_look']).angle<1e-5)
-                check('Edit Mode clicks and transform keys pass through to Blender',all(
-                    state['surface'].handle(ui.InputEvent(key,'PRESS',100,region.height*.58))==ui.PASS_THROUGH
-                    for key in ('LEFTMOUSE','G','R','S')) and not state['session'].closed)
+                # Direct overlay inputs use logical coordinates, unlike native_event.
+                frame=state['session'].frame
+                canvas=(100/frame.scale,frame.region.height*.58)
+                check('mesh input point is clear of controls',not state['surface'].controls.covers(*canvas))
+                for locked in (True,False):
+                    area.spaces.active.lock_camera=locked
+                    check('Edit Mode passes clicks and transforms, locked=%s'%locked,all(
+                        state['surface'].handle(ui.InputEvent(key,'PRESS',*canvas))==ui.PASS_THROUGH
+                        for key in ('LEFTMOUSE','G','R','S')) and not state['session'].closed)
                 bpy.ops.transform.translate(value=(.1,0,0))
                 state['edit_look']=state['surface'].look.copy()
                 where=(150,region.height*.58)
@@ -234,7 +242,7 @@ def tick():
                 check('operator/UI-style Sculpt Mode change keeps panorama',bpy.context.mode=='SCULPT'
                       and not state['session'].closed and viewport.current() is state['session'])
                 check('Sculpt brush strength shortcut stays native',
-                      state['surface'].handle(ui.InputEvent('F','PRESS',100,region.height*.58,shift=True))==ui.PASS_THROUGH
+                      state['surface'].handle(ui.InputEvent('F','PRESS',100,state['session'].frame.region.height*.58,shift=True))==ui.PASS_THROUGH
                       and not state['session'].closed)
                 open_view()
                 check('a cached panorama can attach in another mode',viewport.current() is state['session'])
