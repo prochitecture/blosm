@@ -212,6 +212,15 @@ try:
     check('only the viewer panel draws the imported camera photo action',
           'blosm.view_mapillary_photo' in panel_operators()
           and 'blosm.view_mapillary_photo' not in panel_operators(bpy.types.BLOSM_PT_Extent))
+    for model, panoramic in (('spherical',True), ('equirectangular',True),
+                             ('fisheye',False), ('unknown',False), ('perspective',False)):
+        obj['mapillary_camera_model'] = model
+        expected = 'blosm.view_mapillary_panorama' if panoramic else 'blosm.view_mapillary_photo'
+        actions = [name for name in panel_operators() if name.startswith('blosm.view_mapillary_')]
+        check(model+' exposes exactly one matching viewer action',
+              actions == [expected] and bpy.ops.blosm.view_mapillary_panorama.poll() == panoramic
+              and bpy.ops.blosm.view_mapillary_photo.poll() != panoramic)
+    obj['mapillary_camera_model'] = 'perspective'
     window = bpy.context.window
     original_scene = window.scene
     other_scene = bpy.data.scenes.new('Photo wrong-scene fixture')

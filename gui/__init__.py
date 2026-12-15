@@ -464,7 +464,8 @@ class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
             from ..mapillary.panorama import is_panorama
             if is_panorama(camera):
                 layout.operator('blosm.view_mapillary_panorama', icon='WORLD')
-            layout.operator('blosm.view_mapillary_photo', icon='CAMERA_DATA')
+            else:
+                layout.operator('blosm.view_mapillary_photo', icon='CAMERA_DATA')
         else:
             layout.label(text='Select a Mapillary camera', icon='CAMERA_DATA')
         from .. import viewport

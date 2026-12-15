@@ -344,7 +344,9 @@ class BLOSM_OT_ViewMapillaryPhoto(bpy.types.Operator):
 
     @classmethod
     def poll(cls,context):
-        return imported_camera(context) is not None and context.mode == 'OBJECT'
+        from .panorama import is_panorama
+        camera = imported_camera(context)
+        return context.mode == 'OBJECT' and camera is not None and not is_panorama(camera)
 
     def execute(self,context):
         global pending

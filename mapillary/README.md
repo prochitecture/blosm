@@ -90,8 +90,10 @@ with no background handlers or separate import/download job.
 
 ### Browse imported cameras
 
-Open **View Mapillary photo** or **View Mapillary panorama** on an imported
-camera. The controls appear in that 3D View. In Object Mode, with the pointer
+Select an imported camera. **Mapillary viewer** offers one action for that camera.
+Spherical and equirectangular cameras show **View Mapillary panorama**.
+Other cameras show **View Mapillary photo**. Click the button to open the
+viewer in that 3D View. In Object Mode, with the pointer
 over the viewport, use the controls below.
 
 The viewer temporarily hides Blender's left toolbar, navigation gizmos,
@@ -197,12 +199,12 @@ quad view, locked views and Local View are currently unsupported.
 The photograph and 3D scene use the same view matrices. Geographic accuracy still
 depends on the capture pose and assumed 2 m camera height. No depth or parallax is
 reconstructed. Camera changes are immediate once ready; animated transitions
-are future work. Use **View Mapillary photo** for a flat preview.
+are future work.
 
 ### View a camera's flat photo
 
 Choose **Mapillary cameras** as the import type in the Blosm tab. Select an
-imported camera and click **View Mapillary photo** in **Mapillary viewer**,
+imported non-panoramic camera and click **View Mapillary photo** in **Mapillary viewer**,
 between **Settings** and **Camera filters**. This panel appears only for the
 Mapillary import type. The button sets the
 scene's rendering camera and switches the 3D View into that camera. The photo
@@ -238,9 +240,7 @@ Graph API, never to the photo CDN. Signed photo URLs and credentials are not
 stored in scene/image metadata. Temporary download files are packed and removed.
 
 The downloaded file's embedded EXIF orientation is applied once; the original
-capture's Graph EXIF tag is not reapplied to an already upright preview. Flat
-panorama previews from this flat-photo action show the complete equirectangular
-image. Use the separate panorama action for an interactive 360-degree view.
+capture's Graph EXIF tag is not reapplied to an already upright preview.
 The flat-photo action does not correct fisheye distortion.
 
 For calibrated perspective photos, compare **Original** with **Lens corrected**
