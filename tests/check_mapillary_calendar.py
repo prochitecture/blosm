@@ -40,7 +40,7 @@ def apply():return bpy.ops.blosm.apply_mapillary_filters('EXEC_DEFAULT',True)
 def reset():return bpy.ops.blosm.reset_mapillary_filters('EXEC_DEFAULT',True)
 
 
-def toggle_panel(window, area, offset=253):
+def toggle_panel(window, area, offset):
     # Factory Layout, Blosm sidebar at its initial scroll position. Measure
     # from the sidebar top in UI units so window height and DPI can vary.
     sidebar=next(r for r in area.regions if r.type=='UI')
@@ -251,36 +251,35 @@ def tick():
                 check('applied date range is indicated while collapsed',
                       filters.panel_title(settings())=='Camera filters (on)' and not state['body'].called)
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed_active.png'))
-                toggle_panel(window,area)
+                toggle_panel(window,area,14)  # Collapse Blosm.
             elif p==5:
-                check('native click expands the calendar controls',state['body'].called)
+                toggle_panel(window,area,39)  # Collapse Settings.
+            elif p==6:
+                toggle_panel(window,area,65)  # Collapse Mapillary viewer.
+            elif p==7:
+                toggle_panel(window,area,91)  # Open Camera filters independently.
+            elif p==8:
+                check('Camera filters opens with the three preceding panels collapsed',state['body'].called)
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'calendar_dates.png'))
                 settings().year_from=settings().year_to='ANY';area.tag_redraw()
-            elif p==6:
+            elif p==9:
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'calendar_no_limit.png'))
                 check('actual sidebar hides month and day after No limit is chosen',not any(name in drawn()
                       for name in ('month_from','month_to','day_from','day_to')))
-                toggle_panel(window,area)
-            elif p==7:
+                toggle_panel(window,area,91)
+            elif p==10:
                 state['body'].reset_mock()
                 area.tag_redraw()
-            elif p==8:
+            elif p==11:
                 check('collapsing retains both unapplied dates and the active snapshot',
                       not state['body'].called and settings().year_from==settings().year_to=='ANY'
                       and json.loads(settings().applied)['date_to']=='2024-02-21')
                 reset()
                 area.tag_redraw()
-            elif p==9:
+            elif p==12:
                 check('Reset clears the active marker without opening the panel',
                       not state['body'].called and filters.panel_title(settings())=='Camera filters (off)')
                 bpy.ops.screen.screenshot(filepath=str(args.artifacts/'collapsed.png'))
-                toggle_panel(window,area,14)  # Collapse the main Blosm panel.
-            elif p==10:
-                state['body'].reset_mock()
-                toggle_panel(window,area,39)  # Open the second panel independently.
-            elif p==11:
-                check('Camera filters can open with Blosm collapsed',state['body'].called)
-                bpy.ops.screen.screenshot(filepath=str(args.artifacts/'independent.png'))
                 finish();return None
         state['phase']+=1
         return .05

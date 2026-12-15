@@ -434,17 +434,39 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             box.label(text=progressiveImport.active.status)
             cancel_label = getattr(progressiveImport.active.adapter, 'cancel_label', 'Cancel import')
             box.operator('blosm.cancel_progressive', text=cancel_label, icon='CANCEL')
+        # Keep the shared session exit accessible for other import types.
+        if addon.dataType != 'mapillary':
+            from .. import viewport
+            session = viewport.current()
+            if session is not None and session.area == context.area:
+                layout.operator('blosm.close_viewport', text=session.surface.close_label, icon='X')
+
+
+class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
+    bl_label = "Mapillary viewer"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_context = "objectmode"
+    bl_category = "Blosm"
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.blosm.dataType == 'mapillary'
+
+    def draw(self, context):
         from ..mapillary import photo
+        layout = self.layout
         if photo.pending is not None:
             layout.label(text='Mapillary photo queued until the current import finishes')
             layout.operator('blosm.cancel_mapillary_photo')
         camera = photo.imported_camera(context)
         if camera is not None:
-            photo_box = layout.box()
             from ..mapillary.panorama import is_panorama
             if is_panorama(camera):
-                photo_box.operator('blosm.view_mapillary_panorama', icon='WORLD')
-            photo_box.operator('blosm.view_mapillary_photo', icon='CAMERA_DATA')
+                layout.operator('blosm.view_mapillary_panorama', icon='WORLD')
+            layout.operator('blosm.view_mapillary_photo', icon='CAMERA_DATA')
+        else:
+            layout.label(text='Select a Mapillary camera', icon='CAMERA_DATA')
         from .. import viewport
         session = viewport.current()
         if session is not None and session.area == context.area:
@@ -1409,8 +1431,9 @@ _classes = (
     BLOSM_OT_LevelsDelete,
     BLOSM_PT_Copyright,
     BLOSM_PT_Extent,
-    BLOSM_PT_MapillaryFilters,
     BLOSM_PT_Settings,
+    BLOSM_PT_MapillaryViewer,
+    BLOSM_PT_MapillaryFilters,
     BLOSM_PT_Tools,
     BLOSM_PT_BpyProj,
     BlosmProperties

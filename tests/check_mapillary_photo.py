@@ -117,7 +117,7 @@ def activate(obj):
     bpy.context.view_layer.objects.active = obj
 
 
-def panel_operators():
+def panel_operators(panel=bpy.types.BLOSM_PT_MapillaryViewer):
     """Run the actual panel draw without depending on screen pixel positions."""
     class Layout:
         def __init__(self):
@@ -128,8 +128,7 @@ def panel_operators():
         def __getattr__(self,_name):
             return lambda *_args,**_kwargs:self
     layout = Layout()
-    gui = importlib.import_module(ROOT.name+'.gui')
-    gui.BLOSM_PT_Extent.draw(SimpleNamespace(layout=layout),bpy.context)
+    panel.draw(SimpleNamespace(layout=layout),bpy.context)
     return layout.operators
 
 
@@ -194,6 +193,7 @@ def drive(job):
 
 report = {}
 try:
+    bpy.context.scene.blosm.dataType = 'mapillary'
     activate(None)
     check('no active object hides the photo action',photo.imported_camera(bpy.context) is None)
     check('the actual panel omits the action without an imported camera',
@@ -209,11 +209,13 @@ try:
     identity = '9007199254740993'
     obj,transport,operation = task(identity)
     check('imported camera exposes the photo action',photo.imported_camera(bpy.context) is obj)
-    check('the actual panel draws the imported camera photo action',
-          'blosm.view_mapillary_photo' in panel_operators())
+    check('only the viewer panel draws the imported camera photo action',
+          'blosm.view_mapillary_photo' in panel_operators()
+          and 'blosm.view_mapillary_photo' not in panel_operators(bpy.types.BLOSM_PT_Extent))
     window = bpy.context.window
     original_scene = window.scene
     other_scene = bpy.data.scenes.new('Photo wrong-scene fixture')
+    other_scene.blosm.dataType = 'mapillary'
     try:
         window.scene = other_scene
         check('switching to another scene hides the imported camera action',

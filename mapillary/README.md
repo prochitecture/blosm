@@ -132,7 +132,7 @@ even if it no longer qualifies as a destination.
 Ordinary destinations open the native camera background, preserving the
 viewport's camera zoom and offset between flat photos. Spherical destinations
 open a 360° view. Panorama-to-panorama steps keep the world-space look
-direction and zoom. The **Opacity** slider is shared with the Blosm panel.
+direction and zoom. The viewport **Opacity** slider is shared across camera types.
 Exiting closes the controls and leaves the final camera view or panorama
 viewpoint in place. Native navigation out of camera view also ends browsing.
 
@@ -200,9 +200,10 @@ are future work. Use **View Mapillary photo** for a flat preview.
 
 ### View a camera's flat photo
 
-Select an imported Mapillary camera and click **View Mapillary photo** in the
-Blosm panel. The button appears only for the active Mapillary camera in the
-current scene, regardless of the panel's selected import type. It sets the
+Choose **Mapillary cameras** as the import type in the Blosm tab. Select an
+imported camera and click **View Mapillary photo** in **Mapillary viewer**,
+between **Settings** and **Camera filters**. This panel appears only for the
+Mapillary import type. The button sets the
 scene's rendering camera and switches the 3D View into that camera. The photo
 fills the camera frame as a front background at the shared opacity; the scene's render
 resolution/aspect is set to the photo dimensions with square pixels. Camera

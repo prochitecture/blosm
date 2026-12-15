@@ -195,7 +195,12 @@ def scenario():
         check('panorama cross exits during loading and releases the camera',not obj.hide_get())
         return
     if args.scene:
+        viewer = bpy.types.BLOSM_PT_MapillaryViewer
+        scene.blosm.dataType = 'osm'
         s = open_flat(scene.camera)
+        check('viewer panel hidden for OSM even with a Mapillary photo',not viewer.poll(bpy.context))
+        scene.blosm.dataType = 'mapillary'
+        check('viewer panel available for Mapillary',viewer.poll(bpy.context))
         yield from wait_for(lambda:s.cameras.index is not None)
         report.update(indexed=len(s.cameras.index.images), sequence=s.controls.title,
                       moves=s.controls.moves, source=s.identity)
@@ -252,7 +257,17 @@ def scenario():
             original_x = close.rect.x
             space.show_region_ui = True
             yield from wait_for(lambda:close.rect.x < original_x-50)
+            sidebar = next(r for r in area.regions if r.type=='UI')
+            sidebar.active_panel_category='Blosm'
+            area.tag_redraw()
             yield
+            # Collapse Blosm so the full viewer and credits fit in the screenshot.
+            scale = bpy.context.preferences.system.ui_scale
+            for value in ('PRESS','RELEASE'):
+                window.event_simulate(type='LEFTMOUSE',value=value,
+                    x=sidebar.x+round(64*scale),y=sidebar.y+sidebar.height-round(14*scale))
+            for _ in range(8):
+                yield
             available = s.session.frame.available
             check('exit tracks sidebar and stays clear of sequence',
                   abs(close.rect.x+close.rect.width+12-available.x-available.width)<.01
