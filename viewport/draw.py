@@ -1,9 +1,11 @@
 """Small GPU painter. All methods require Blender's main graphics context."""
 from contextlib import contextmanager
 import blf
+import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 from .ui import Rect
+from .theme import Theme
 from .ground import DEPTH, RADIUS, SQUASH
 
 DISPLAY_RGB_GLSL = '''
@@ -13,35 +15,98 @@ vec3 display_rgb(vec3 c) {
 }
 '''
 
+# Theme colors are display values. Built-in UNIFORM_COLOR and BLF already
+# handle that convention. Our custom POST_PIXEL shaders write linear RGB.
+_WIDGET_RGB = '''
+vec3 widget_rgb(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+'''
 
-def exit_button_shader():
-    """Draw a round button and two rounded strokes in a single pass."""
+
+def _quad(name):
+    """Unit quad shared by clipped widget backgrounds and vector icons."""
     info = gpu.types.GPUShaderCreateInfo()
     info.vertex_in(0, 'VEC2', 'pos')
     info.push_constant('VEC4', 'bounds')
-    info.push_constant('VEC4', 'background')
     info.push_constant('VEC4', 'clip_rect')
-    interface = gpu.types.GPUStageInterfaceInfo('blosm_exit_button')
-    interface.smooth('VEC2', 'local_pos')
+    interface = gpu.types.GPUStageInterfaceInfo(name)
+    interface.smooth('VEC2', 'uv')
     info.vertex_out(interface)
     info.fragment_out(0, 'VEC4', 'fragColor')
     info.vertex_source('''
     void main() {
-        local_pos = 2.0 * pos - 1.0;
+        uv = pos;
         gl_Position = vec4(2.0 * (bounds.xy + pos * bounds.zw) - 1.0, 0.0, 1.0);
     }''')
-    info.fragment_source('''
+    return info
+
+
+def widget_shader():
+    """Pixel-space rounded corners, border and optional slider fill in one pass."""
+    info = _quad('blosm_widget')
+    # Keep push constants within the Vulkan minimum of 128 bytes.
+    for key in ('metrics', 'radii', 'background', 'outline', 'item_color'):
+        info.push_constant('VEC4', key)
+    info.push_constant('VEC2', 'shading')
+    info.fragment_source(_WIDGET_RGB + '''
     void main() {
         if (any(lessThan(gl_FragCoord.xy, clip_rect.xy)) ||
             any(greaterThanEqual(gl_FragCoord.xy, clip_rect.zw))) discard;
-        // Reflect both diagonals into one segment in the positive quadrant.
-        vec2 p = abs(local_pos);
-        float stroke = length(p - vec2(min(0.36, 0.5 * (p.x + p.y))));
-        float aa = 0.55 * fwidth(local_pos.x);
-        float white = 1.0 - smoothstep(0.065-aa, 0.065+aa, stroke);
-        float disc = 1.0 - smoothstep(1.0-2.0*aa, 1.0, length(p));
-        fragColor = mix(background, vec4(1.0), white);
-        fragColor.a *= disc;
+        vec2 half_size = metrics.xy * 0.5;
+        vec2 p = (uv - 0.5) * metrics.xy;
+        // Corner order: bottom left, bottom right, top right, top left.
+        float radius = p.y < 0.0 ? (p.x < 0.0 ? radii.x : radii.y)
+                                 : (p.x < 0.0 ? radii.w : radii.z);
+        vec2 q = abs(p) - half_size + radius;
+        float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+        float coverage = clamp(0.5 - d, 0.0, 1.0);
+        float fill = clamp((metrics.w - uv.x) * metrics.x + 0.5, 0.0, 1.0);
+        vec4 face = mix(background, item_color, fill);
+        face.rgb += vec3(mix(shading.x, shading.y, uv.y));
+        float stroke = metrics.z > 0.0 ? clamp(0.5 + d + metrics.z, 0.0, 1.0) : 0.0;
+        fragColor = mix(face, outline, stroke);
+        fragColor.rgb = widget_rgb(fragColor.rgb);
+        fragColor.a *= coverage;
+    }''')
+    return gpu.shader.create_from_info(info)
+
+
+_ICONS = {'CLOSE':0, 'EXTERNAL':1, 'LEFT':2, 'RIGHT':3, 'UP':4, 'DOWN':5}
+
+
+def icon_shader():
+    """Icons with rounded strokes, independent of OS font coverage."""
+    info = _quad('blosm_icon')
+    info.push_constant('VEC4', 'ink')
+    info.push_constant('INT', 'symbol')
+    info.fragment_source(_WIDGET_RGB + '''
+    float segment(vec2 p, vec2 a, vec2 b) {
+        vec2 v = b - a;
+        return length(p - a - v * clamp(dot(p - a, v) / dot(v, v), 0.0, 1.0));
+    }
+    void main() {
+        if (any(lessThan(gl_FragCoord.xy, clip_rect.xy)) ||
+            any(greaterThanEqual(gl_FragCoord.xy, clip_rect.zw))) discard;
+        vec2 p = 2.0 * uv - 1.0;
+        float d;
+        if (symbol == 0) {
+            d = segment(abs(p), vec2(0.0), vec2(0.55)) - 0.105;
+        } else if (symbol == 1) {
+            // Open square and northeast arrow. Reflect about the diagonal.
+            vec2 q = vec2(min(p.x,p.y), max(p.x,p.y));
+            d = min(segment(q, vec2(-0.74), vec2(-0.74,0.54)),
+                    segment(q, vec2(-0.74,0.54), vec2(-0.20,0.54)));
+            d = min(d, segment(q, vec2(0.12,0.74), vec2(0.74)));
+            d = min(d, segment(q, vec2(-0.08), vec2(0.74))) - 0.082;
+        } else {
+            if (symbol < 4) p = p.yx;
+            if (symbol == 2 || symbol == 5) p.y = -p.y;
+            d = segment(vec2(abs(p.x), p.y), vec2(0.0,0.32), vec2(0.59,-0.27)) - 0.11;
+        }
+        fragColor = vec4(widget_rgb(ink.rgb), ink.a);
+        fragColor.a *= clamp(0.5 - d / fwidth(p.x), 0.0, 1.0);
     }''')
     return gpu.shader.create_from_info(info)
 
@@ -98,16 +163,11 @@ class Painter:
     def __init__(self):
         self.shader = gpu.shader.from_builtin('UNIFORM_COLOR')
         self.batch = batch_for_shader(self.shader,'TRI_FAN',{'pos':((0,0),(1,0),(1,1),(0,1))})
-        # Unit chevrons, independent of OS font coverage and UI scale.
-        self.arrows = {}
-        points = ((-1,-.38), (0,.65), (1,-.38), (.73,-.65), (0,.1), (-.73,-.65))
-        for direction in ('up','right','down','left'):
-            self.arrows[direction] = batch_for_shader(self.shader, 'TRIS', {'pos':points},
-                indices=((0,1,4),(0,4,5),(1,2,3),(1,3,4)))
-            points = tuple((y,-x) for x,y in points)
+        self.widget_shader = widget_shader()
+        self.icon_shader = icon_shader()
         self.frame = None
         self.clip_rect = None
-        self.ground_shader = self.exit_shader = None
+        self.ground_shader = None
         info=gpu.types.GPUShaderCreateInfo()
         info.vertex_in(0,'VEC2','pos')
         info.push_constant('VEC4','bounds')
@@ -133,6 +193,7 @@ class Painter:
     @contextmanager
     def state(self,frame):
         self.frame = frame
+        self.theme = Theme(bpy.context.preferences)
         blend,depth,mask = gpu.state.blend_get(),gpu.state.depth_test_get(),gpu.state.depth_mask_get()
         self.clip_rect=frame.region
         try:
@@ -174,34 +235,75 @@ class Painter:
             self.shader.uniform_float('color',color)
             self.batch.draw(self.shader)
 
-    def arrow(self,rect,direction,color):
-        scale = self.frame.scale
-        x,y = rect.x+rect.width/2,rect.y+rect.height/2
-        radius = min(rect.width,rect.height)*.25
-        if not (self.clip_rect.contains(x-radius,y-radius) and self.clip_rect.contains(x+radius,y+radius)):
+    def _bind_quad(self, shader, rect):
+        # Snap shared edges once in device pixels. Adjacent controls meet
+        # without seams at fractional scales, even after a sidebar resize.
+        s = self.frame.scale
+        region = self.frame.region
+        x, y = round(rect.x*s), round(rect.y*s)
+        w, h = round((rect.x+rect.width)*s)-x, round((rect.y+rect.height)*s)-y
+        shader.bind()
+        shader.uniform_float('bounds', (x/(region.width*s), y/(region.height*s),
+                                        w/(region.width*s), h/(region.height*s)))
+        shader.uniform_float('clip_rect', self.pixel_clip())
+        return w, h
+
+    def rounded_rect(self, rect, color, radius, *, outline=None, corners=(1,1,1,1),
+                     fill=None, fraction=0., shading=(0.,0.)):
+        """Radius is in logical pixels. Corner flags start at bottom left and run CCW."""
+        if rect.width <= 0 or rect.height <= 0:
             return
-        with gpu.matrix.push_pop():
-            gpu.matrix.translate((x*scale,y*scale,0))
-            gpu.matrix.scale((radius*scale,radius*scale,1))
-            self.shader.bind()
-            self.shader.uniform_float('color',color)
-            self.arrows[direction].draw(self.shader)
+        shader = self.widget_shader
+        w, h = self._bind_quad(shader, rect)
+        s = self.frame.scale
+        radius = max(0., min(radius*s, w/2, h/2))
+        border = max(1, round(.7*s)) if outline is not None else 0
+        shader.uniform_float('metrics', (w, h, border, max(0., min(1., fraction))))
+        shader.uniform_float('radii', tuple(radius if corner else 0. for corner in corners))
+        shader.uniform_float('background', color)
+        shader.uniform_float('outline', outline or color)
+        shader.uniform_float('item_color', fill or color)
+        shader.uniform_float('shading', shading)
+        self.batch.draw(shader)
+
+    def icon(self, rect, name, color):
+        shader = self.icon_shader
+        self._bind_quad(shader, rect)
+        shader.uniform_float('ink', color)
+        shader.uniform_int('symbol', _ICONS[name])
+        self.batch.draw(shader)
+
+    def arrow(self, rect, direction, color):
+        size = min(rect.width, rect.height)*.67
+        self.icon(Rect(rect.x+(rect.width-size)/2, rect.y+(rect.height-size)/2, size, size),
+                  direction.upper(), color)
+
+    def panel(self, rect, *, tooltip=False):
+        style = self.theme.tooltip if tooltip else self.theme.panel
+        self.rounded_rect(rect, style.background, min(style.radius(rect), 7.),
+                          outline=style.outline, shading=style.shading)
+
+    def tooltip(self, rect, text):
+        self.panel(rect, tooltip=True)
+        self.label(rect, text, color=self.theme.tooltip.text, small=True)
+
+    def button(self, rect, label, state='NORMAL', *, icon=None, corners=(1,1,1,1), circle=False):
+        style = self.theme.button[state]
+        radius = min(rect.width, rect.height)/2 if circle else style.radius(rect)
+        self.rounded_rect(rect, style.background, radius, outline=style.outline,
+                          corners=corners, shading=style.shading)
+        self.label(rect, label, color=style.text, icon=icon)
+
+    def slider(self, rect, label, value, state='NORMAL'):
+        style = self.theme.slider[state]
+        value = max(0., min(1., value))
+        self.rounded_rect(rect, style.background, style.radius(rect), outline=style.outline,
+                          fill=style.item, fraction=value, shading=style.shading)
+        self.label(rect, f'{label}  {value:.0%}', color=style.text)
 
     def prepare_browse_controls(self):
         if self.ground_shader is None:
             self.ground_shader = ground_arrow_shader()
-        if self.exit_shader is None:
-            self.exit_shader = exit_button_shader()
-
-    def exit_button(self, rect, hovered):
-        shader = self.exit_shader
-        region = self.frame.region
-        shader.bind()
-        shader.uniform_float('bounds', (rect.x/region.width, rect.y/region.height,
-                                        rect.width/region.width, rect.height/region.height))
-        shader.uniform_float('background', (.10,.40,.66,.92) if hovered else (.055,.07,.095,.78))
-        shader.uniform_float('clip_rect', self.pixel_clip())
-        self.batch.draw(shader)
 
     def ground_arrow(self, pad, direction, active):
         shader = self.ground_shader
@@ -214,7 +316,37 @@ class Painter:
         shader.uniform_float('highlight', .43 if active else 0.)
         self.batch.draw(shader)
 
-    def text(self,value,x,y,*,size=13,color=(.94,.96,1,1),max_width=None,center=False):
+    def label(self, rect, value, *, color=None, icon=None, small=False, center=True):
+        """Vertically center a bounded caption with an optional leading icon."""
+        if rect.width <= 0 or rect.height <= 0:
+            return
+        color = color or self.theme.panel.text
+        s = self.frame.scale
+        size = min(self.theme.font_size - int(small), max(1., rect.height-5))
+        cy = rect.y+rect.height/2
+        if icon and not value:
+            side = min(rect.width, rect.height, size*1.5)
+            self.icon(Rect(rect.x+(rect.width-side)/2, cy-side/2, side, side), icon, color)
+            return
+        blf.size(0, size*s)
+        inset = 6.
+        width = rect.width - 2*inset
+        if icon:
+            side = min(size+3, rect.height)
+            group = side+6+blf.dimensions(0, str(value)[:512])[0]/s
+            # Keep the text (especially source attribution) in compact layouts.
+            if group <= width:
+                if center:
+                    inset += (width-group)/2
+                self.icon(Rect(rect.x+inset, cy-side/2, side, side), icon, color)
+                inset += side+6
+                center = False
+                width = rect.width-inset-6
+        baseline = cy - blf.dimensions(0, 'H')[1]/(2*s)
+        self.text(value, rect.x+inset, baseline, size=size, color=color,
+                  max_width=width, center=center)
+
+    def text(self,value,x,y,*,size=13,color=None,max_width=None,center=False):
         s = self.frame.scale
         r=self.clip_rect
         if x<r.x or y<r.y+2 or y+size>r.y+r.height:return
@@ -222,16 +354,23 @@ class Painter:
         max_width=available if max_width is None else min(available,max_width)
         value = str(value).replace('\n',' ')
         blf.size(0,size*s)
-        if max_width is not None:
-            # Text fields are deliberately bounded (metadata may be long).
-            value = value[:512]
-            if blf.dimensions(0,value)[0] > max_width*s:
-                while value and blf.dimensions(0,value+'…')[0] > max_width*s: value=value[:-1]
-                value += '…' if value else ''
-            if center:
-                x += (max_width-blf.dimensions(0,value)[0]/s)/2
-        blf.position(0,x*s,y*s,0)
-        blf.color(0,*color)
+        # Bound work for long contributor names and status messages.
+        value = value[:512]
+        if blf.dimensions(0,value)[0] > max_width*s:
+            low, high = 0, len(value)
+            while low+1 < high:
+                mid = (low+high)//2
+                if blf.dimensions(0,value[:mid]+'…')[0] <= max_width*s:
+                    low = mid
+                else:
+                    high = mid
+            if not low:
+                return
+            value = value[:low]+'…'
+        if center:
+            x += (max_width-blf.dimensions(0,value)[0]/s)/2
+        blf.position(0,round(x*s),round(y*s),0)
+        blf.color(0,*(color or self.theme.panel.text))
         blf.draw(0,value)
         # Blender's font drawing can disable blending for subsequent widgets.
         gpu.state.blend_set('ALPHA')
@@ -255,7 +394,6 @@ class Painter:
             self.image_batch.draw(self.image_shader)
 
     def release(self):
-        self.arrows.clear()
-        self.ground_shader = self.exit_shader = None
+        self.ground_shader = self.icon_shader = self.widget_shader = None
         self.batch = self.shader = None
         self.image_batch = self.image_shader = None

@@ -97,6 +97,53 @@ in `layout()`, show/hide optional children at meaningful widths, and use nested
 containers where useful. There is no fixed list of feature modes, HTML renderer,
 text-input implementation or general constraint solver.
 
+### Themed controls
+
+The shared [painter](draw.py) and [theme adapter](theme.py) style all surfaces.
+They draw custom GPU controls inside the viewport. Blender still owns the
+sidebar and other native UI. No theme installation or preference changes
+are required. The painter reads the active theme and widget font size on
+each draw, so changing a preset or editing its colors updates an open viewer.
+Keep geometry and input in logical pixels. The painter scales text, icons,
+corner radii and strokes and snaps adjacent control edges to device pixels.
+
+Use `Button` and `Slider` for interactive widgets. Add them to a `Container`,
+assign their rectangles during layout and route events through its `Router`.
+The router distinguishes normal, hover, pressed and disabled states. Keyboard
+focus uses the hover style. A disabled button cannot receive a click or focus.
+Sliders use a normalized value from 0 to 1 with a centered percentage.
+See [example.py](example.py) for the full input, drawing and teardown cycle.
+
+For custom surfaces and composite controls, use these methods inside `draw`:
+
+* `painter.panel(rect)` draws a slightly translucent backing for controls and
+  captions. `painter.tooltip(rect, text)` uses Blender's tooltip colors.
+* `painter.label(rect, text, small=False, center=True, icon=None)` centers
+  vertically and truncates long text. A leading icon gives way to the label
+  when the pair will not fit. Supported icons are `EXTERNAL`, `CLOSE`, `LEFT`,
+  `RIGHT`, `UP` and `DOWN`. An empty label centers the icon alone.
+* `painter.button(rect, label, state, icon=..., corners=...)` and
+  `painter.slider(rect, label, value, state)` paint a widget. A custom widget
+  can use `router.state(self)` for the state and implement its own hit shape.
+  Use `circle=True` with square bounds for a circular button.
+* `painter.rounded_rect(rect, color, radius, outline=None, corners=(1,1,1,1))`
+  uses a logical radius and display RGBA colors. Corner flags run from bottom
+  left counterclockwise. For connected buttons, pass `corners=(1,0,0,1)`
+  on the left and `corners=(0,1,1,0)` on the right. The same flags are
+  available on `Button`. Optional `fill` and `fraction` share the shape's
+  outline, clipping and antialiasing.
+
+`painter.theme` contains plain values for this draw, including button and
+numeric-slider styles by state, panel and tooltip styles. Button and slider
+colors, selected colors, shading and roundness come from Blender's theme.
+Hover and disabled colors are derived from the theme's foreground and
+background. The panel combines menu and regular widget colors for contrast
+over photographs. The custom widget shaders convert display colors to linear
+RGB for the viewport framebuffer. Pass unconverted theme colors to BLF and
+the built-in uniform-color shader.
+
+### Camera browsing
+
 [`browse.BrowseControls`](browse.py) combines an optional ordered strip with
 independent directional links, an opacity slider, attribution and loading
 controls. `set_moves(moves, title, details=None, bearings=None)` takes an
@@ -111,8 +158,11 @@ eligibility, attribution content and any provider-specific controls.
 
 Call `session.painter.prepare_browse_controls()` on attachment. The round
 **×** button follows the upper-right corner of the available area. Its
-pointer target matches the visible disc. The lower-left strip appears
-only when there is an opacity slider. Optional
+pointer target matches the visible disc. At either end of a sequence, the
+unavailable direction is dimmed to keep the counter centered. The lower-left
+strip appears only when there is an opacity slider. At narrow widths the
+source button stacks above it and the secondary caption disappears. The
+ground arrows retain their own road projection and highlight. Optional
 `bearings` maps spatial action names to radians clockwise from straight
 ahead. Missing bearings use their cardinal directions. Pass the image
 rectangle in logical region pixels as `layout(..., image=rect)` or omit
@@ -247,8 +297,8 @@ Supported: spherical/equirectangular metadata with a full 2:1 source (or an
 upright portrait equivalent), EXIF 1/3/6/8, and heading-only EXIF-1 poses marked
 approximate by the importer. Mirrored EXIF, oriented images without computed
 rotation, mismatched image dimensions, local view, locked views and quad view
-are rejected clearly. Higher-resolution images, fisheye correction, navigation
-between captures and all smooth transitions are subsequent work.
+are rejected clearly. Higher-resolution images, fisheye correction and
+smooth transitions are subsequent work.
 
 ## Validation and handoff
 
@@ -259,7 +309,15 @@ Unregister cancels pending recovery before removing its RNA properties. Validate
 startup with `check_addon_activation.py`, which uses `addon_utils.enable` and
 `disable`; calling the addon's `register()` directly misses this restriction.
 
-Tests live under [tests](../tests): `check_addon_activation.py`, `test_viewport.py`,
+[`check_viewport_theme.py`](../tests/check_viewport_theme.py) exercises the
+provider-independent example with native input, theme changes and UI scaling.
+It compares screenshot pixels against Blender's built-in shader and records
+the active graphics backend in `theme.json`. Check this field when testing
+Vulkan because Blender can fall back to OpenGL during startup. The test
+changes the isolated process's preferences without saving them.
+
+Other tests live under [tests](../tests): `check_addon_activation.py`, `test_viewport.py`,
+`test_camera_navigation.py`, `check_camera_navigation.py`,
 `check_panorama_ui.py`,
 `check_panorama_selection.py`, `check_panorama_controls.py`,
 `check_panorama_visibility.py`, `test_panorama_navigation.py`, `check_panorama_loading.py` and

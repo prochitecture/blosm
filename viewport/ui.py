@@ -19,6 +19,10 @@ class Rect:
     def contains(self, x, y):
         return self.x <= x < self.x+self.width and self.y <= y < self.y+self.height
 
+    def overlaps(self, other):
+        return (max(self.x, other.x) < min(self.x+self.width, other.x+other.width)
+                and max(self.y, other.y) < min(self.y+self.height, other.y+other.height))
+
 
 @dataclass(frozen=True)
 class Frame:
@@ -98,9 +102,10 @@ class Widget:
 
 class Button(Widget):
     focusable = True
-    def __init__(self, key, label, action):
+    def __init__(self, key, label, action, *, icon=None, corners=(1,1,1,1)):
         super().__init__(key)
         self.label, self.action = label, action
+        self.icon, self.corners = icon, corners
 
     def handle(self, event, router):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
@@ -118,9 +123,7 @@ class Button(Widget):
         return PASS_THROUGH
 
     def draw(self, painter, router):
-        color = (.22,.32,.42,1) if router.focus is self or router.hover is self else (.13,.17,.22,1)
-        painter.rect(self.rect, color if self.enabled else (.1,.1,.1,1))
-        painter.text(self.label,self.rect.x+8,self.rect.y+8,max_width=max(0,self.rect.width-16))
+        painter.button(self.rect, self.label, router.state(self), icon=self.icon, corners=self.corners)
 
 
 class Slider(Widget):
@@ -146,10 +149,7 @@ class Slider(Widget):
         return HANDLED
 
     def draw(self,painter,router):
-        painter.rect(self.rect,(.10,.13,.17,.95))
-        painter.rect(Rect(self.rect.x,self.rect.y,self.rect.width*self.get_value(),4),(.25,.65,.95,1))
-        painter.text('%s %d%%' % (self.label,round(100*self.get_value())),self.rect.x+8,self.rect.y+9,
-                     max_width=max(0,self.rect.width-16))
+        painter.slider(self.rect, self.label, self.get_value(), router.state(self))
 
 
 class Container(Widget):
@@ -193,24 +193,39 @@ class Router:
     def __init__(self,root):
         self.root = root
         self.capture = self.focus = self.hover = None
+        self.keyboard_focus = False
+
+    def state(self, widget):
+        if not widget.enabled:
+            return 'DISABLED'
+        if self.capture is widget:
+            return 'PRESSED'
+        if self.capture is None and (self.hover is widget or (self.keyboard_focus and self.focus is widget)):
+            return 'HOVER'
+        return 'NORMAL'
 
     def reset_capture(self):
         self.capture = self.hover = None
         if self.focus not in tuple(self.root.leaves()): self.focus = None
 
     def handle(self,event):
+        if self.capture is not None and not (self.capture.visible and self.capture.enabled):
+            self.reset_capture()
         if event.type == 'TAB' and event.value == 'PRESS':
             controls = [w for w in self.root.leaves() if w.focusable and w.enabled]
             if controls:
                 index = controls.index(self.focus) if self.focus in controls else (-1 if not event.shift else 0)
                 self.focus = controls[(index+(-1 if event.shift else 1)) % len(controls)]
+                self.keyboard_focus = True
             return HANDLED
         self.hover = self.root.hit(event.x,event.y)
         target = self.capture
         if target is None and event.type in {'RET','SPACE','LEFT_ARROW','RIGHT_ARROW'}:
             target = self.focus
         if target is None: target = self.hover
-        if target is not None:
-            if event.type=='LEFTMOUSE' and event.value=='PRESS': self.focus = target
+        if target is not None and target.enabled and target.visible:
+            if event.type=='LEFTMOUSE' and event.value=='PRESS':
+                self.keyboard_focus = False
+                self.focus = target
             return target.handle(event,self)
         return PASS_THROUGH

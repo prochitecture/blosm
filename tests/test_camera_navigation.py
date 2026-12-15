@@ -123,6 +123,45 @@ class Controls(unittest.TestCase):
         self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',r.x+5,r.y+5))
         self.assertFalse(self.visited)
 
+    def test_sequence_endcaps_and_tooltip_targets(self):
+        self.layout(1060,620)
+        left, right = (self.ui.arrows[key] for key in ('previous','next'))
+        self.assertTrue(left.visible and right.visible)
+        self.assertEqual(self.ui.router.state(left),'DISABLED')
+        self.assertEqual(left.rect.x, self.ui.order.x)
+        self.assertEqual(right.rect.x+right.rect.width, self.ui.order.x+self.ui.order.width)
+        for value in ('PRESS','RELEASE'):
+            self.ui.handle(InputEvent('LEFTMOUSE',value,left.rect.x+10,left.rect.y+10))
+        self.assertIsNone(self.ui.router.hover)
+        self.assertFalse(self.visited)
+        self.ui.set_moves({'previous':'A'}, 'Sequence  2 / 2')
+        self.layout(1060,620)
+        self.assertTrue(left.enabled and not right.enabled)
+
+    def test_source_card_stacking_and_input(self):
+        self.ui.slider.set_value = lambda value:None
+        for w,h in ((1000,600), (440,250), (325,330), (170,185), (200,100)):
+            self.ui.layout(Rect(0,0,w,h), ready=True, enabled=True,
+                           credit='Source', caption='2026', status='Failed', pending=True, failed=True)
+            source, toolbar = self.ui.source_box, self.ui.toolbar
+            if self.ui.credit.visible:
+                self.assertFalse(source.overlaps(toolbar))
+                self.assertTrue(self.ui.covers(source.x+3,source.y+source.height-4))
+                self.assertIn(source, self.ui.obstacles)
+                if self.ui.message.width:
+                    self.assertLess(source.y+source.height, self.ui.message.y)
+                if w>800:
+                    self.assertGreater(source.height,toolbar.height)
+                    self.assertTrue(self.ui.caption_rect.height)
+                    self.assertFalse(self.ui.caption_rect.overlaps(self.ui.credit.rect))
+                else:
+                    self.assertFalse(self.ui.caption_rect.height)
+            else:
+                self.assertEqual(source.height,0)
+            for item in self.ui.root.leaves():
+                self.assertTrue(self.ui.root.rect.contains(item.rect.x,item.rect.y))
+                self.assertTrue(self.ui.root.rect.contains(item.rect.x+item.rect.width,item.rect.y+item.rect.height))
+
     def test_exit_circle_and_release_outside(self):
         self.ui.close.action = lambda:self.visited.append('exit')
         self.layout(1060,620)

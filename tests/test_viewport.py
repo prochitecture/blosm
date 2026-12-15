@@ -17,6 +17,32 @@ pano=module('panorama_math_test','mapillary/panorama_math.py')
 
 
 class ViewportTests(unittest.TestCase):
+    def test_widget_states_follow_capture_and_keyboard_focus(self):
+        widgets = [ui.Button('button', 'Run', lambda:None),
+                   ui.Slider('value', 'Value', lambda:.1, lambda value:None)]
+        root = ui.Container('surface', widgets)
+        root.rect = ui.Rect(0,0,180,60)
+        router = ui.Router(root)
+        for i, widget in enumerate(widgets):
+            widget.rect = ui.Rect(i*90,0,90,30)
+            x = i*90+10
+            self.assertEqual(router.state(widget), 'NORMAL')
+            router.handle(ui.InputEvent('MOUSEMOVE','NOTHING',x,10))
+            self.assertEqual(router.state(widget), 'HOVER')
+            router.handle(ui.InputEvent('LEFTMOUSE','PRESS',x,10))
+            self.assertEqual(router.state(widget), 'PRESSED')
+            router.handle(ui.InputEvent('LEFTMOUSE','RELEASE',x,45))
+            self.assertEqual(router.state(widget), 'NORMAL')
+        router.handle(ui.InputEvent('TAB','PRESS'))
+        self.assertEqual(router.state(widgets[0]), 'HOVER')
+        widgets[0].enabled = False
+        self.assertEqual(router.state(widgets[0]), 'DISABLED')
+        self.assertIsNone(root.hit(10,10))
+        router.handle(ui.InputEvent('LEFTMOUSE','PRESS',110,10))
+        widgets[1].visible = False
+        router.handle(ui.InputEvent('LEFTMOUSE','RELEASE',110,10))
+        self.assertIsNone(router.capture)
+
     def test_click_jitter_preserves_press_modifiers(self):
         press=ui.InputEvent('LEFTMOUSE','PRESS',100,200,shift=True)
         gesture=ui.ClickDrag(press,3)

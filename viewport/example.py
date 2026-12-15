@@ -40,15 +40,25 @@ class Example(Surface):
         self.slider.visible=r.width>350
         self.slider.rect=Rect(r.x+150,r.y+6,min(220,max(0,r.width-162)),30)
 
-    def handle(self,event):return self.router.handle(event)
+    def handle(self,event):
+        hover = self.router.hover
+        result = self.router.handle(event)
+        if hover is not self.router.hover:
+            self.session.invalidate()
+        return result
+
+    def pointer_leave(self):
+        if self.router.hover is not None:
+            self.router.hover = None
+            self.session.invalidate()
 
     def draw(self,frame,painter):
         if self.reference:painter.image(self.reference,frame.available,opacity=self.opacity)
         else:painter.rect(frame.available,(.04,.08,.13,self.opacity))
-        painter.rect(self.toolbar,(.04,.04,.05,.95))
+        painter.panel(self.toolbar)
         self.root.draw(painter,self.router)
         if self.card:
-            painter.rect(self.card,(.13,.18,.22,.95))
+            painter.panel(self.card)
             painter.text('A reusable side card',self.card.x+12,self.card.y+self.card.height-25,max_width=self.card.width-24)
             painter.text('Collapses in a narrow viewport',self.card.x+12,self.card.y+self.card.height-50,size=11,max_width=self.card.width-24)
 
