@@ -125,10 +125,19 @@ sensor fit and lens. A panorama keeps the current world bearing independently
 of its capture rotation. A direction and horizontal distance label helps in
 views without nearby mesh geometry.
 
-* The temporary perspective view has a centered frustum. For off-center flat
-  photos, aim its center ray along the off-axis center of the native projection.
-  At large manual offsets the mesh near the frame edges can still shift slightly
-  at handoff. Resize refits both endpoints at the existing animation weight.
+* For steps involving ordinary photos the viewer uses a temporary camera
+  local to the 3D View. The photo shader and the camera share the same
+  interpolated optical center and vertical FOV. This preserves the projection
+  across the whole image even with an overlapping sidebar, header or manual
+  pan. Rotating a centered perspective view to aim at the displaced center
+  changes the perspective of buildings near the edges. Panorama-only steps
+  keep their centered perspective view. Resize refits both endpoints at the
+  existing animation weight.
+* The temporary camera stays outside all scene collections. The session
+  removes it before activating the destination, on cancellation, on exit
+  and while saving. The first draw excludes initial setup time from the
+  animation clock. On mid-step exit Blender keeps the eye, orientation
+  and vertical FOV in a free perspective view.
 * The shader interpolates one frame and samples both captures in it. The
   spherical sampler shares the stationary viewer's EXIF, seam and pole logic.
   A flat photo uses the displayed original or its valid lens correction.
@@ -156,9 +165,18 @@ step. If the follow-up fails or is cancelled, settle the intermediate photo.
 Recheck visibility, pose, ticket and image before committing. A failed native
 handoff restores the previous background, render settings, selection and view.
 Locking cancels motion. Esc closes immediately at the virtual eye. There are
-no per-frame edits to the camera objects or scene render dimensions.
+no per-frame edits to imported camera objects or scene render dimensions.
 
 ## Checks
+
+* [Camera handoff replay](../tests/check_camera_handoff.py) clicks Previous
+  from Berlin photo `3936857016421517` with the saved sidebar layout.
+  The test records the actual 3D matrices on redraw, checks the path
+  against the two native poses and compares both ends of a second
+  precisely timed step with the native views. It projects a 5×5 grid at
+  30 m and requires less than one pixel of error across the photo.
+  Use the isolated UI runner below with `--scene` pointing to the saved
+  Karl-Marx-Allee file, and `--previews` pointing to the local JPGs.
 
 * [Standalone tests](../tests/test_camera_navigation.py): capture order and
   ties, missing data, grid boundaries, direction, mixed camera ranking, input

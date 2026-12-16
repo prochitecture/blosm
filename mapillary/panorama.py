@@ -232,7 +232,7 @@ class MapillaryViewer(PhotoBrowser):
         return True
 
     def apply_motion(self):
-        (self.motion or self.preview).apply(self.session.space, self.session.frame)
+        (self.motion or self.preview).apply(self.session)
         self.expected_view = self.view_state()
         self.session.invalidate()
 
@@ -245,6 +245,7 @@ class MapillaryViewer(PhotoBrowser):
         if self.preview:
             self.apply_motion()
             return
+        self.session.release_camera()
         space = self.session.space
         rv = space.region_3d
         rv.view_perspective, rv.view_rotation, rv.view_location, rv.view_distance, space.lens = self.return_view
@@ -297,6 +298,8 @@ class MapillaryViewer(PhotoBrowser):
 
     def present(self, obj, image, *, preview=False):
         self.cancel_gesture()
+        if not preview:
+            self.session.release_camera()
         if not self.ready:
             # First panorama, whose transform and visibility we already own.
             self.image_ref = self.panorama_ref(image, self.orientation)
@@ -311,7 +314,7 @@ class MapillaryViewer(PhotoBrowser):
             # Keep only this endpoint while acquiring the next requested one.
             self.preview = CameraMove(self.motion.target, self.motion.target)
             self.preview.weight = 1.
-            self.preview.apply(self.session.space, self.session.frame)
+            self.preview.apply(self.session)
             self.expected_view = self.view_state()
             return
         else:
@@ -375,6 +378,7 @@ class MapillaryViewer(PhotoBrowser):
     def owns_view(self):
         if self.motion or self.preview:
             return (self.view_state() == self.expected_view
+                    and (not self.session.projection or self.session.projection.owns_view())
                     and self.session.scene.camera == self.render_camera)
         if not self.immersive:
             space = self.session.space
@@ -536,6 +540,8 @@ class MapillaryViewer(PhotoBrowser):
         if not self.owns_view(): return
         if self.motion or self.preview:
             self.blend.draw(painter, self.motion or self.preview, self.opacity)
+            if self.motion:
+                self.motion.first_draw()
         elif self.image_ref is not None:
             rv=self.session.space.region_3d
             # Rotation-only capture inverse prevents scale from distorting rays.

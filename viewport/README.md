@@ -330,6 +330,9 @@ Create a [Transition](transition.py) once both endpoints are usable. Set the
 surface's `animating` flag and call `session.request_animation()` once. In
 `animate`, call `transition.advance()` and interpolate with `weight`. The
 weight is smoothstep of elapsed monotonic time over the duration in seconds.
+Call `transition.first_draw()` after drawing the initial frame to exclude
+the delay between preparing that frame and first displaying it. Subsequent
+calls leave the clock alone.
 `advance()` returns true at completion, including for zero duration. Reuse
 the current weight on layout changes. The surface owns the endpoint resources,
 validates its ticket before publication and drops the transition on teardown.
@@ -341,6 +344,18 @@ asset request is created by the transition. The `perspective` helper places
 a viewport eye using a world position, camera-to-world quaternion and vertical
 field of view in radians. See the [Mapillary adapter](../mapillary/Navigation.md)
 for one example of a two-texture draw and native camera handoff.
+
+When the image center is offset, call
+`session.project_camera(position, rotation, fov, cx, cy)` on the main thread.
+Pass the same world pose and vertical FOV, plus the optical center in logical
+WINDOW pixels. The session owns one unlinked camera, local to this 3D View,
+and suspends it for file saves. Call `session.release_camera()` before
+committing a native view or cancelling the move. Session closure also releases
+it. A user exit keeps the instantaneous pose and FOV in free perspective.
+The projection does not add a camera to the scene or set a render camera.
+Undo and redo can restore unlinked data from a snapshot taken during a move.
+The history handlers discard only the unused temporary camera pair identified
+by the current add-on session.
 
 ## Validation and handoff
 

@@ -363,6 +363,10 @@ def check_blend_pixels(s):
 
 def check_moves(s, a, b, d, e):
     rv = space.region_3d
+    counts = len(bpy.data.cameras), len(bpy.data.objects)
+    def released():
+        return (not s.session.projection and not space.use_local_camera
+                and (len(bpy.data.cameras),len(bpy.data.objects))==counts)
     initial = (a.matrix_world.copy(), b.matrix_world.copy(), a.data.lens, b.data.lens,
                scene.render.resolution_x, scene.render.resolution_y, space.lens)
     s.move(key(1))
@@ -370,9 +374,18 @@ def check_moves(s, a, b, d, e):
           s.motion and s.obj==scene.camera==a and s.motion.target.obj==b and not transports)
     check_blend_pixels(s)
     sample_move(s,.5)
+    check('transient projection belongs only to the browsing viewport',
+          space.use_local_camera and not space.camera.users_collection
+          and space.camera!=scene.camera and space.camera!=layer.objects.active)
+    snapshot = folder/'during_step.blend'
+    bpy.ops.wm.save_as_mainfile(filepath=str(snapshot),copy=True)
+    with bpy.data.libraries.load(str(snapshot),link=False) as (source,_):
+        check('saving omits temporary camera and data',
+              len(source.cameras)==counts[0] and len(source.objects)==counts[1])
+    check('save resumes the same projection at the moving eye',s.owns_view() and s.motion)
     check('halfway through mixed step the real eye is midway between cameras',
           (rv.view_matrix.inverted().translation-a.location.lerp(b.location,.5)).length<.001
-          and rv.view_perspective=='PERSP' and scene.camera==a)
+          and space.use_local_camera and space.camera not in (a,b) and scene.camera==a)
     check('camera poses and render settings unchanged during move',
           initial[:-1]==(a.matrix_world,b.matrix_world,a.data.lens,b.data.lens,
                          scene.render.resolution_x,scene.render.resolution_y))
@@ -383,6 +396,7 @@ def check_moves(s, a, b, d, e):
     check('locking mid-move returns to the original photo without moving its camera',
           scene.camera==s.obj==a and not s.target and not b.hide_get()
           and rv.view_perspective=='CAMERA' and space.lens==initial[-1] and fitted(s))
+    check('lock releases the temporary camera',released())
     s.set_locked(False)
     # Simulate a failure after the native action has already changed camera,
     # render size, active object, selection and the target's background slot.
@@ -398,6 +412,7 @@ def check_moves(s, a, b, d, e):
           s.failed and s.controls.retry.visible and s.obj==scene.camera==a and not d.select_get()
           and photo.photo_background(d) is None and rv.view_perspective=='CAMERA'
           and (scene.render.resolution_x,scene.render.resolution_y,space.lens)==initial[-3:])
+    check('failed handoff releases the temporary camera',released())
     s.cancel_load()
     s.move(key(3))
     motion = s.motion
@@ -416,6 +431,7 @@ def check_moves(s, a, b, d, e):
     yield from wait_for(lambda:s.obj==e)
     check('queued step settles on final native camera',
           not s.preview and s.obj==scene.camera==e and fitted(s) and space.lens==initial[-1])
+    check('successive moves release their shared projection',released())
     space.show_region_ui = False
     yield from wait_for(lambda:s.session.frame.available.width>s.session.frame.region.width-2)
     s.move(key(0))
@@ -424,6 +440,7 @@ def check_moves(s, a, b, d, e):
     yield from wait_for(lambda:not s.motion)
     check('hidden animated destination leaves current view intact',
           s.obj==scene.camera==e and rv.view_perspective=='CAMERA' and not s.target)
+    check('destination invalidation releases the temporary camera',released())
     a.hide_set(False)
     s.cameras.invalidate()
     yield from wait_for(lambda:not s.preparing and key(0) in s.cameras.objects)
@@ -1005,11 +1022,18 @@ def scenario():
     s.controls.go('previous')
     yield from wait_for(lambda:s.obj==d)
     check('cached ordinary step after deletion',s.obj==d)
+    s.move(key(0))
+    sample_move(s,.35)
+    check('undo begins with a live local projection',space.use_local_camera)
+    proxy = space.camera.name
     space.lock_camera = True
     bpy.ops.ed.undo()
     check('undo restores the prior camera lock',not space.lock_camera)
     check('undo closes viewer and restores previous camera',viewport.current() is None
           and not visibility._leases and window.scene.camera.get('mapillary_image_id')==key(6))
+    check('undo removes local projection and leaves no camera behind',
+          not space.use_local_camera and not bpy.data.objects.get(proxy)
+          and not bpy.data.cameras.get(proxy))
     yield from wait_for(lambda:space.show_region_toolbar)
     check('undo restores the initial viewport controls',view_controls(space)==original_controls)
     yield
@@ -1056,15 +1080,41 @@ def scenario():
     yield from wait_for(lambda:s.cameras.index is not None)
     s.move(key(1))
     sample_move(s,.45)
-    state = s.view_state()
+    # A shifted camera frame can only be kept in CAMERA mode. Esc releases
+    # the projection and keeps its actual pose and angular FOV in PERSP.
+    pose = space.region_3d.view_matrix.inverted()
+    focal = space.region_3d.window_matrix[1][1]
     window.event_simulate(type='ESC',value='PRESS')
     window.event_simulate(type='ESC',value='RELEASE')
     yield from wait_for(lambda:viewport.current() is None)
+    retained = space.region_3d.view_matrix.inverted()
     check('Escape keeps intermediate eye without committing target',
-          s.view_state()==state and not s.motion and not s.blend
+          (retained.translation-pose.translation).length<.001
+          and abs(retained.to_quaternion().dot(pose.to_quaternion()))>.99999
+          and abs(space.region_3d.window_matrix[1][1]-focal)<.001
+          and space.region_3d.view_perspective=='PERSP' and not space.use_local_camera
+          and not s.motion and not s.blend
           and window.scene.camera.get('mapillary_image_id')==key(0) and not current.hide_get())
     yield from wait_for(lambda:space.show_region_toolbar)
     check('Escape restores the same viewport controls',view_controls(space)==prior)
+    if not args.count:
+        s = open_flat(window.scene.camera)
+        yield from wait_for(lambda:s.cameras.index is not None)
+        s.move(key(3))
+        sample_move(s,.3)
+        proxy = space.camera.name
+        window.scene['concurrent_edit'] = 1
+        bpy.ops.ed.undo_push(message='Intervening edit while navigating')
+        sample_move(s,1.1)
+        check('handoff releases projection before undo',not bpy.data.objects.get(proxy))
+        bpy.ops.ed.undo()
+        check('undoing to a mid-move edit recovers only the temporary projection',
+              window.scene.get('concurrent_edit')==1 and window.scene.camera.get('mapillary_image_id')==key(0)
+              and not bpy.data.objects.get(proxy) and not bpy.data.cameras.get(proxy))
+        bpy.ops.ed.redo()
+        check('redo retains the final camera without a projection',
+              window.scene.camera.get('mapillary_image_id')==key(3)
+              and not bpy.data.objects.get(proxy) and not bpy.data.cameras.get(proxy))
 
 
 steps = scenario()

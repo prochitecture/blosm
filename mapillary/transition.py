@@ -204,7 +204,8 @@ class CameraMove(Transition):
             return action if abs(turn) > math.radians(40) else ''
         return f'{action}  ·  {distance:.1f} m'
 
-    def apply(self, space, frame):
+    def apply(self, session):
+        frame = session.frame
         a, b, t = self.source, self.target, self.weight
         w, h = frame.region.width, frame.region.height
         ax, ay, af, aw, ah = a.projection(frame)
@@ -222,10 +223,10 @@ class CameraMove(Transition):
         rays = Matrix(((w/(2*f), 0., (w/2-cx)/f),
                        (0., h/(2*f), (h/2-cy)/f),
                        (0., 0., -1.)))
-        # PERSP has a centered frustum. Aim its center ray along the off-axis
-        # center of a panned photo so the scene follows the framing too.
-        aim = Vector((0,0,-1)).rotation_difference(rays.col[2])
-        perspective(space, eye, look @ aim, fov)
+        if a.navigation and b.navigation:
+            perspective(session.space, eye, look, fov)
+        else:
+            session.project_camera(eye, look, fov, cx, cy)
 
         # Without depth, a full reprojection on large steps or turns would
         # drag foreground objects across the frame or expose empty pixels.

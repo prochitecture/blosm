@@ -8,6 +8,12 @@ def _factor(zoom):
     return (math.sqrt(2.) + zoom/50.)**2 / 2.
 
 
+def center_camera(view, region, x, y):
+    """Place the optical center at a logical pixel in the WINDOW region."""
+    factor = _factor(view.view_camera_zoom)
+    view.view_camera_offset = ((.5 - x/region.width)/factor, (.5 - y/region.height)/factor)
+
+
 class CameraFraming:
     """Keep zoom relative to fit and the border center relative to usable space."""
 
@@ -50,10 +56,9 @@ class CameraFraming:
         self.fit = factor * min((area.width-2)/border.width, (area.height-2)/border.height)
         view.view_camera_zoom = 50 * (math.sqrt(2*self.fit*self.zoom) - math.sqrt(2.))
         # Use the actual zoom after Blender has applied its viewport limits.
-        factor = _factor(view.view_camera_zoom)
         x = area.x + self.center[0]*area.width
         y = area.y + self.center[1]*area.height
-        view.view_camera_offset = ((.5 - x/region.width)/factor, (.5 - y/region.height)/factor)
+        center_camera(view, region, x, y)
         self.applied = view.view_camera_zoom, tuple(view.view_camera_offset)
         self.frame = frame
         return True

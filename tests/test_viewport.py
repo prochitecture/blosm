@@ -20,6 +20,19 @@ pano=module('panorama_math_test','mapillary/panorama_math.py')
 
 
 class TransitionTests(unittest.TestCase):
+    def test_first_draw_excludes_camera_setup_but_later_frames_follow_wall_time(self):
+        now = 41.
+        motion = transition.Transition('a', 'b', .5, clock=lambda:now)
+        now += .25
+        motion.first_draw()
+        now += .125
+        self.assertFalse(motion.advance())
+        self.assertAlmostEqual(motion.weight, .15625)
+        now += .125
+        motion.first_draw()
+        self.assertFalse(motion.advance())
+        self.assertAlmostEqual(motion.weight, .5)
+
     def test_wall_time_and_single_follow_up(self):
         now = 42.
         motion = transition.Transition('a', SimpleNamespace(key='b'), .5, clock=lambda:now)

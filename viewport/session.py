@@ -7,6 +7,7 @@ from bpy.app.handlers import persistent
 from .ui import Frame, Rect, InputEvent, HANDLED, PASS_THROUGH
 from .draw import Painter
 from .assets import AssetTicket
+from .transition import CameraProjection
 
 active = None
 _launch = None
@@ -47,6 +48,7 @@ class Session:
         self.frame,self._layout_key,self.painter,self.handler = None,None,None,None
         self.closed,self.attached,self.error = False,False,None
         self._view_controls = None
+        self.projection = None
         self._initial_camera_lock = self._resume_camera_lock = None
         self.next_poll,self.animation_time,self.in_tick = 0.,time.monotonic(),False
 
@@ -234,6 +236,16 @@ class Session:
 
     def request_close(self,reason='USER'): self.close(reason)
 
+    def project_camera(self, position, rotation, fov, cx, cy):
+        if self.projection is None:
+            self.projection = CameraProjection(self.space)
+        self.projection.apply(position, rotation, fov, self.frame.region, cx, cy)
+
+    def release_camera(self, keep_view=False):
+        if self.projection is not None:
+            projection, self.projection = self.projection, None
+            projection.release(keep_view)
+
     def close(self,reason='USER'):
         global active
         if self.closed: return
@@ -246,6 +258,7 @@ class Session:
                 self.handler=None
         finally:
             try:
+                self.release_camera(keep_view=reason=='USER' and self.valid())
                 if self.attached:
                     self.attached=False
                     self.surface.detach(reason)
@@ -359,9 +372,16 @@ def stop(*_):
 
 
 @persistent
+def _recover_projection(*_):
+    CameraProjection.recover()
+
+
+@persistent
 def _before_save(*_):
     # Viewport settings are serialized with the screen in a .blend file.
     if active is not None:
+        if active.projection:
+            active.projection.release()
         active._apply_view_controls(True)
 
 
@@ -369,6 +389,9 @@ def _before_save(*_):
 def _after_save(*_):
     if active is not None:
         active._apply_view_controls(False)
+        if active.projection and active.valid():
+            active.projection.apply(*active.projection.params)
+            active.invalidate()
 
 
 def _handlers():
@@ -376,6 +399,8 @@ def _handlers():
     yield handlers.load_pre, stop
     yield handlers.undo_pre, stop
     yield handlers.redo_pre, stop
+    yield handlers.undo_post, _recover_projection
+    yield handlers.redo_post, _recover_projection
     yield handlers.save_pre, _before_save
     yield handlers.save_post, _after_save
     if hasattr(handlers, 'save_post_fail'):
