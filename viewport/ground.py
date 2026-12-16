@@ -9,37 +9,56 @@ from math import cos, pi, sin
 from .ui import Rect
 
 DIRECTIONS = ('forward', 'right', 'back', 'left')
+TURNS = ('turn_left', 'turn_right', 'turn_around')
 RADIUS = .46
 DEPTH = .18
 SQUASH = .55
 
 
-def directions(bearings):
-    """Keep actual bearings except when two neighboring targets would overlap.
+def directions(bearings, turns=()):
+    """Keep actual step bearings where space allows, with room for turns.
 
     Bearings are clockwise from straight ahead. Neighboring 90 degree sectors
     can select cameras almost on top of each other at their shared boundary.
-    Spread only these pairs, maintaining their order around the compass.
+    Spread these pairs and keep the rear-left corner clear for the U-turn.
     """
     angles = {}
+    around = 'turn_around' in turns
     for i, key in enumerate(DIRECTIONS):
+        axis = i*pi/2
+        if 'turn_'+key in turns:
+            angles['turn_'+key] = axis
+            continue
         if key in bearings:
-            axis = i*pi/2
             offset = (bearings[key]-axis+pi) % (2*pi)-pi
+            # The U-turn has a fixed slot just left of Back. Keep both
+            # neighboring buttons outside that corner of the ground plane.
+            if around and key == 'back':
+                offset = min(offset, 0.)
+            if around and key == 'left':
+                offset = max(offset, 0.)
             angles[key] = axis + offset
     keys = list(angles)
     if len(keys) >= 2:
         # A disc spans 2 asin(.46) = 54.8 degrees. Allow a small gap, including
-        # at the wrap between left and forward. At most four controls.
+        # at the wrap between left and forward. At most four controls on the ring.
         for _ in range(4):
             for i, key in enumerate(keys):
                 prev = keys[i-1]
                 gap = angles[key]-angles[prev]+(2*pi if i == 0 else 0)
                 if gap < pi/3:
                     shift = (pi/3-gap)/2
-                    angles[prev] -= shift
-                    angles[key] += shift
-    return {key:(sin(a),cos(a)) for key,a in angles.items()}
+                    if around and prev in ('left','turn_left') and angles[prev]-shift < 1.5*pi:
+                        angles[key] += 2*shift
+                    elif around and key == 'back' and angles[key]+shift > pi:
+                        angles[prev] -= 2*shift
+                    else:
+                        angles[prev] -= shift
+                        angles[key] += shift
+    result = {key:(sin(a),cos(a)) for key,a in angles.items()}
+    if around:
+        result['turn_around'] = (-1.,-1.)
+    return result
 
 
 @dataclass(frozen=True)
@@ -49,8 +68,8 @@ class GroundPad:
     scale: float
 
     @classmethod
-    def fit(cls, image, available, top, obstacles):
-        """Keep all four steps in the frame and clear of the view controls."""
+    def fit(cls, image, available, top, obstacles, *, around=False):
+        """Keep all targets in the frame and clear of the view controls."""
         left = max(image.x, available.x)+5
         right = min(image.x+image.width, available.x+available.width)-5
         bottom = max(image.y, available.y)+5
@@ -58,9 +77,11 @@ class GroundPad:
         cx = (left+right)/2
         # The projected unit circle plus its targets extends less than 1.55
         # units sideways, 1.1 down and .65 up (including the perspective divide).
-        scale = min(90., (right-left)/3.1, max(40., (ceiling-bottom)*.21))
+        # The extra rear-left disc projects farther sideways than the ring.
+        half_width = 2. if around else 1.55
+        scale = min(90., (right-left)/(2*half_width), max(40., (ceiling-bottom)*.21))
         for r in obstacles:
-            if r.x < cx+1.55*scale and r.x+r.width > cx-1.55*scale:
+            if r.x < cx+half_width*scale and r.x+r.width > cx-half_width*scale:
                 bottom = max(bottom, r.y+r.height+5)
         scale = min(scale, (ceiling-bottom)/1.75)
         return cls(cx, bottom+1.1*scale, scale) if scale >= 36 else None

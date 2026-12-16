@@ -8,7 +8,7 @@ from mathutils import Vector
 
 from . import filters
 from .filter_data import DAY_MS, EPOCH, capture_timestamp, photo_category
-from .neighbors import Capture, Index, spatial_steps
+from .neighbors import Capture, Index, photo_actions, spatial_steps
 from .tiles import identifier
 from ..viewport.visibility import hidden_get
 
@@ -135,7 +135,12 @@ class Cameras:
                 'next': 'Next photo in sequence (Alt + Right)',
             }
         heading = origin.heading if yaw is None else yaw
-        steps = spatial_steps(self.nearby, heading)
+        if yaw is None:
+            steps, turns = photo_actions(self.nearby, heading)
+            moves.update(turns)
+        else:
+            # Panoramas rotate locally and keep their lateral steps.
+            steps = spatial_steps(self.nearby, heading)
         moves.update(steps)
         if not count and not moves:
             title = 'No nearby cameras'

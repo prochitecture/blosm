@@ -116,9 +116,23 @@ imported camera's transform locks remain unchanged.
 
 | Action | Mouse | Keyboard |
 | --- | --- | --- |
-| Previous / next in capture order | Arrows beside **Sequence** at the top | Alt + Left / Right (or Alt + Down / Up) |
-| Step to a nearby viewpoint | White chevrons near the bottom of the image | Up, Down, Left, Right |
+| Previous / next in capture order | Arrows beside the sequence count | Alt + Left / Right (or Alt + Down / Up) |
+| Move forward / backward | Straight chevrons near the bottom | Up / Down |
+| Turn or move left / right | Curved arrow for a turn, straight chevron for a step | Left / Right |
+| Turn around | U-shaped arrow to the left of the backward step | — |
 | End browsing | **×** in the upper-right corner | Esc |
+
+**Ordinary photos.** Turning opens a nearby photo facing approximately 90°
+left, 90° right or 180° back from the displayed camera. A turn can change
+your position. Blosm looks up to 15 m away and accepts headings within 40°
+of the desired direction. On each side, a turn takes priority. If there is
+no suitable turn, the sideways step appears when available. Left and Right
+follow the displayed actions. Down always means a backward step.
+
+**Panoramas.** The side arrows remain sideways steps. Drag to look left or
+right. **Turn around** smoothly rotates the same panorama by 180° at the
+current pitch and zoom. This works even without a neighboring camera. Drag,
+zoom or lock the view to interrupt the turn.
 
 The chevrons point toward nearby cameras. They turn as you look around a
 panorama and stay within the visible part of an ordinary photo as you pan
@@ -134,7 +148,7 @@ disappears when only one image is available. If the displayed photo
 is filtered out, a dash replaces its position. There is no wraparound.
 The date and contributor identify the displayed image. Click its Mapillary
 credit to open the source. In smaller viewports the overlay drops secondary
-information and may omit the directional pad; keyboard navigation still works.
+information and may omit the directional pad. The arrow-key shortcuts still work.
 
 Spatial steps can cross sequences. **Forward** means in the direction you
 are looking, including after rotating a panorama. It does not mean the next

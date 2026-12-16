@@ -111,11 +111,11 @@ def key(i):
     return str(9007199254740993+i)
 
 
-def camera(i,x,y,pano=False,sequence='route',packed=True):
+def camera(i,x,y,pano=False,sequence='route',packed=True,heading=0):
     obj = bpy.data.objects.new('Test '+key(i),bpy.data.cameras.new('Test'))
     scene.collection.objects.link(obj)
     obj.location = (x,y,2)
-    obj.rotation_euler = (math.pi/2,0,0)
+    obj.rotation_euler = (math.pi/2,0,-math.radians(heading))
     if pano:
         obj.data.type = 'PANO'
     for name,value in dict(image_id=key(i),camera_model='spherical' if pano else 'perspective',
@@ -289,6 +289,148 @@ def check_camera_lock(s):
     check(title+' unlock restores sequence index',ui.counter.visible and ui.title==sequence)
 
 
+def check_turn_pixels(s):
+    """Sample the projected GPU glyphs even on a hidden window with no front buffer."""
+    import gpu
+    from blosm.viewport.ground import DEPTH, RADIUS, SQUASH
+    ui, frame = s.controls, s.session.frame
+    surface = gpu.types.GPUOffScreen(region.width,region.height)
+    original = gpu.state.viewport_get()
+    try:
+        with surface.bind():
+            gpu.state.viewport_set(0,0,region.width,region.height)
+            buffer = gpu.state.active_framebuffer_get()
+            buffer.clear(color=(0.,0.,0.,0.))
+            with s.session.painter.state(frame) as painter:
+                for key in ('turn_left','turn_right','turn_around'):
+                    ui.arrows[key].draw(painter,ui.router)
+
+            def white(key,x,y):
+                dx,dy = ui.directions[key]
+                dx,dy = dx+RADIUS*x,dy+RADIUS*y
+                scale = ui.pad.scale/(1+DEPTH*dy)
+                u = int((ui.pad.x+dx*scale)*frame.scale)
+                v = int((ui.pad.y+dy*scale*SQUASH)*frame.scale)
+                pixel = buffer.read_color(u,v,1,1,4,0,'FLOAT')
+                pixel.dimensions = 4
+                return min(pixel[i] for i in range(3))>.6
+
+            for key,sign in [('turn_left',1),('turn_right',-1)]:
+                check(key+' stem and arrowhead point the correct way',
+                      white(key,sign*.33,-.43) and white(key,-sign*.66,.29)
+                      and not white(key,-sign*.33,-.43))
+            check('U-turn has two stems, an arch and an open center',
+                  white('turn_around',-.42,-.33) and white('turn_around',.42,-.33)
+                  and white('turn_around',0,.57) and not white('turn_around',0,0))
+    finally:
+        gpu.state.viewport_set(*original)
+        surface.free()
+
+
+def check_photo_turns(s):
+    ui = s.controls
+    origin = s.obj
+    # Two lenses at the same spot and an opposite-facing camera on another pass.
+    left = camera(10,0,0,sequence='turns',heading=-90)
+    left['mapillary_camera_model'] = 'fisheye'
+    right = camera(11,0,0,sequence='turns',heading=90)
+    around = camera(12,1,-2,sequence='turns',heading=178)
+    back = camera(13,0,-5,sequence='turns')
+    layer.update()
+    yield from wait_for(lambda:'turn_left' in ui.moves)
+    check('five distinct arrows, both turns replace sideways steps',
+          set(ui.directions)=={'forward','turn_right','back','turn_around','turn_left'}
+          and ui.moves['back']==key(13) and ui.moves['turn_around']==key(12))
+    check_turn_pixels(s)
+    pointer(ui.arrows['turn_left'],'MOUSEMOVE','NOTHING')
+    yield from wait_for(lambda:ui.router.hover is ui.arrows['turn_left'])
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'photo_turns.png'))
+    layer.blosm_mapillary_filters.fisheye = False
+    bpy.ops.blosm.apply_mapillary_filters()
+    yield from wait_for(lambda:'left' in ui.moves)
+    check('filtering a left turn reveals left movement only',
+          ui.moves['left']==key(5) and 'turn_left' not in ui.moves and 'turn_right' in ui.moves)
+    bpy.ops.blosm.reset_mapillary_filters()
+    yield from wait_for(lambda:'turn_left' in ui.moves)
+    right.hide_set(True)
+    ui.go('turn_right')
+    check('stale hidden turn rejected before loading',s.obj==origin and not transports)
+    yield from wait_for(lambda:'right' in ui.moves)
+    check('right fallback leaves left turn available',ui.moves['right']==key(4) and 'turn_left' in ui.moves)
+    right.hide_set(False)
+    yield from wait_for(lambda:'turn_right' in ui.moves)
+    for action, target in [('turn_left',left),('turn_right',right),('turn_around',around)]:
+        click(ui.arrows[action])
+        yield from wait_for(lambda:s.obj==target)
+        check(action+' displays its cached photo',scene.camera==target and s.image['mapillary_image_id']==s.identity)
+        s.move(key(0))
+        yield
+    for obj in (left,right,around,back):
+        obj.hide_set(True)
+    yield from wait_for(lambda:'turn_around' not in ui.moves)
+
+
+def check_panorama_turn(s):
+    ui = s.controls
+    before = len(transports)
+    camera, image = s.obj, s.image
+    s.drag_look(36,-31)
+    s.handle(InputEvent('WHEELUPMOUSE','PRESS'))
+    yield from wait_for(lambda:not s.animating)
+    yaw, pitch, fov = s.yaw, s.navigation.pitch, s.fov
+    view = space.region_3d.view_matrix.inverted()
+    around = ui.arrows['turn_around']
+    check('panorama offers in-place U-turn only',around.visible
+          and not ui.arrows['turn_left'].visible and not ui.arrows['turn_right'].visible)
+    pointer(around,'MOUSEMOVE','NOTHING')
+    yield from wait_for(lambda:ui.router.hover is around)
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'panorama_turn.png'))
+    click(around)
+    yield from wait_for(lambda:s.animating and s.yaw!=yaw)
+    check('intermediate frame during turn',abs(math.cos(s.yaw-yaw))<1.)
+    yield from wait_for(lambda:not s.animating)
+    turned = space.region_3d.view_matrix.inverted()
+    check('opposite world bearing at the same eye, pitch and zoom',
+          abs(math.cos(s.yaw-yaw)+1)<1e-10 and s.navigation.pitch==pitch and s.fov==fov
+          and (view.translation-turned.translation).length<1e-4
+          and (view.col[0].xyz+turned.col[0].xyz).length<1e-5)
+    check('in-place turn keeps image and camera without loading',
+          s.obj==camera and s.image==image and camera.hide_get()
+          and s.target is None and len(transports)==before)
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'panorama_reversed.png'))
+    ui.go('turn_around')
+    yield from wait_for(lambda:not s.animating)
+    check('second turn returns to the same bearing',abs(math.cos(s.yaw-yaw)-1)<1e-10)
+    ui.go('turn_around')
+    space.lock_camera = True
+    yield from wait_for(lambda:not s.animating and not around.visible)
+    check('locking stops the turn at the displayed heading',abs(math.cos(s.yaw-yaw)-1)<1e-10)
+    space.lock_camera = False
+    yield from wait_for(lambda:around.visible)
+
+
+def check_berlin_turn(s):
+    # Both sides of the street are already packed in the Berlin fixture.
+    s.move('765397781007016')
+    ui = s.controls
+    check('Berlin turn finds a nearby reverse-facing photo',ui.moves.get('turn_around')=='1231029567855093')
+    yield
+    arrow = ui.arrows['turn_around']
+    pointer(arrow,'MOUSEMOVE','NOTHING')
+    yield from wait_for(lambda:ui.router.hover is arrow)
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'berlin_turn.png'))
+    click(arrow)
+    yield from wait_for(lambda:s.identity=='1231029567855093')
+    check('Berlin U-turn displays the destination without a request',
+          scene.camera==s.obj and s.image['mapillary_image_id']==s.identity and not transports)
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'berlin_reversed.png'))
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
@@ -304,11 +446,12 @@ def scenario():
         yield from wait_for(lambda:s.cameras.index is not None and s.ready)
         ui = s.controls
         report.update(indexed=len(s.cameras.index.images), moves=ui.moves, source=s.identity)
-        check('cached panorama supplies real directional links',s.immersive and ui.directions and not transports)
+        check('cached panorama supplies real directional links',s.immersive and 'back' in ui.moves and not transports)
         s.set_opacity(1.)
         s.session.invalidate()
         yield
-        action = 'back' if 'back' in ui.directions else next(iter(ui.directions))
+        yield from check_panorama_turn(s)
+        action = 'back'
         arrow = ui.arrows[action]
         pointer(arrow,'MOUSEMOVE','NOTHING')
         yield from wait_for(lambda:ui.router.hover is arrow)
@@ -319,6 +462,13 @@ def scenario():
         yield from wait_for(lambda:s.target is not None)
         check('panorama click requests the highlighted destination',
               s.target['mapillary_image_id']==destination_id)
+        ticket = s.image_ticket
+        ui.go('turn_around')
+        check('turning cancels a pending camera step',s.animating and s.target is None
+              and not s.session.accepts(ticket) and s.obj==obj)
+        s.cancel_gesture()
+        ui.go(action)
+        yield from wait_for(lambda:s.target is not None)
         click(ui.close)
         yield from wait_for(lambda:viewport.current() is None)
         check('panorama cross exits during loading and releases the camera',not obj.hide_get())
@@ -345,6 +495,10 @@ def scenario():
             source = s.identity
             previous = s.controls.moves['previous']
             right = s.controls.moves['right']
+            s.set_opacity(1.)
+            yield from check_berlin_turn(s)
+            s.move(source)
+            yield
             for dest in (previous, right):
                 if photo.cached_image(dest) is None:
                     obj = s.cameras.objects[dest]
@@ -554,6 +708,8 @@ def scenario():
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'ordinary.png'))
     yield from check_camera_lock(s)
+    if not args.count:
+        yield from check_photo_turns(s)
     click(ui.arrows['next'])
     yield from wait_for(lambda:s.obj==b)
     check('ordinary to panorama in one viewer',s.immersive and b.hide_get()
@@ -570,6 +726,7 @@ def scenario():
     check('saving keeps the live viewer clean',not any(view_controls(space)))
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'panorama.png'))
+    yield from check_panorama_turn(s)
     s.set_opacity(.64)
     before = ui.arrows['forward'].direction
     s.drag_look(-80,10)

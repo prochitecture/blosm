@@ -6,7 +6,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mapillary.neighbors import Capture, Index, spatial_steps
+from mapillary.neighbors import Capture, Index, photo_actions, spatial_steps, spatial_turns
 from viewport.browse import BrowseControls
 from viewport.ground import DEPTH, DIRECTIONS, RADIUS, SQUASH, directions
 from viewport.ui import InputEvent, Rect, HANDLED, PASS_THROUGH
@@ -43,7 +43,7 @@ class Neighbors(unittest.TestCase):
         data = index(center,point(1,-1,2),point(2,3,-1),point(3,-1,-6),
                      point(4,-31,-1),point(5,-1,-.8),point(6,-1,30))
         links = tuple(data.nearby(center))
-        self.assertEqual(len(links),4)
+        self.assertEqual(len(links),5)  # includes the sub-half-metre turn candidate
         self.assertEqual(spatial_steps(links,0),dict(forward='1',right='2',back='3',left='4'))
         self.assertEqual(spatial_steps(links,math.pi/2),dict(forward='2',right='3',back='4',left='1'))
         self.assertEqual(spatial_steps(links,-math.pi),spatial_steps(links,math.pi))
@@ -53,6 +53,38 @@ class Neighbors(unittest.TestCase):
         data = index(center,point(1,0,2,180),point(2,0,4,180,'b',pano=True),point(3,3,4))
         self.assertEqual(spatial_steps(data.nearby(center),0),dict(forward='2'))
         self.assertEqual(spatial_steps([],0),{})
+
+    def test_turns_use_heading_at_same_position_and_across_north(self):
+        origin = point(0,heading=170)
+        data = index(origin,point(1,heading=80),point(2,heading=-100),point(3,heading=-10))
+        steps, turns = photo_actions(data.nearby(origin),origin.heading)
+        self.assertEqual(steps,{})
+        self.assertEqual(turns,dict(turn_left='1',turn_right='2',turn_around='3'))
+
+    def test_turn_limits_and_panorama_exclusion(self):
+        origin = point(0)
+        for heading,distance,eligible in [(50,15,True), (130,0,True), (49.9,1,False),
+                                          (130.1,1,False), (90,15.1,False), (90,.1,True)]:
+            data = index(origin,point(1,0,distance,heading),point(2,heading=90,pano=True))
+            self.assertEqual(spatial_turns(data.nearby(origin),0),{'turn_right':'1'} if eligible else {})
+
+    def test_turn_ranking_includes_heading_distance_and_recency(self):
+        origin = point(0)
+        old = point(1,y=4,heading=90,timestamp=1_500_000_000_000)
+        for distance,heading,expected in [(5,90,'2'), (7,90,'1'), (2,128,'1')]:
+            recent = point(2,x=distance,heading=heading,seq='b',timestamp=1_760_000_000_000)
+            for order in [(old,recent),(recent,old)]:
+                self.assertEqual(spatial_turns(index(*order).nearby(origin),0),{'turn_right':expected})
+
+    def test_independent_lateral_fallback_and_distinct_destinations(self):
+        origin = point(0)
+        sides = (point(1,-5),point(2,5))
+        for turn, action, fallback, expected in [(-90,'turn_left','right','2'),(90,'turn_right','left','1')]:
+            data = index(origin,*sides,point(3,y=1,heading=turn),point(4,y=12))
+            steps, turns = photo_actions(data.nearby(origin),0)
+            self.assertEqual(turns,{action:'3'})
+            self.assertEqual(steps,{fallback:expected,'forward':'4'})
+        self.assertEqual(photo_actions(index(*sides).nearby(origin),0),({'left':'1','right':'2'},{}))
 
     def test_recency_is_independent_of_sequence_order_and_source_date(self):
         origin = point(0, timestamp=1_500_000_000_000)
@@ -121,6 +153,64 @@ class Controls(unittest.TestCase):
         self.ui.handle(InputEvent('LEFTMOUSE','PRESS',r.x+5,r.y+5))
         self.ui.set_moves(dict(next='X'),'Sequence')
         self.ui.handle(InputEvent('LEFTMOUSE','RELEASE',r.x+5,r.y+5))
+        self.assertFalse(self.visited)
+
+    def test_turn_buttons_shortcuts_and_in_place_replacement(self):
+        ui = self.ui
+        ui.set_moves(dict(turn_left='A',turn_right='B',turn_around='C',back='D',next='E'),'1 / 2')
+        self.layout(1060,620)
+        for key in ('turn_left','turn_right','turn_around'):
+            r = ui.arrows[key].rect
+            for value in ('PRESS','RELEASE'):
+                ui.handle(InputEvent('LEFTMOUSE',value,r.x+r.width/2,r.y+r.height/2))
+        for key,alt in [('LEFT_ARROW',False), ('RIGHT_ARROW',False), ('DOWN_ARROW',False), ('RIGHT_ARROW',True)]:
+            ui.handle(InputEvent(key,'PRESS',alt=alt))
+        self.assertEqual(self.visited,['A','B','C','A','B','D','E'])
+        ui.set_moves({'left':'F','right':'G'},'',turn_in_place=lambda:self.visited.append('rotate'))
+        self.layout(1060,620)
+        self.assertEqual(set(ui.directions),{'left','right','turn_around'})
+        ui.go('turn_around')
+        self.assertEqual(self.visited[-1],'rotate')
+        self.layout(1060,620,False)
+        ui.go('turn_around')
+        self.assertEqual(len(self.visited),8)
+        self.assertFalse(ui.arrows['turn_around'].visible)
+
+    def test_turn_pad_separation_and_fit(self):
+        ui = self.ui
+        for sides in [('left','right'), ('turn_left','turn_right'), ('turn_left','right')]:
+            actions = ('forward','back','turn_around',*sides)
+            for sign in (-1,1):
+                bearings = {key:i*math.pi/2 + sign*(-1)**i*math.pi/4 for i,key in enumerate(DIRECTIONS)}
+                ui.set_moves({key:key for key in actions},'',bearings=bearings)
+                self.layout(340,300)
+                points = list(ui.directions.values())
+                self.assertEqual(len(points),5)
+                for i,p in enumerate(points):
+                    for q in points[i+1:]:
+                        self.assertGreater(math.dist(p,q),2*RADIUS)
+                for key in actions:
+                    arrow = ui.arrows[key]
+                    r = arrow.rect
+                    self.assertTrue(arrow.visible)
+                    self.assertTrue(ui.root.rect.contains(r.x,r.y))
+                    self.assertTrue(ui.root.rect.contains(r.x+r.width,r.y+r.height))
+                    self.assertFalse(any(r.overlaps(obstacle) for obstacle in ui.obstacles))
+                    self.assertIs(ui.root.hit(r.x+r.width/2,r.y+r.height/2),arrow)
+                self.assertLess(ui.arrows['turn_around'].rect.x,ui.arrows['back'].rect.x)
+
+    def test_isolated_panorama_and_changed_turn_target(self):
+        ui = self.ui
+        ui.set_moves({},'',turn_in_place=lambda:self.visited.append('rotate'))
+        self.layout(610,360)
+        arrow = ui.arrows['turn_around']
+        self.assertTrue(arrow.visible)
+        self.assertEqual(set(ui.directions),{'turn_around'})
+        point = arrow.rect.x+arrow.rect.width/2,arrow.rect.y+arrow.rect.height/2
+        ui.handle(InputEvent('LEFTMOUSE','PRESS',*point))
+        ui.set_moves({'turn_around':'photo'},'')
+        self.layout(610,360)
+        ui.handle(InputEvent('LEFTMOUSE','RELEASE',*point))
         self.assertFalse(self.visited)
 
     def test_lock_tracks_host_and_clears_arrow_hits(self):

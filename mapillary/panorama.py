@@ -104,15 +104,27 @@ class MapillaryViewer(PhotoBrowser):
     def animating(self):
         return self.ready and self.immersive and self.navigation.animating
 
+    def turn_around(self):
+        if not (self.ready and self.immersive and self.mode=='OBJECT') or self.locked:
+            return
+        if self.target is not None:
+            self.cancel_load()
+        self.navigation.turn_around()
+        self.session.request_animation()
+
     def animate(self, seconds):
-        if self.locked:
-            self.navigation.stop_zoom()
+        if self.locked or self.mode != bpy.context.mode:
+            self.navigation.stop_motion()
             return
         if not self.owns_view():
             self.session.request_close('VIEW_CHANGED')
             return
+        yaw = self.yaw
         if self.navigation.advance(seconds):
-            self.apply_view()
+            if self.yaw != yaw:
+                self.update_look()
+            else:
+                self.apply_view()
 
     def prepare_initial_view(self):
         self.snapshot = self.view_state()
@@ -230,7 +242,7 @@ class MapillaryViewer(PhotoBrowser):
     def cancel_gesture(self):
         self.drag = None
         if self.navigation is not None:
-            self.navigation.stop_zoom()
+            self.navigation.stop_motion()
         if self.controls:
             self.controls.router.reset_capture()
 
@@ -291,11 +303,14 @@ class MapillaryViewer(PhotoBrowser):
             self.photo_layout = key
             rv.update()
 
+    def update_look(self):
+        self.look = Matrix(self.navigation.matrix()).to_quaternion()
+        self.apply_view()
+        self.refresh()
+
     def drag_look(self, x, y):
         if self.ready and not self.locked and self.navigation.drag(x, y):
-            self.look = Matrix(self.navigation.matrix()).to_quaternion()
-            self.apply_view()
-            self.refresh()
+            self.update_look()
 
     def handle(self,event):
         self.update_mode()
@@ -347,8 +362,7 @@ class MapillaryViewer(PhotoBrowser):
             if self.controls.covers(event.x,event.y):return HANDLED
             if event.value=='PRESS':
                 # Picking starts against the currently displayed projection.
-                # Stop a zoom tail rather than moving geometry under a click.
-                self.navigation.stop_zoom()
+                self.navigation.stop_motion()
                 # Match Blender's mouse drag threshold in physical pixels,
                 # while the shared input/UI API uses logical coordinates.
                 threshold=bpy.context.preferences.inputs.drag_threshold_mouse/self.session.frame.scale
@@ -357,7 +371,7 @@ class MapillaryViewer(PhotoBrowser):
         # Mesh selection, sculpt/paint strokes, and transforms belong to native
         # tools in non-Object modes. Middle-drag remains fixed-eye panorama look.
         if self.mode!='OBJECT' and event.type=='LEFTMOUSE':
-            if event.value=='PRESS':self.navigation.stop_zoom()
+            if event.value=='PRESS':self.navigation.stop_motion()
             return PASS_THROUGH
         if event.type in {'WHEELUPMOUSE','WHEELDOWNMOUSE','NUMPAD_PLUS','NUMPAD_MINUS'}:
             if self.mode!='OBJECT' and (event.ctrl or event.shift or event.alt): return PASS_THROUGH

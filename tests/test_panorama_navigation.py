@@ -117,5 +117,43 @@ class NavigationTests(unittest.TestCase):
         self.assertFalse(control.advance(1))
         self.assertEqual(control.fov,current)
 
+    def test_half_turn_crosses_heading_wrap_at_fixed_pitch_and_zoom(self):
+        for fps in (15,60,120):
+            control=nav.PanoramaControls((-.1,-1,.3))
+            control.wheel(4)
+            control.advance(.03)
+            yaw,pitch,fov=control.yaw,control.pitch,control.fov
+            control.turn_around()
+            last=yaw
+            total=0.
+            for _ in range(fps):
+                if not control.animating:break
+                control.advance(1/fps)
+                change=math.remainder(control.yaw-last,2*math.pi)
+                self.assertLessEqual(change,0.)
+                total+=change
+                last=control.yaw
+                self.assertEqual((control.pitch,control.fov),(pitch,fov))
+                self.upright(control)
+            self.assertFalse(control.animating)
+            self.assertAlmostEqual(total,-math.pi)
+            control.turn_around()
+            control.advance(1.)
+            self.assertAlmostEqual(control.yaw,yaw)
+
+    def test_half_turn_interrupted_by_lock_drag_or_wheel(self):
+        for action in ('stop','drag','wheel'):
+            control=nav.PanoramaControls()
+            control.turn_around()
+            control.advance(nav.TURN_SECONDS/2)
+            self.assertAlmostEqual(control.yaw,-math.pi/2)
+            if action=='stop':control.stop_motion()
+            if action=='drag':control.drag(1,0)
+            if action=='wheel':control.wheel(1)
+            yaw=control.yaw
+            control.advance(1.)
+            self.assertEqual(control.yaw,yaw)
+            self.assertFalse(control.animating)
+
 
 if __name__=='__main__':unittest.main()

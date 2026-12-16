@@ -146,13 +146,19 @@ the built-in uniform-color shader.
 
 [`browse.BrowseControls`](browse.py) combines an optional ordered strip with
 independent directional links, an opacity slider, attribution and loading
-controls. `set_moves(moves, title, details=None, bearings=None, hints=None)` takes an
+controls. `set_moves(moves, title, details=None, bearings=None, hints=None, *, turn_in_place=None)` takes an
 action-to-destination mapping, a label and optional hover details keyed by
 destination. The strip adapts to the label length. Pass an empty title to
 hide it. Optional `hints` maps `counter` and action names to full tooltip
 text, overriding the generic movement descriptions. Use
 `previous`/`next` for ordered steps and `forward`/`back`/`left`/`right` for
-spatial steps. Omit unavailable actions. The move callback receives the
+spatial steps. For a change of heading, supply `turn_left`, `turn_right`
+or `turn_around` destinations. A curved side arrow occupies the same slot
+as its straight counterpart. Left/Right activate the turn when present.
+The U-turn has its own rear-left slot. For a 360° surface, pass a zero-argument
+`turn_in_place` callback instead of a `turn_around` destination. This control
+is available even when the movement mapping is empty.
+Omit unavailable actions. The move callback receives the
 opaque destination. Pass `None` for the opacity callbacks to omit the slider
 on surfaces that must stay opaque. The component never looks up a Blender object, projects
 a geographic coordinate or downloads an image. The consumer handles source

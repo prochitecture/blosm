@@ -1,12 +1,13 @@
 """Responsive ordered and directional navigation. No provider or RNA dependencies."""
 from math import pi
 
-from .ground import DIRECTIONS, GroundPad, directions
+from .ground import DIRECTIONS, TURNS, GroundPad, directions
 from .ui import Button, Checkbox, Container, HANDLED, PASS_THROUGH, Rect, Router, Slider, Widget
 
 KEYS = {'UP_ARROW':'forward', 'DOWN_ARROW':'back', 'LEFT_ARROW':'left', 'RIGHT_ARROW':'right'}
 ORDERED = {'previous':'left', 'next':'right'}
 HINTS = {'previous':'Previous (Alt + Left)', 'next':'Next (Alt + Right)',
+         'turn_left':'Turn left', 'turn_right':'Turn right', 'turn_around':'Turn around',
          'forward':'Move forward', 'back':'Move back', 'left':'Move left', 'right':'Move right'}
 
 
@@ -28,7 +29,7 @@ class GroundArrow(Button):
         return self.pad is not None and self.pad.contains(self.direction, x, y)
 
     def draw(self, painter, router):
-        painter.ground_arrow(self.pad, self.direction, self in (router.hover, router.capture))
+        painter.ground_arrow(self.pad, self.direction, self in (router.hover, router.capture), self.key)
 
 
 class BrowseControls:
@@ -50,7 +51,7 @@ class BrowseControls:
                                    corners=(1,0,0,1) if key=='previous' else (0,1,1,0))
                        for key, direction in ORDERED.items()}
         self.arrows.update({key: GroundArrow(key, '', lambda k=key: self.go(k))
-                            for key in DIRECTIONS})
+                            for key in DIRECTIONS + TURNS})
         self.counter = Widget('counter')
         self.root = Container('viewer', [self.close, self.counter, self.slider, self.credit, self.retry,
                                         self.cancel, *self.arrows.values()])
@@ -58,6 +59,7 @@ class BrowseControls:
             self.root.children.append(self.lock)
         self.router = Router(self.root)
         self.moves = {}
+        self.turn_in_place = None
         self.directions = {}
         self.image = self.pad = None
         self.details = {}
@@ -67,18 +69,28 @@ class BrowseControls:
         self.order = self.toolbar = self.message = self.source_box = Rect(0,0,0,0)
 
     def go(self, key):
-        if self.enabled and key in self.moves:
+        if not self.enabled:
+            return
+        if key == 'turn_around' and self.turn_in_place:
+            self.turn_in_place()
+        elif key in self.moves:
             self.move(self.moves[key])
 
-    def set_moves(self, moves, title, details=None, bearings=None, hints=None):
+    def set_moves(self, moves, title, details=None, bearings=None, hints=None, *, turn_in_place=None):
         held = self.router.capture
         if held and held.key in self.arrows and moves.get(held.key) != self.moves.get(held.key):
             self.router.reset_capture()
         self.moves, self.title = moves, title
+        self.turn_in_place = turn_in_place
         self.details = details or {}
-        self.hints = hints or {}
-        self.directions = directions({key:(bearings or {}).get(key, i*pi/2)
-                                      for i,key in enumerate(DIRECTIONS) if key in moves})
+        self.hints = dict(hints or {})
+        angles = {key:(bearings or {}).get(key, i*pi/2)
+                  for i,key in enumerate(DIRECTIONS) if key in moves}
+        turns = set(TURNS).intersection(moves)
+        if turn_in_place:
+            turns.add('turn_around')
+            self.hints['turn_around'] = 'Turn around  ·  180° in place'
+        self.directions = directions(angles, turns)
 
     def layout(self, available, *, ready, enabled, credit, caption, status,
                pending, failed, image=None):
@@ -161,10 +173,11 @@ class BrowseControls:
         if image == self.image:
             return
         self.image = image
-        self.pad = GroundPad.fit(image, self.root.rect, self.ground_top, self.obstacles)
-        for key in DIRECTIONS:
+        self.pad = GroundPad.fit(image, self.root.rect, self.ground_top, self.obstacles,
+                                 around='turn_around' in self.directions)
+        for key in DIRECTIONS + TURNS:
             arrow = self.arrows[key]
-            arrow.visible = self.enabled and self.pad is not None and key in self.moves
+            arrow.visible = self.enabled and self.pad is not None and key in self.directions
             arrow.pad = self.pad if arrow.visible else None
             if arrow.visible:
                 arrow.direction = self.directions[key]
@@ -186,6 +199,8 @@ class BrowseControls:
             key = KEYS[event.type]
             if event.alt:
                 key = 'next' if key in ('forward','right') else 'previous'
+            elif 'turn_'+key in self.moves:
+                key = 'turn_'+key
             if event.value == 'PRESS':
                 self.go(key)
             return HANDLED

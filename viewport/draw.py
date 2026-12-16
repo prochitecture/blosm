@@ -114,8 +114,11 @@ def icon_shader():
     return gpu.shader.create_from_info(info)
 
 
+_TURN_SYMBOLS = {'turn_left':-1, 'turn_right':1, 'turn_around':2}
+
+
 def ground_arrow_shader():
-    """Project a unit disc and its chevron onto a small virtual ground plane."""
+    """Project a disc and its straight or curved arrow onto the ground plane."""
     info = gpu.types.GPUShaderCreateInfo()
     info.vertex_in(0, 'VEC2', 'pos')
     info.push_constant('VEC2', 'region_size')
@@ -123,6 +126,7 @@ def ground_arrow_shader():
     info.push_constant('VEC4', 'step_data')
     info.push_constant('VEC4', 'clip_rect')
     info.push_constant('FLOAT', 'highlight')
+    info.push_constant('INT', 'turn')
     interface = gpu.types.GPUStageInterfaceInfo('blosm_ground_arrow')
     interface.smooth('VEC2', 'local_pos')
     info.vertex_out(interface)
@@ -136,7 +140,31 @@ def ground_arrow_shader():
         gl_Position = vec4(2.0 * screen / region_size - vec2(w), 0.0, w);
     }''')
     info.fragment_source('''
-    float chevron(vec2 p) {
+    float lineDistance(vec2 p, vec2 a, vec2 b) {
+        vec2 v = b - a;
+        return length(p - a - v * clamp(dot(p - a, v) / dot(v, v), 0.0, 1.0));
+    }
+    float arrowDistance(vec2 p) {
+        if (turn == 2) {
+            // Two stems joined by an upper semicircle. The head points back.
+            vec2 q = vec2(abs(p.x), p.y - 0.15);
+            float arc = abs(length(q) - 0.42);
+            float stems = lineDistance(q, vec2(0.42,-0.65), vec2(0.42,0.0));
+            float head = lineDistance(vec2(abs(p.x + 0.42),p.y),
+                                      vec2(0.0,-0.55), vec2(0.33,-0.17));
+            return min(head, q.y > 0.0 ? arc : stems) - 0.098;
+        }
+        if (turn != 0) {
+            // Mirror one rounded quarter turn for the opposite side.
+            p.x *= -float(turn);
+            vec2 q = p - vec2(-0.10,-0.14);
+            float stem = lineDistance(p, vec2(0.33,-0.61), vec2(0.33,-0.14));
+            float shaft = lineDistance(p, vec2(-0.10,0.29), vec2(-0.66,0.29));
+            float bend = q.x > 0.0 && q.y > 0.0 ? abs(length(q) - 0.43) : min(stem,shaft);
+            float head = lineDistance(vec2(p.x,abs(p.y - 0.29)),
+                                      vec2(-0.66,0.0), vec2(-0.28,0.39));
+            return min(bend,head) - 0.105;
+        }
         vec2 dir = step_data.xy;
         vec2 q = vec2(abs(dot(p, vec2(dir.y, -dir.x))), dot(p, dir) - 0.31);
         vec2 arm = vec2(0.65, -0.60);
@@ -145,11 +173,11 @@ def ground_arrow_shader():
     void main() {
         if (any(lessThan(gl_FragCoord.xy, clip_rect.xy)) ||
             any(greaterThanEqual(gl_FragCoord.xy, clip_rect.zw))) discard;
-        float d = chevron(local_pos);
+        float d = arrowDistance(local_pos);
         float aa = max(0.001, 0.6 * fwidth(d));
         float white = 1.0 - smoothstep(-aa, aa, d);
         float shadow = 0.85 * (1.0 - smoothstep(-0.06, 0.15,
-                                            chevron(local_pos + vec2(0.0, 0.105))));
+                                            arrowDistance(local_pos + vec2(0.0, 0.105))));
         float radius = length(local_pos);
         float halo = highlight * (1.0 - smoothstep(1.0-fwidth(radius), 1.0, radius));
         // Composite the three layers locally, then supply straight alpha.
@@ -317,7 +345,7 @@ class Painter:
         if self.ground_shader is None:
             self.ground_shader = ground_arrow_shader()
 
-    def ground_arrow(self, pad, direction, active):
+    def ground_arrow(self, pad, direction, active, action=None):
         shader = self.ground_shader
         region = self.frame.region
         shader.bind()
@@ -326,6 +354,7 @@ class Painter:
         shader.uniform_float('step_data', (*direction, RADIUS, DEPTH))
         shader.uniform_float('clip_rect', self.pixel_clip())
         shader.uniform_float('highlight', .43 if active else 0.)
+        shader.uniform_int('turn', _TURN_SYMBOLS.get(action, 0))
         self.batch.draw(shader)
 
     def label(self, rect, value, *, color=None, icon=None, small=False, center=True):

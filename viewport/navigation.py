@@ -13,6 +13,7 @@ MAX_HORIZONTAL_FOV = math.radians(120.)
 ZOOM_TIME_CONSTANT = .09
 ZOOM_EPSILON = math.radians(.01)
 WHEEL_STEP = (MAX_FOV-MIN_FOV)*.05
+TURN_SECONDS = .55
 
 
 def clamp(value, low, high):
@@ -34,6 +35,8 @@ class PanoramaControls:
         self.pitch = clamp(math.asin(clamp(z/length, -1., 1.)), -PITCH_LIMIT, PITCH_LIMIT)
         self.width = self.height = 1.
         self.fov = self.target_fov = math.radians(60.)
+        self.turn_start = None
+        self.turn_elapsed = 0.
 
     @property
     def maximum_fov(self):
@@ -48,7 +51,7 @@ class PanoramaControls:
 
     @property
     def animating(self):
-        return self.fov != self.target_fov
+        return self.turn_start is not None or self.fov != self.target_fov
 
     def resize(self, width, height):
         self.width, self.height = max(1., float(width)), max(1., float(height))
@@ -56,6 +59,7 @@ class PanoramaControls:
         self.target_fov = clamp(self.target_fov, self.minimum_fov, self.maximum_fov)
 
     def drag(self, dx, dy):
+        self.turn_start = None
         previous = (self.yaw, self.pitch)
         hfov = 2*math.atan(math.tan(self.fov/2)*self.width/self.height)
         # Grab the image: dragging right looks left; dragging up looks down.
@@ -66,12 +70,29 @@ class PanoramaControls:
 
     def wheel(self, steps):
         """Positive steps zoom in. Change the target without a lens jump."""
+        self.turn_start = None
         self.target_fov = clamp(self.target_fov-steps*WHEEL_STEP, self.minimum_fov, self.maximum_fov)
+
+    def turn_around(self):
+        """Rotate left from the displayed bearing while preserving pitch and FOV."""
+        if self.turn_start is None:
+            self.stop_zoom()
+            self.turn_start = self.yaw
+            self.turn_elapsed = 0.
 
     def advance(self, seconds):
         """Time-based, monotone easing; independent of mouse/event/frame rate."""
         if not self.animating or seconds <= 0:
             return False
+        if self.turn_start is not None:
+            self.turn_elapsed += seconds
+            t = min(1., self.turn_elapsed/TURN_SECONDS)
+            # Ease in and out along one continuous arc, even across +/- pi.
+            angle = self.turn_start - math.pi*t*t*(3-2*t)
+            self.yaw = (angle+math.pi) % (2*math.pi)-math.pi
+            if t == 1.:
+                self.turn_start = None
+            return True
         self.fov += (self.target_fov-self.fov)*(-math.expm1(-seconds/ZOOM_TIME_CONSTANT))
         if abs(self.target_fov-self.fov) <= ZOOM_EPSILON:
             self.fov = self.target_fov
@@ -79,6 +100,10 @@ class PanoramaControls:
 
     def stop_zoom(self):
         self.target_fov = self.fov
+
+    def stop_motion(self):
+        self.stop_zoom()
+        self.turn_start = None
 
     def matrix(self):
         """Camera-to-world rotation: columns are right, up, and backward.

@@ -75,7 +75,8 @@ class PhotoBrowser(Surface):
             return
         if self.ready:
             cursor = self.image_ticket.key if self.target is not None and not self.failed else None
-            self.controls.set_moves(*self.cameras.choices(self.obj, self.yaw, cursor))
+            self.controls.set_moves(*self.cameras.choices(self.obj, self.yaw, cursor),
+                                    turn_in_place=self.turn_around if self.immersive else None)
         if self.session.frame:
             self.layout(self.session.frame)
         self.session.invalidate()
@@ -117,6 +118,8 @@ class PhotoBrowser(Surface):
             return
         if self.image_ticket and not self.failed and self.image_ticket.key == key:
             return  # repeated spatial input while the same image is in flight
+        if self.immersive:
+            self.cancel_gesture()
         if key == self.identity:
             self.cancel_load()
             return

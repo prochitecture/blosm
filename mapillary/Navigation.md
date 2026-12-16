@@ -41,6 +41,32 @@ dependency on the optional building analysis package.
   graph. They assume Blosm's metre coordinates and do not infer street
   connectivity, avoid walls or distinguish stacked road levels.
 
+## Turning
+
+For flat photos, `spatial_turns` uses each candidate's viewing heading.
+Clockwise heading differences of −90°, +90° and 180° correspond to left,
+right and around. A candidate must be a non-panoramic capture within 15 m
+horizontally and within 40° of the requested heading. The thresholds follow
+[MapillaryJS turn settings](https://github.com/mapillary/mapillary-js/blob/main/src/graph/edge/EdgeCalculatorSettings.ts).
+The shared grid includes distinct cameras at the same position. The 0.5 m
+minimum applies only to steps. Both searches use the same visible, filtered
+index and revalidate the destination before loading and displaying it.
+
+The turn score is distance in metres plus `24 × (1 − cos(heading error))`.
+The same bounded age penalty as for steps applies to comparable turn candidates.
+The offset of the camera to one side of the street does not determine its turn
+direction. `photo_actions` reserves each winning destination for its curved arrow
+and chooses straight steps from the remaining cameras. Each side independently
+falls back to a sideways step when that turn is unavailable. Sequence choices
+are independent of both searches.
+
+For panoramas, keep all four movement sectors. The U-turn uses
+[PanoramaControls](../viewport/navigation.py) to ease the yaw through 180°
+over 0.55 s on the existing animation timer. The eye, pitch, field of view and
+capture pose stay fixed. The animation updates movement arrows as the bearing
+changes. Turning in place cancels any pending replacement. A new camera step,
+drag, wheel gesture, mode change or view lock interrupts the animation.
+
 ## Display and lifecycle
 
 [PhotoBrowser](viewer.py) owns the navigation index, controls, displayed
@@ -53,7 +79,8 @@ for the separate Google Street View scope.
 
 For each spatial step, send the bearing from the displayed camera to the
 chosen destination relative to the current view. [GroundPad](../viewport/ground.py)
-places the targets one unit from a common centre on a virtual horizontal plane.
+places the four cardinal targets one unit from a common centre on a virtual
+horizontal plane. The U-turn occupies a separate rear-left position.
 Two targets near a sector boundary may be spread apart to keep both clickable.
 This only adjusts the display. The choices, distances, sequence and shortcuts
 are unchanged. The plane is a viewport overlay with no terrain sampling, scene
@@ -87,11 +114,15 @@ camera changes. Undo, file load and add-on shutdown close the session.
   ties, missing data, grid boundaries, direction, mixed camera ranking, input
   and changing destinations during a mouse press. The projection checks cover
   oblique bearings, collisions, clipping and clicks at the edge of a disc.
+  The turn cases cover co-located cameras, heading wraparound, recency,
+  lateral fallback and a panorama with no neighbors. [Panorama tests](../tests/test_panorama_navigation.py)
+  cover the animated half-turn, interruptions and frame rate independence.
 * [Native UI test](../tests/check_camera_navigation.py): use an isolated
   Blender process with `--factory-startup --disable-autoexec --offline-mode
   --enable-event-simulate` and pass `--artifacts <directory>` after `--`.
-  It uses packed photos and delayed in-memory HTTP fixtures. Add
-  `--count 10000` for the scale case. Alternatively use `--scene` for the
+  It uses packed photos and delayed in-memory HTTP fixtures. It also checks
+  the GPU pixels for all three curved arrows and tests filtering and locking.
+  Add `--count 10000` for the scale case. Alternatively use `--scene` for the
   Berlin visibility fixture and `--previews` for the local optics benchmark
   JPG directory. For a cached panorama, pair `--scene` from the live camera
   test with `--panorama` pointing to the live photo fixture containing
