@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 import zlib
 
 import bpy
+import gpu
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT.parent))
@@ -52,7 +53,7 @@ region = next(r for r in area.regions if r.type=='WINDOW')
 space = area.spaces.active
 scene = window.scene
 layer = window.view_layer
-report = dict(blender=bpy.app.version_string,checks=[])
+report = dict(blender=bpy.app.version_string,backend=gpu.platform.backend_type_get(),checks=[])
 checks = report['checks']
 transports = []
 start = time.monotonic()
@@ -123,7 +124,8 @@ def camera(i,x,y,pano=False,sequence='route',packed=True,heading=0):
             sequence_id=sequence,captured_at=str(1700000000000+1000*i)).items():
         obj['mapillary_'+name] = value
     if packed:
-        photo.load_photo(png((67,150,185) if pano else (151,63,61)),key(i),'Navigation test')
+        size = (4096,2048) if args.count and i in (1,2) else (320,160)
+        photo.load_photo(png((67,150,185) if pano else (151,63,61),*size),key(i),'Navigation test')
     return obj
 
 
@@ -327,6 +329,121 @@ def check_turn_pixels(s):
         surface.free()
 
 
+def sample_move(s, fraction):
+    """Freeze the real timer at a reproducible point, including on slow GPUs."""
+    move = s.motion
+    move.clock = lambda:move.started+move.duration*fraction
+    s.animate(0.)
+
+
+def check_blend_pixels(s):
+    frame = s.session.frame
+    surface = gpu.types.GPUOffScreen(region.width, region.height, format='RGBA16F')
+    original = gpu.state.viewport_get()
+    try:
+        with surface.bind():
+            gpu.state.viewport_set(0,0,region.width,region.height)
+            buffer = gpu.state.active_framebuffer_get()
+            with s.session.painter.state(frame) as painter:
+                gpu.state.blend_set('NONE')
+                for t in (0., .5, .99):
+                    sample_move(s,t)
+                    s.blend.draw(painter,s.motion,.37)
+                    pixel = buffer.read_color(region.width//2,region.height//2,1,1,4,0,'FLOAT')
+                    pixel.dimensions = 4
+                    weight = t*t*(3-2*t)
+                    flat = [((a/255+.055)/1.055)**2.4 for a in (151,63,61)]
+                    expected = [a+(b/255-a)*weight for a,b in zip(flat,(67,150,185))]
+                    check(f'photo/panorama blend and constant opacity at {t}',
+                          math.dist(tuple(pixel),(*expected,.37))<.015)
+    finally:
+        gpu.state.viewport_set(*original)
+        surface.free()
+
+
+def check_moves(s, a, b, d, e):
+    rv = space.region_3d
+    initial = (a.matrix_world.copy(), b.matrix_world.copy(), a.data.lens, b.data.lens,
+               scene.render.resolution_x, scene.render.resolution_y, space.lens)
+    s.move(key(1))
+    check('prepared move retains source and both images until handoff',
+          s.motion and s.obj==scene.camera==a and s.motion.target.obj==b and not transports)
+    check_blend_pixels(s)
+    sample_move(s,.5)
+    check('halfway through mixed step the real eye is midway between cameras',
+          (rv.view_matrix.inverted().translation-a.location.lerp(b.location,.5)).length<.001
+          and rv.view_perspective=='PERSP' and scene.camera==a)
+    check('camera poses and render settings unchanged during move',
+          initial[:-1]==(a.matrix_world,b.matrix_world,a.data.lens,b.data.lens,
+                         scene.render.resolution_x,scene.render.resolution_y))
+    check('moving view blocks native picking and zoom',all(
+          s.handle(InputEvent(k,'PRESS',145,175))==HANDLED for k in ('LEFTMOUSE','WHEELUPMOUSE')))
+    space.lock_camera = True
+    yield from wait_for(lambda:not s.animating)
+    check('locking mid-move returns to the original photo without moving its camera',
+          scene.camera==s.obj==a and not s.target and not b.hide_get()
+          and rv.view_perspective=='CAMERA' and space.lens==initial[-1] and fitted(s))
+    s.set_locked(False)
+    # Simulate a failure after the native action has already changed camera,
+    # render size, active object, selection and the target's background slot.
+    from unittest.mock import patch
+    original = photo.show_photo
+    def failed_handoff(*args):
+        original(*args)
+        raise RuntimeError('Failed camera handoff')
+    with patch.object(photo,'show_photo',failed_handoff):
+        s.move(key(3))
+        sample_move(s,1.1)
+    check('failed endpoint commit rolls back the native scene and keeps retry',
+          s.failed and s.controls.retry.visible and s.obj==scene.camera==a and not d.select_get()
+          and photo.photo_background(d) is None and rv.view_perspective=='CAMERA'
+          and (scene.render.resolution_x,scene.render.resolution_y,space.lens)==initial[-3:])
+    s.cancel_load()
+    s.move(key(3))
+    motion = s.motion
+    sample_move(s,.5)
+    space.show_region_ui = True
+    yield from wait_for(lambda:s.session.frame.available.width<s.session.frame.region.width-50)
+    check('resize preserves move and both endpoints',s.motion is motion and abs(motion.weight-.5)<1e-5)
+    s.move(key(1))
+    s.move(key(4))
+    check('only the latest request follows the active move',
+          s.motion is motion and motion.follow_up==key(4) and not transports)
+    sample_move(s,1.1)
+    check('queued step skips intermediate portrait scene and undo edits',
+          s.motion and s.motion.source.obj==s.obj==d and s.motion.target.obj==e and scene.camera==a
+          and photo.photo_background(d) is None and not transports)
+    yield from wait_for(lambda:s.obj==e)
+    check('queued step settles on final native camera',
+          not s.preview and s.obj==scene.camera==e and fitted(s) and space.lens==initial[-1])
+    space.show_region_ui = False
+    yield from wait_for(lambda:s.session.frame.available.width>s.session.frame.region.width-2)
+    s.move(key(0))
+    sample_move(s,.4)
+    a.hide_set(True)
+    yield from wait_for(lambda:not s.motion)
+    check('hidden animated destination leaves current view intact',
+          s.obj==scene.camera==e and rv.view_perspective=='CAMERA' and not s.target)
+    a.hide_set(False)
+    s.cameras.invalidate()
+    yield from wait_for(lambda:not s.preparing and key(0) in s.cameras.objects)
+    s.move(key(0))
+    yield from wait_for(lambda:s.obj==a)
+    temporary = camera(17,2,2,heading=179)
+    temporary.rotation_euler.rotate_axis('Z',.25)
+    layer.update()
+    s.cameras.invalidate()
+    yield from wait_for(lambda:key(17) in s.cameras.objects)
+    s.move(key(17))
+    sample_move(s,.5)
+    check('near-opposite headings with roll keep a normalized view rotation',
+          abs(space.region_3d.view_rotation.magnitude-1)<1e-5 and s.motion.angle>3.)
+    bpy.data.objects.remove(temporary,do_unlink=True)
+    yield from wait_for(lambda:s.motion is None)
+    check('deleting a moving target keeps the last committed photo',
+          s.obj==scene.camera==a and s.target is None and rv.view_perspective=='CAMERA')
+
+
 def check_photo_turns(s):
     ui = s.controls
     origin = s.obj
@@ -365,7 +482,7 @@ def check_photo_turns(s):
         yield from wait_for(lambda:s.obj==target)
         check(action+' displays its cached photo',scene.camera==target and s.image['mapillary_image_id']==s.identity)
         s.move(key(0))
-        yield
+        yield from wait_for(lambda:s.obj==origin)
     for obj in (left,right,around,back):
         obj.hide_set(True)
     yield from wait_for(lambda:'turn_around' not in ui.moves)
@@ -415,6 +532,7 @@ def check_panorama_turn(s):
 def check_berlin_turn(s):
     # Both sides of the street are already packed in the Berlin fixture.
     s.move('765397781007016')
+    yield from wait_for(lambda:s.identity=='765397781007016')
     ui = s.controls
     check('Berlin turn finds a nearby reverse-facing photo',ui.moves.get('turn_around')=='1231029567855093')
     yield
@@ -423,7 +541,14 @@ def check_berlin_turn(s):
     yield from wait_for(lambda:ui.router.hover is arrow)
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'berlin_turn.png'))
-    click(arrow)
+    ui.go('turn_around')
+    sample_move(s,.5)
+    check('real U-turn interpolates the eye and the bearing',s.motion and s.motion.angle>2.4
+          and s.status.startswith('Turn around') and s.identity=='765397781007016')
+    yield
+    yield
+    bpy.ops.screen.screenshot(filepath=str(folder/'berlin_turn_mid.png'))
+    sample_move(s,1.1)
     yield from wait_for(lambda:s.identity=='1231029567855093')
     check('Berlin U-turn displays the destination without a request',
           scene.camera==s.obj and s.image['mapillary_image_id']==s.identity and not transports)
@@ -498,6 +623,7 @@ def scenario():
             s.set_opacity(1.)
             yield from check_berlin_turn(s)
             s.move(source)
+            yield from wait_for(lambda:s.identity==source)
             yield
             for dest in (previous, right):
                 if photo.cached_image(dest) is None:
@@ -541,15 +667,33 @@ def scenario():
             yield
             bpy.ops.screen.screenshot(filepath=str(folder/'previous_hint.png'))
             framing = relative_framing(s)
-            click(s.controls.arrows['previous'])
+            s.controls.go('previous')
+            for t in (0., .3, .5, .7, .999):
+                sample_move(s,t)
+                yield
+                yield
+                bpy.ops.screen.screenshot(filepath=str(folder/f'berlin_step_{round(100*t):03d}.png'))
+            check('real move keeps native source camera until the very end',
+                  scene.camera==s.obj and s.identity==source and not transports)
+            sample_move(s,1.1)
             yield from wait_for(lambda:s.identity==previous)
             check('real Berlin sequence loads a different packed photo',
                   scene.camera==s.obj and s.image['mapillary_image_id']==previous and not transports)
             yield
             bpy.ops.screen.screenshot(filepath=str(folder/'berlin_previous.png'))
+            samples = []
+            advance = s.advance_move
+            def measure():
+                samples.append(time.monotonic())
+                advance()
+            s.advance_move = measure
             s.controls.go('next')
+            yield from wait_for(lambda:s.identity==source)
+            s.advance_move = advance
+            report.update(move_ticks=len(samples), move_seconds=samples[-1]-samples[0])
             check('real return preserves framing',s.identity==source and math.dist(framing,relative_framing(s))<1e-5)
             s.controls.go('right')
+            yield from wait_for(lambda:s.identity==right)
             check('real Berlin spatial step',s.identity==right and s.ready and not transports)
             check('single-image sequence hides the strip',not s.controls.order.width)
             original_x = close.rect.x
@@ -709,6 +853,7 @@ def scenario():
     bpy.ops.screen.screenshot(filepath=str(folder/'ordinary.png'))
     yield from check_camera_lock(s)
     if not args.count:
+        yield from check_moves(s,a,b,d,e)
         yield from check_photo_turns(s)
     click(ui.arrows['next'])
     yield from wait_for(lambda:s.obj==b)
@@ -741,9 +886,33 @@ def scenario():
     check('look sensitivity after a move uses logical pixels',
           (s.navigation.width,s.navigation.height)==(s.session.frame.region.width,s.session.frame.region.height))
     check('eye moves to the requested panorama',(space.region_3d.view_matrix.inverted().translation-c.location).length<1e-4)
+    s.move(key(1))
+    sample_move(s,.5)
+    check('moving between panoramas preserves heading, pitch, field of view and source visibility',
+          (space.region_3d.view_matrix.inverted().translation-c.location.lerp(b.location,.5)).length<.001
+          and abs(s.look.dot(space.region_3d.view_rotation))>.99999 and c.hide_get() and not b.hide_get()
+          and abs(s.fov-2*math.atan(1./space.region_3d.window_matrix[1][1]))<.001)
+    s.cancel_load()
+    check('cancel while moving restores panorama at original eye',
+          s.obj==c and c.hide_get() and (space.region_3d.view_matrix.inverted().translation-c.location).length<.001)
+    if args.count:
+        import gc
+        import weakref
+        check('two maximum-size packed panoramas',tuple(s.image.size)==(4096,2048)
+              and tuple(photo.cached_image(key(1)).size)==(4096,2048))
+        total = len(bpy.data.images)
+        refs = []
+        for i in (1,2,1,2):
+            s.move(key(i))
+            refs.extend((weakref.ref(s.motion), weakref.ref(s.motion.source.ref)))
+            yield from wait_for(lambda:s.identity==key(i))
+        gc.collect()
+        check('repeated large steps release previous texture references',
+              len(bpy.data.images)==total and all(ref() is None for ref in refs) and not transports)
     space.show_region_ui = True
     yield from wait_for(lambda:s.session.frame.available.width < s.session.frame.region.width-50)
     s.handle(InputEvent('RIGHT_ARROW','PRESS',alt=True))
+    yield from wait_for(lambda:s.obj==d)
     check('panorama to ordinary restores visibility and native camera state',
           s.obj==scene.camera==d and layer.objects.active==d and not c.hide_get()
           and not s.immersive and not visibility._leases and space.region_3d.view_perspective=='CAMERA')
@@ -752,6 +921,7 @@ def scenario():
     zoom_and_pan()
     portrait_framing = relative_framing(s)
     s.move(key(0))
+    yield from wait_for(lambda:s.obj==a)
     check('portrait to wide photo preserves relative framing',
           math.dist(portrait_framing,relative_framing(s))<1e-5)
     space.show_region_ui = False
@@ -762,6 +932,7 @@ def scenario():
     yield from wait_for(lambda:s.obj==e)
     check('spatial move crosses sequences',ui.title=='1 / 2' and scene.camera==e)
     s.move(key(0))
+    yield from wait_for(lambda:s.obj==a)
     check('already packed images never start downloads',not transports)
 
     settings = layer.blosm_mapillary_filters
@@ -777,6 +948,7 @@ def scenario():
     check('newly hidden targets rejected even before the next refresh',s.obj==a)
     yield from wait_for(lambda:'right' not in ui.moves)
     s.move(key(3))
+    yield from wait_for(lambda:s.obj==d)
     s.handle(InputEvent('UP_ARROW','PRESS',alt=True))
     yield from wait_for(lambda:transports[-1].waiting)
     old = transports[-1]
@@ -788,6 +960,8 @@ def scenario():
     check('rapid next cancels obsolete request and skips to the next destination',
           old.closed and len(transports)==2 and transports[-1].identity==key(7))
     transports[-1].release = True
+    yield from wait_for(lambda:s.motion or s.failed)
+    check('delayed download enters the same animation path',s.motion and s.obj==scene.camera==d)
     yield from wait_for(lambda:s.obj==h or s.failed)
     check('newest download wins and switches to panorama',s.obj==h and h.hide_get()
           and not photo.cached_image(key(6)) and s.immersive and not s.failed)
@@ -829,6 +1003,7 @@ def scenario():
     yield from wait_for(lambda:s.target is None)
     check('deletion while loading keeps the displayed camera',s.obj==scene.camera==g and transports[-1].closed)
     s.controls.go('previous')
+    yield from wait_for(lambda:s.obj==d)
     check('cached ordinary step after deletion',s.obj==d)
     space.lock_camera = True
     bpy.ops.ed.undo()
@@ -854,6 +1029,7 @@ def scenario():
     check('prelocked panorama opens with controls locked',s.ready and s.locked and not s.controls.enabled)
     space.lock_camera = False
     s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
+    yield from wait_for(lambda:s.identity==key(0))
     check('direct panorama entry can step back into a native camera',
           s.obj==window.scene.camera and s.identity==key(0) and not current.hide_get())
     space.region_3d.view_perspective = 'PERSP'
@@ -877,9 +1053,16 @@ def scenario():
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'after_exit.png'))
     s = open_flat(window.scene.camera)
+    yield from wait_for(lambda:s.cameras.index is not None)
+    s.move(key(1))
+    sample_move(s,.45)
+    state = s.view_state()
     window.event_simulate(type='ESC',value='PRESS')
     window.event_simulate(type='ESC',value='RELEASE')
     yield from wait_for(lambda:viewport.current() is None)
+    check('Escape keeps intermediate eye without committing target',
+          s.view_state()==state and not s.motion and not s.blend
+          and window.scene.camera.get('mapillary_image_id')==key(0) and not current.hide_get())
     yield from wait_for(lambda:space.show_region_toolbar)
     check('Escape restores the same viewport controls',view_controls(space)==prior)
 

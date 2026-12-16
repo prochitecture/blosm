@@ -1,12 +1,13 @@
 # Shared Blosm viewport framework proposal
 
 Status: foundation and panorama viewer implemented, 13 November 2026.
-Stage 1 [Mapillary camera navigation](../mapillary/Navigation.md) adds
+Stage 1 [Mapillary camera navigation](../mapillary/Navigation.md) added
 ordinary photos, panoramas and immediate steps between them, 11 December 2026.
+The [first animated version](../mapillary/Navigation.md#animated-steps)
+added eased travel and two-image blending on 16 December 2026.
 See the [version 1 API and handoff](../viewport/README.md) for actual signatures,
-supported behavior and limits. This document remains the broader design: map
-selection, feeds, coordinated service admission and smooth transitions are future
-work. In particular, transitions are explicitly excluded from the current task.
+supported behavior and limits. Map selection, feeds, coordinated service
+admission and depth-aware transitions remain future work.
 
 This document is the design and handoff reference for two work streams:
 
@@ -708,8 +709,10 @@ They are not an implicit part of the first GPU viewer.
 
 ### 9.3 Smooth transitions between panoramas and ordinary photos
 
-Smooth navigation is a planned extension for both panorama-to-panorama and
-ordinary-photo-to-ordinary-photo viewing. Build the transition service in the
+The first iteration covers both same-type and mixed steps, using
+[on-demand loading](../mapillary/viewer.py) and the [shared transition
+clock](../viewport/transition.py). The design below also covers future work.
+Keep the transition service in the
 shared viewport package so timing, easing, loading coordination and animation
 lifecycle are reusable. Mapillary supplies capture poses and image projections;
 the shared service must not depend on Mapillary IDs, geographic coordinates or

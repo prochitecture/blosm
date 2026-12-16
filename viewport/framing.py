@@ -16,16 +16,8 @@ class CameraFraming:
         self.center = (.5, .5)
         self.applied = None
 
-    def apply(self, view, frame, border):
-        """Reframe on layout or image changes, leaving native interaction alone.
-
-        Measure border with the new projection and the current camera view
-        settings. The previous frame is needed to interpret any manual edits.
-        """
-        region, area = frame.region, frame.available
-        if min(area.width, area.height) <= 2 or min(border.width, border.height) <= 0:
-            return False
-
+    def remember(self, view):
+        """Include manual edits before leaving native camera view."""
         zoom, offset = view.view_camera_zoom, tuple(view.view_camera_offset)
         factor = _factor(zoom)
         if self.applied is not None and (zoom, offset) != self.applied:
@@ -36,6 +28,23 @@ class CameraFraming:
                 self.zoom = factor / self.fit
             self.center = (((.5 - offset[0]*factor)*old.width - usable.x) / usable.width,
                            ((.5 - offset[1]*factor)*old.height - usable.y) / usable.height)
+            self.applied = zoom, offset
+
+    def preview(self, frame, size):
+        """Return frame center and width for a photo before activating it."""
+        area = frame.available
+        width, height = size
+        fit = min(max(1., area.width-2), max(1., area.height-2)*width/height)
+        return (area.x + self.center[0]*area.width,
+                area.y + self.center[1]*area.height, fit*self.zoom)
+
+    def apply(self, view, frame, border):
+        """Reframe on layout or image changes, leaving native interaction alone."""
+        region, area = frame.region, frame.available
+        if min(area.width, area.height) <= 2 or min(border.width, border.height) <= 0:
+            return False
+        self.remember(view)
+        factor = _factor(view.view_camera_zoom)
 
         # Leave one logical pixel for the camera outline on each side.
         self.fit = factor * min((area.width-2)/border.width, (area.height-2)/border.height)

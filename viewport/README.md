@@ -1,8 +1,8 @@
 # Native viewport API, version 1
 
-The shared session, drawing and controls are implemented. The first production
-consumer is [Mapillary panoramas](../mapillary/panorama.py). Map selection, feeds,
-transition animation and cross-service download admission remain separate work.
+The shared session, drawing, controls and transitions are implemented. The first
+production consumer is the [Mapillary viewer](../mapillary/panorama.py). Map
+selection, feeds and cross-service download admission remain separate work.
 See the [framework proposal](../docs/VIEWPORT_FRAMEWORK_PROPOSAL.md) for that plan.
 
 ## Entry points and ownership
@@ -321,8 +321,26 @@ Supported: spherical/equirectangular metadata with a full 2:1 source (or an
 upright portrait equivalent), EXIF 1/3/6/8, and heading-only EXIF-1 poses marked
 approximate by the importer. Mirrored EXIF, oriented images without computed
 rotation, mismatched image dimensions, local view, locked views and quad view
-are rejected clearly. Higher-resolution images, fisheye correction and
-smooth transitions are subsequent work.
+are rejected clearly. Higher-resolution images and fisheye correction are
+subsequent work.
+
+## Timed transitions
+
+Create a [Transition](transition.py) once both endpoints are usable. Set the
+surface's `animating` flag and call `session.request_animation()` once. In
+`animate`, call `transition.advance()` and interpolate with `weight`. The
+weight is smoothstep of elapsed monotonic time over the duration in seconds.
+`advance()` returns true at completion, including for zero duration. Reuse
+the current weight on layout changes. The surface owns the endpoint resources,
+validates its ticket before publication and drops the transition on teardown.
+
+For navigation, give the target a `key`. Calling `transition.request(key)`
+replaces a single deferred key in `follow_up`. Requesting the moving target
+again clears it. Resolve the deferred key after handoff. No new timer or
+asset request is created by the transition. The `perspective` helper places
+a viewport eye using a world position, camera-to-world quaternion and vertical
+field of view in radians. See the [Mapillary adapter](../mapillary/Navigation.md)
+for one example of a two-texture draw and native camera handoff.
 
 ## Validation and handoff
 
@@ -354,5 +372,4 @@ Use the committed Mapillary implementation as the dependency for the area-select
 chat, preserving that chat's own checkout/reference/profile. Start with the
 provider-free example and public APIs above. Do not copy internal modal or GPU
 ownership code into another feature. Request additional public hooks when a
-concrete consumer needs them. A transition service is intentionally not shipped
-yet; neither photo nor panorama transitions are part of this implementation.
+concrete consumer needs them.

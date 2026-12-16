@@ -24,6 +24,7 @@ class PhotoBrowser(Surface):
         self.ready = self.failed = False
         self.status = ''
         self.task = self.controller = self.target = self.image_ticket = None
+        self.motion = None
         self.mode = self.controls = None
 
     @property
@@ -75,6 +76,8 @@ class PhotoBrowser(Surface):
             return
         if self.ready:
             cursor = self.image_ticket.key if self.target is not None and not self.failed else None
+            if self.motion and self.motion.follow_up:
+                cursor = self.motion.follow_up
             self.controls.set_moves(*self.cameras.choices(self.obj, self.yaw, cursor),
                                     turn_in_place=self.turn_around if self.immersive else None)
         if self.session.frame:
@@ -99,7 +102,7 @@ class PhotoBrowser(Surface):
         self.controls.layout(frame.available, ready=self.ready,
             enabled=self.ready and self.mode=='OBJECT' and not self.locked,
             credit='Mapillary · CC-BY-SA', caption=caption, status=self.status,
-            pending=self.target is not None, failed=self.failed,
+            pending=self.target is not None and not self.motion, failed=self.failed,
             image=None if self.immersive else self.photo_rect(frame))
 
     def update_mode(self):
@@ -109,12 +112,18 @@ class PhotoBrowser(Surface):
             self.cancel_gesture()
             self.mode = bpy.context.mode
             self.last_lock = self.locked
-            if self.locked and self.ready and self.target is not None:
+            if self.motion or (self.locked and self.ready and self.target is not None):
                 self.stop_load()
+            if self.mode == 'OBJECT':
+                self.settle_preview()
             self.refresh()
 
     def move(self, key):
         if not self.ready or self.mode != 'OBJECT' or self.locked:
+            return
+        if self.motion:
+            self.motion.request(key)
+            self.refresh()
             return
         if self.image_ticket and not self.failed and self.image_ticket.key == key:
             return  # repeated spatial input while the same image is in flight
@@ -140,6 +149,8 @@ class PhotoBrowser(Surface):
         self.status = 'Loading photo…'
 
     def stop_load(self):
+        if self.motion:
+            self.abort_move()
         self.session.generation += 1
         if self.controller is not None and runtime.active is self.controller:
             self.controller.close(silent=True)
@@ -149,6 +160,7 @@ class PhotoBrowser(Surface):
 
     def cancel_load(self):
         self.stop_load()
+        self.settle_preview()
         self.refresh()
 
     def retry_load(self):
@@ -192,11 +204,12 @@ class PhotoBrowser(Surface):
         return None
 
     def poll_load(self):
-        if self.target is None or self.failed:
+        if self.target is None or self.failed or self.motion:
             return
         try:
             if self.ready and self.cameras.destination(self.image_ticket.key) != self.target:
                 self.stop_load()
+                self.settle_preview()
                 self.status = 'Destination hidden or removed. Updating navigation…'
                 return
             if self.ready and self.mode != 'OBJECT':
@@ -207,13 +220,22 @@ class PhotoBrowser(Surface):
                 return
             if not image.has_data or image.get('mapillary_image_id') != self.image_ticket.key:
                 raise RuntimeError('The requested photo is no longer available')
-            self.present(self.target, image)
-            self.obj, self.identity = self.target, self.image_ticket.key
-            self.ready = True
-            self.stop_load()
+            if self.ready and self.begin_move(image):
+                return
+            self.publish(image)
         except (ValueError, RuntimeError, ReferenceError) as exc:
+            if self.motion:
+                self.abort_move()
+            self.settle_preview()
             self.failed = True
             self.status = str(exc) or 'Could not open photo'
+
+    def publish(self, image, *, preview=False):
+        self.present(self.target, image, preview=preview)
+        self.obj, self.identity = self.target, self.image_ticket.key
+        self.ready = True
+        self.motion = None
+        self.stop_load()
 
     @property
     def preparing(self):

@@ -15,7 +15,27 @@ def module(name,path):
     return result
 ui=module('viewport_ui_test','viewport/ui.py')
 framing=module('viewport_framing_test','viewport/framing.py')
+transition=module('viewport_transition_test','viewport/transition.py')
 pano=module('panorama_math_test','mapillary/panorama_math.py')
+
+
+class TransitionTests(unittest.TestCase):
+    def test_wall_time_and_single_follow_up(self):
+        now = 42.
+        motion = transition.Transition('a', SimpleNamespace(key='b'), .5, clock=lambda:now)
+        now += .125
+        self.assertFalse(motion.advance())
+        self.assertAlmostEqual(motion.weight, .15625)
+        motion.request('c')
+        motion.request('d')
+        self.assertEqual(motion.follow_up,'d')
+        self.assertEqual(motion.target.key,'b')
+        motion.request('b')
+        self.assertIsNone(motion.follow_up)
+        now += 1.
+        self.assertTrue(motion.advance())
+        self.assertEqual(motion.weight,1.)
+        self.assertTrue(transition.Transition('a','b',0.).advance())
 
 
 class FramingTests(unittest.TestCase):
@@ -44,6 +64,18 @@ class FramingTests(unittest.TestCase):
         for _ in range(25):
             for size in [(1720,460,ui.Rect(0,0,1520,390)), (840,960,ui.Rect(40,20,600,910)), original]:
                 self.assertLess(math.dist(self.resize(*size),expected),1e-8)
+
+    def test_preview_includes_native_edits_and_preserves_photo_aspect(self):
+        area = ui.Rect(100,50,802,602)
+        self.resize(1200,800,area)
+        self.view.view_camera_zoom = 0.
+        self.view.view_camera_offset = (-.05,.10)
+        self.control.remember(self.view)
+        frame = self.control.frame
+        # (660,320) at 75% of fit before switching into a perspective view.
+        self.assertLess(math.dist(self.control.preview(frame,(400,200)),(660,320,600)),1e-7)
+        self.assertLess(math.dist(self.control.preview(frame,(200,400)),(660,320,225)),1e-7)
+        self.assertEqual(self.view.view_camera_offset,(-.05,.10))
 
     def test_pan_only_and_temporary_zoom_limit(self):
         class LimitedView:

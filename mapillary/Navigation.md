@@ -1,7 +1,7 @@
 # Mapillary navigation in the 3D View
 
 For controls and shortcuts see [Browse imported cameras](README.md#browse-imported-cameras).
-Stage 1 changes the view only when the replacement photo is ready. It has no
+Navigation changes the view only when the replacement photo is ready. It has no
 dependency on the optional building analysis package.
 
 ## How a step is chosen
@@ -108,6 +108,56 @@ the look direction independently of its capture orientation. Exiting retains
 the displayed viewpoint. Edit modes keep native tool bindings and pause
 camera changes. Undo, file load and add-on shutdown close the session.
 
+## Animated steps
+
+The initial panel actions and the panorama's local U-turn retain their own
+behavior. All in-view camera steps use the same path for a cached or a newly
+packed photo. Only an explicit navigation action can fetch an image. While
+it loads, the source stays live. A newer request replaces a pending download.
+
+Once both images are usable, [CameraMove](transition.py) uses the shared
+[Transition](../viewport/transition.py) and the existing viewer timer. A step
+takes 0.42–0.82 seconds depending on distance and angular change. The eye
+interpolates between the actual world positions. Quaternion slerp follows the
+short arc, including for pitched or rolled photos. Zoom interpolates the
+vertical field of view calculated from the viewport frame, image dimensions,
+sensor fit and lens. A panorama keeps the current world bearing independently
+of its capture rotation. A direction and horizontal distance label helps in
+views without nearby mesh geometry.
+
+* The temporary perspective view has a centered frustum. For off-center flat
+  photos, aim its center ray along the off-axis center of the native projection.
+  At large manual offsets the mesh near the frame edges can still shift slightly
+  at handoff. Resize refits both endpoints at the existing animation weight.
+* The shader interpolates one frame and samples both captures in it. The
+  spherical sampler shares the stationary viewer's EXIF, seam and pole logic.
+  A flat photo uses the displayed original or its valid lens correction.
+  Keep the native background color treatment for flat images and the panorama
+  shader's display conversion for spherical images. Blend coverage-weighted
+  colors before applying the shared user opacity once.
+* No scene depth is read. For a modest apparent translation, project the
+  photos on a nominal plane or sphere at the greater of 30 m and five times
+  the step length. Limit the flat image rotation effect to 16° over the step
+  to avoid turning the photo edge-on. The actual eye and scene rotation still
+  travel the entire path. This approximation cannot reconstruct foreground
+  parallax, disocclusion or a fisheye lens. Flat cameras with edited lens shift
+  or a non-perspective projection use a direct switch.
+* A move borrows at most two Blender textures. Imported previews are capped at
+  8,388,608 pixels each, so two uncompressed RGBA8 base levels can occupy
+  64 MiB in total. Blender may retain decoded pixels, mipmaps, GPU resources,
+  packed bytes and undo data separately. Oversized cached images bypass blending.
+  No image is decoded, downloaded or copied per frame.
+
+During movement, overlay navigation remains active. A single follow-up key
+is retained and the sequence counter advances from it. On arrival, keep an
+intermediate flat photo on the overlay if a newer request is pending. Only a
+settled flat destination calls `switch_photo` and creates a camera-view undo
+step. If the follow-up fails or is cancelled, settle the intermediate photo.
+Recheck visibility, pose, ticket and image before committing. A failed native
+handoff restores the previous background, render settings, selection and view.
+Locking cancels motion. Esc closes immediately at the virtual eye. There are
+no per-frame edits to the camera objects or scene render dimensions.
+
 ## Checks
 
 * [Standalone tests](../tests/test_camera_navigation.py): capture order and
@@ -120,9 +170,13 @@ camera changes. Undo, file load and add-on shutdown close the session.
 * [Native UI test](../tests/check_camera_navigation.py): use an isolated
   Blender process with `--factory-startup --disable-autoexec --offline-mode
   --enable-event-simulate` and pass `--artifacts <directory>` after `--`.
-  It uses packed photos and delayed in-memory HTTP fixtures. It also checks
+  It uses packed photos and delayed in-memory HTTP fixtures. It samples
+  actual GPU blend colors and opacity, checks intermediate eye positions,
+  resizing, rapid retargeting, cancellation, deletion, failed handoff rollback
+  and exit in mid-motion. It also checks
   the GPU pixels for all three curved arrows and tests filtering and locking.
-  Add `--count 10000` for the scale case. Alternatively use `--scene` for the
+  Add `--count 10000` for the scale case, which also alternates two 4096×2048
+  panoramas and checks release of old texture references. Use `--scene` for the
   Berlin visibility fixture and `--previews` for the local optics benchmark
   JPG directory. For a cached panorama, pair `--scene` from the live camera
   test with `--panorama` pointing to the live photo fixture containing

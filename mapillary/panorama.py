@@ -1,5 +1,4 @@
 """Mapillary's native camera view and immersive panorama display adapter."""
-import math
 import bpy
 import gpu
 from mathutils import Matrix, Vector
@@ -9,10 +8,12 @@ from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
 from ..viewport.assets import ImageRef
 from ..viewport.framing import CameraFraming
 from ..viewport.navigation import PanoramaControls
+from ..viewport.transition import perspective
 from ..viewport.visibility import TemporaryHide
 from ..viewport.draw import DISPLAY_RGB_GLSL
 from . import photo
 from .viewer import PhotoBrowser
+from .transition import CameraMove, CaptureView, PhotoBlend, PANORAMA_GLSL
 from .panorama_math import valid_image_size
 from .photo_data import MAX_PIXELS, MAX_SIDE
 
@@ -40,35 +41,11 @@ def shader_create():
     info.vertex_out(interface)
     info.fragment_out(0,'VEC4','fragColor')
     info.vertex_source('void main(){screen_uv=pos;gl_Position=vec4(pos,0.0,1.0);}')
-    info.fragment_source(DISPLAY_RGB_GLSL+'''
+    info.fragment_source(DISPLAY_RGB_GLSL+PANORAMA_GLSL+'''
     void main(){
         if(any(lessThan(gl_FragCoord.xy,clip_rect.xy)) || any(greaterThanEqual(gl_FragCoord.xy,clip_rect.zw))) discard;
         vec3 local=(ray_matrix*vec4(screen_uv,-1.0,1.0)).xyz;
-        vec3 d=normalize(vec3(local.x,-local.y,-local.z));
-        if(orientation==3) d.xy=-d.xy;
-        else if(orientation==6) d.xy=vec2(d.y,-d.x);
-        else if(orientation==8) d.xy=vec2(-d.y,d.x);
-        float u=fract(0.5+atan(d.x,d.z)/6.28318530718);
-        float v=0.5+atan(d.y,length(d.xz))/3.14159265359;
-        vec2 uv=vec2(u,v);
-        if(orientation==3) uv=1.0-uv;
-        else if(orientation==6) uv=vec2(1.0-v,u);
-        else if(orientation==8) uv=vec2(v,1.0-u);
-        uv.y=1.0-uv.y;
-        // Pole clamp prevents filtering the opposite pole. Wrap only longitude.
-        vec2 half_texel=0.5/vec2(textureSize(photo_texture,0));
-        if(orientation==6 || orientation==8) uv.x=clamp(uv.x,half_texel.x,1.0-half_texel.x);
-        else uv.y=clamp(uv.y,half_texel.y,1.0-half_texel.y);
-        // Explicit longitude wrap works with Blender-owned sampler settings,
-        // including at the seam where a clamped sampler alone would leave a line.
-        bool portrait=orientation==6 || orientation==8;
-        float n=float(portrait?textureSize(photo_texture,0).y:textureSize(photo_texture,0).x);
-        float pixel=(portrait?uv.y:uv.x)*n-0.5;
-        float a=(mod(floor(pixel),n)+0.5)/n;
-        float b=(mod(floor(pixel)+1.0,n)+0.5)/n;
-        vec2 uv_a=portrait?vec2(uv.x,a):vec2(a,uv.y);
-        vec2 uv_b=portrait?vec2(uv.x,b):vec2(b,uv.y);
-        vec4 c=mix(texture(photo_texture,uv_a),texture(photo_texture,uv_b),fract(pixel));
+        vec4 c=spherical_photo(photo_texture,local,orientation);
         if(premultiplied==1 && c.a>0.00001) c.rgb/=c.a;
         fragColor=vec4(display_rgb(c.rgb),c.a*opacity);
     }''')
@@ -81,6 +58,8 @@ class MapillaryViewer(PhotoBrowser):
         self.image_ref = self.shader = self.batch = self.visibility = None
         self.drag = self.navigation = self.snapshot = self.last_shape = self.expected_view = None
         self.photo_layout = self.framing = None
+        self.blend = self.preview = self.return_view = None
+        self.render_camera = None
 
     @property
     def capturing(self):
@@ -88,6 +67,8 @@ class MapillaryViewer(PhotoBrowser):
 
     @property
     def image(self):
+        if self.preview:
+            return self.preview.target.ref.image
         if self.immersive:
             return self.image_ref.image
         return photo.photo_background(self.obj).image
@@ -102,10 +83,10 @@ class MapillaryViewer(PhotoBrowser):
 
     @property
     def animating(self):
-        return self.ready and self.immersive and self.navigation.animating
+        return self.motion is not None or (self.ready and self.immersive and self.navigation.animating)
 
     def turn_around(self):
-        if not (self.ready and self.immersive and self.mode=='OBJECT') or self.locked:
+        if self.motion or not (self.ready and self.immersive and self.mode=='OBJECT') or self.locked:
             return
         if self.target is not None:
             self.cancel_load()
@@ -113,6 +94,9 @@ class MapillaryViewer(PhotoBrowser):
         self.session.request_animation()
 
     def animate(self, seconds):
+        if self.motion:
+            self.advance_move()
+            return
         if self.locked or self.mode != bpy.context.mode:
             self.navigation.stop_motion()
             return
@@ -133,7 +117,7 @@ class MapillaryViewer(PhotoBrowser):
         else:
             self.session.space.region_3d.update()
 
-    def prepare_panorama(self, obj, image=None):
+    def panorama_settings(self, obj):
         space = self.session.space
         if space.lock_object or space.region_3d.lock_rotation or space.local_view:
             raise RuntimeError('Unlock the viewport and leave Local View before opening a panorama')
@@ -162,9 +146,18 @@ class MapillaryViewer(PhotoBrowser):
             shader = shader_create()
             self.batch = batch_for_shader(shader,'TRI_FAN',{'pos':((-1,-1),(1,-1),(1,1),(-1,1))})
             self.shader = shader
-        # Prepare before releasing the old photo. In particular a bad image,
-        # unsupported camera or GPU failure must not discard a usable view.
-        ref = self.panorama_ref(image, orientation) if image is not None else None
+        return pose, rotation, orientation, navigation
+
+    def prepare_panorama(self, obj, image=None):
+        # Reuse the validated target texture and its exact final look. Direct
+        # entry prepares the pose first and may still need to load the image.
+        if self.motion:
+            target = self.motion.target
+            pose, rotation = target.pose, target.rotation
+            orientation, navigation, ref = target.orientation, target.navigation, target.ref
+        else:
+            pose, rotation, orientation, navigation = self.panorama_settings(obj)
+            ref = self.panorama_ref(image, orientation) if image is not None else None
         lease = TemporaryHide(obj, self.session.layer)
         self.release_panorama()
         self.image_ref, self.visibility = ref, lease
@@ -194,7 +187,115 @@ class MapillaryViewer(PhotoBrowser):
             self.image_ref = None
         self.navigation = self.expected_view = None
 
-    def present(self, obj, image):
+    def begin_move(self, image):
+        """Prepare both images before giving up the displayed view."""
+        from .rectification import current_image
+        space = self.session.space
+        if not self.owns_view():
+            raise RuntimeError('The displayed view has changed')
+        if (space.lock_object or space.region_3d.lock_rotation or space.local_view
+                or not self.session.frame):
+            return False
+        for endpoint in (self.image, image):
+            w, h = endpoint.size
+            if max(w,h) > MAX_SIDE or w*h > MAX_PIXELS:
+                return False
+        for obj in (self.obj, self.target):
+            if not is_panorama(obj) and (obj.data.type != 'PERSP'
+                    or obj.data.shift_x or obj.data.shift_y):
+                return False
+        self.cancel_gesture()
+        if self.blend is None:
+            self.blend = PhotoBlend()
+        if self.preview:
+            source = self.preview.target
+        elif self.immersive:
+            source = CaptureView(self.obj, self.image_ref, orientation=self.orientation,
+                                 navigation=self.navigation)
+        else:
+            self.framing.remember(space.region_3d)
+            source = CaptureView(self.obj, ImageRef(self.image), self.framing)
+        if is_panorama(self.target):
+            _, _, orientation, navigation = self.panorama_settings(self.target)
+            target = CaptureView(self.target, self.panorama_ref(image, orientation),
+                                 orientation=orientation, navigation=navigation)
+        else:
+            visible = current_image(self.target, image)
+            target = CaptureView(self.target, ImageRef(visible), self.framing or CameraFraming())
+        if not self.preview:
+            self.return_view = self.view_state()
+            self.render_camera = self.session.scene.camera
+        self.motion = CameraMove(source, target)
+        self.status = self.motion.cue()
+        self.apply_motion()
+        self.session.request_animation()
+        return True
+
+    def apply_motion(self):
+        (self.motion or self.preview).apply(self.session.space, self.session.frame)
+        self.expected_view = self.view_state()
+        self.session.invalidate()
+
+    def abort_move(self):
+        # Explicit exit retains the instantaneous virtual view. Undo/load and
+        # owner loss must never write the saved state into a new context.
+        self.motion = None
+        if self.session.closed:
+            return
+        if self.preview:
+            self.apply_motion()
+            return
+        space = self.session.space
+        rv = space.region_3d
+        rv.view_perspective, rv.view_rotation, rv.view_location, rv.view_distance, space.lens = self.return_view
+        rv.update()
+        self.expected_view = self.view_state()
+        self.return_view = self.render_camera = None
+
+    def advance_move(self):
+        motion = self.motion
+        if not self.owns_view():
+            self.session.request_close('VIEW_CHANGED')
+            return
+        self.update_mode()
+        if self.motion is None:
+            return
+        self.validate()
+        a, b = motion.source, motion.target
+        if (not self.session.accepts(self.image_ticket) or a.pose != self.obj.matrix_world
+                or bool(b.orientation) != is_panorama(self.target)
+                or self.cameras.destination(b.key) != self.target or b.pose != self.target.matrix_world):
+            self.cancel_load()
+            self.status = 'Camera changed or unavailable. Updating navigation…'
+            self.refresh()
+            return
+        try:
+            if not b.ref.image.has_data or b.ref.image.get('mapillary_image_id') != b.key:
+                raise RuntimeError('The requested photo is no longer available')
+            if not motion.advance():
+                self.apply_motion()
+                return
+            follow = motion.follow_up
+            # A skipped flat endpoint can be held by the overlay. It needs no
+            # render settings, selection changes or intermediate undo record.
+            self.publish(b.ref.image, preview=bool(follow and not b.orientation))
+            if follow:
+                # Drop the old source before acquiring the next pair of textures.
+                del motion, a, b
+                self.move(follow)
+        except (ValueError, RuntimeError, ReferenceError) as exc:
+            if self.motion:
+                self.abort_move()
+            self.settle_preview()
+            self.failed = True
+            self.status = str(exc) or 'Could not open photo'
+        self.refresh()
+
+    def settle_preview(self):
+        if self.preview:
+            self.present(self.obj, self.image)
+
+    def present(self, obj, image, *, preview=False):
         self.cancel_gesture()
         if not self.ready:
             # First panorama, whose transform and visibility we already own.
@@ -203,6 +304,16 @@ class MapillaryViewer(PhotoBrowser):
         elif is_panorama(obj):
             self.prepare_panorama(obj, image)
             self.apply_view()
+        elif preview:
+            self.release_panorama()
+            self.immersive = False
+            self.framing = self.motion.target.framing
+            # Keep only this endpoint while acquiring the next requested one.
+            self.preview = CameraMove(self.motion.target, self.motion.target)
+            self.preview.weight = 1.
+            self.preview.apply(self.session.space, self.session.frame)
+            self.expected_view = self.view_state()
+            return
         else:
             with self.session.context() as context:
                 previous = context.scene.camera
@@ -211,7 +322,11 @@ class MapillaryViewer(PhotoBrowser):
                 was_active = (previous is not None and previous != obj
                               and previous == context.view_layer.objects.active
                               and photo.photo_background(previous) is not None)
-                photo.show_photo(context, obj, image, self.session.area)
+                photo.switch_photo(context, obj, image, self.session.area)
+                if self.return_view:
+                    # Preserve the free-view settings underneath CAMERA mode.
+                    # A later native exit must not inherit a transient lens.
+                    _, rv.view_rotation, rv.view_location, rv.view_distance, self.session.space.lens = self.return_view
                 if not self.immersive:
                     rv.view_camera_zoom, rv.view_camera_offset = framing
                 # The next input can arrive before Blender redraws the frame.
@@ -222,6 +337,7 @@ class MapillaryViewer(PhotoBrowser):
                     previous.select_set(False, view_layer=self.session.layer)
                 if context.preferences.edit.use_global_undo and bpy.ops.ed.undo_push.poll():
                     bpy.ops.ed.undo_push(message='View Mapillary photo')
+        self.preview = self.return_view = self.render_camera = None
 
     def validate(self):
         try:
@@ -233,7 +349,7 @@ class MapillaryViewer(PhotoBrowser):
                 if not is_panorama(self.obj) or self.obj.matrix_world != self.pose:
                     raise RuntimeError('The panorama camera changed; reopen its viewer')
                 self.visibility.enforce()
-            if self.ready and (not self.immersive and photo.photo_background(self.obj) is None
+            if self.ready and (not self.immersive and not self.preview and photo.photo_background(self.obj) is None
                     or not self.image.has_data or self.image.get('mapillary_image_id') != self.identity):
                 raise RuntimeError('The Mapillary image was removed or changed')
         except ReferenceError:
@@ -247,19 +363,7 @@ class MapillaryViewer(PhotoBrowser):
             self.controls.router.reset_capture()
 
     def apply_view(self):
-        space=self.session.space
-        rv=space.region_3d
-        rv.view_perspective='PERSP'
-        rv.view_rotation=self.look
-        rv.view_distance=10.
-        rv.view_location=self.position+self.look @ Vector((0,0,-10.))
-        # Blender's viewport lens uses a 32mm sensor over the larger dimension.
-        # Read actual projection below to calibrate its vertical FOV on resize.
-        rv.update()
-        actual=rv.window_matrix[1][1]
-        wanted=1/math.tan(self.fov/2)
-        if actual>0: space.lens=max(1.,min(250.,space.lens*wanted/actual))
-        rv.update()
+        perspective(self.session.space, self.position, self.look, self.fov)
         self.expected_view=self.view_state()
         self.session.invalidate()
 
@@ -269,6 +373,9 @@ class MapillaryViewer(PhotoBrowser):
         return (rv.view_perspective,rv.view_rotation.copy(),rv.view_location.copy(),rv.view_distance,space.lens)
 
     def owns_view(self):
+        if self.motion or self.preview:
+            return (self.view_state() == self.expected_view
+                    and self.session.scene.camera == self.render_camera)
         if not self.immersive:
             space = self.session.space
             return (space.region_3d.view_perspective == 'CAMERA'
@@ -277,6 +384,10 @@ class MapillaryViewer(PhotoBrowser):
         return self.expected_view is None or self.view_state() == self.expected_view
 
     def resize_view(self, frame):
+        if self.motion or self.preview:
+            if self.owns_view():
+                self.apply_motion()
+            return
         if not self.immersive:
             if self.ready and self.owns_view():
                 self.frame_photo(frame)
@@ -320,6 +431,16 @@ class MapillaryViewer(PhotoBrowser):
         # Native Tab/mode-pie bindings take precedence over overlay focus.
         # Mode changes keep the photo/view and switch gesture ownership.
         if event.type=='TAB':
+            if self.motion or self.preview:
+                self.cancel_load()
+            return PASS_THROUGH
+        if self.motion or self.preview:
+            # Keep the overlay responsive. Do not select or transform objects
+            # through a moving projection or let native gestures move the eye.
+            if self.controls.handle(event)==HANDLED or event.type in {
+                    'LEFTMOUSE','MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE',
+                    'TRACKPADPAN','TRACKPADZOOM','NDOF_MOTION','G','R','S'}:
+                return HANDLED
             return PASS_THROUGH
         if self.locked:
             # Keep the projection fixed. Native selection, box selection and
@@ -393,6 +514,11 @@ class MapillaryViewer(PhotoBrowser):
         return PASS_THROUGH
 
     def photo_rect(self, frame):
+        if self.motion or self.preview:
+            source = (self.motion or self.preview).source
+            x, y, width = source.framing.preview(frame, source.ref.size)
+            height = width*source.ref.size[1]/source.ref.size[0]
+            return Rect(x-width/2, y-height/2, width, height)
         # Blender updates this matrix when the user pans/zooms the native
         # camera view, even when the WINDOW region has not been resized.
         projection = self.session.space.region_3d.window_matrix
@@ -408,7 +534,9 @@ class MapillaryViewer(PhotoBrowser):
         # A native gizmo/operator can bypass our input handler. Never draw the
         # photograph using that unowned projection; the next event/tick exits.
         if not self.owns_view(): return
-        if self.image_ref is not None:
+        if self.motion or self.preview:
+            self.blend.draw(painter, self.motion or self.preview, self.opacity)
+        elif self.image_ref is not None:
             rv=self.session.space.region_3d
             # Rotation-only capture inverse prevents scale from distorting rays.
             world_to_capture=self.rotation.inverted().to_matrix().to_4x4()
@@ -429,7 +557,7 @@ class MapillaryViewer(PhotoBrowser):
     def detach(self, reason):
         self.release_panorama()
         self.cancel_gesture()
-        self.shader = self.batch = None
+        self.shader = self.batch = self.blend = self.preview = self.return_view = self.render_camera = None
         super().detach(reason)
         if reason == 'START_FAILED' and self.snapshot and self.session.valid():
             rv = self.session.space.region_3d

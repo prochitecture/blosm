@@ -1,9 +1,9 @@
 # Mapillary camera import
 
 The [native viewport API](../viewport/README.md) implements immersive panorama
-viewing and reusable controls. The
+viewing, animated navigation and reusable controls. The
 [framework proposal](../docs/VIEWPORT_FRAMEWORK_PROPOSAL.md) describes future map
-selection, content panels and smooth transitions.
+selection and content panels.
 
 Choose **Mapillary cameras**, set the geographic bounds and your **Mapillary
 client access token** in Blosm preferences, then import. Use the existing
@@ -174,11 +174,18 @@ direction and zoom. The viewport **Opacity** slider is shared across camera type
 Exiting closes the controls and leaves the final camera view or panorama
 viewpoint in place. Native navigation out of camera view also ends browsing.
 
-The previous photo remains visible while the next one loads. **Cancel** drops
-the requested change; **Retry** attempts a failed load again. Repeated sequence
-presses can skip ahead. Only the latest destination can take over. Returning
-to a packed photo works offline. Navigation never requests area metadata or
-prefetches neighbors. See the [implementation notes](Navigation.md).
+The current photo remains visible while the requested photo loads. **Cancel**
+drops the request. **Retry** tries again after a failure. Returning to a packed
+photo works offline. Browsing never requests area metadata or prefetches neighbors.
+
+When both photos are ready the view travels between their camera positions
+and blends the images. A brief label shows the direction and distance.
+This works with sequence steps, spatial arrows and keyboard navigation,
+including switches between panoramas and ordinary photos. The initial panel
+action opens a view directly. Pressing again during a move keeps just the
+latest follow-up destination. **Esc** or **×** during motion leaves the 3D View
+at that point without setting a new render camera. **Lock camera** interrupts
+motion and returns to the displayed source. See the [implementation notes](Navigation.md).
 
 ### View a panorama
 
@@ -232,10 +239,10 @@ when switching cameras. Cached photographs remain viewable in other modes.
 Controls adapt to viewport size and sidebars. Mirrored/ambiguous image layouts,
 quad view, view locks to an object or rotation, and Local View are currently unsupported.
 
-The photograph and 3D scene use the same view matrices. Geographic accuracy still
-depends on the capture pose and assumed 2 m camera height. No depth or parallax is
-reconstructed. Camera changes are immediate once ready; animated transitions
-are future work.
+At rest the panorama and 3D scene use the same view matrices. Geographic accuracy
+still depends on the capture pose and assumed 2 m camera height. The transition
+estimates image motion without a depth map. Nearby objects can briefly double
+or slide, especially across a large gap or a sharp turn.
 
 ### View a camera's flat photo
 
