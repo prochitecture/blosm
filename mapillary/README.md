@@ -103,7 +103,7 @@ to its original state, including a toolbar that was already hidden. Other
 views, object selection and geometry overlays remain available.
 
 Use **Lock camera** in the upper-left corner to edit a building against the
-current photo or panorama. Both sets of navigation arrows disappear. Locking
+current photo or panorama. The sequence index and all navigation arrows disappear. Locking
 stops zoom and drag navigation and cancels a pending step to another photo.
 You can still select geometry, switch to Edit Mode, transform the mesh, change
 opacity and exit the viewer. Uncheck the box to navigate again in Object Mode.

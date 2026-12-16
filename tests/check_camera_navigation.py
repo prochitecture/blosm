@@ -235,6 +235,8 @@ def compare_lens(s, other):
 def check_camera_lock(s):
     ui, rv = s.controls, space.region_3d
     title = 'panorama' if s.immersive else 'photo'
+    sequence = ui.title
+    check(title+' begins with sequence index',ui.counter.visible and sequence)
     camera = s.obj
     pose = camera.matrix_world.copy()
     if s.immersive:
@@ -244,6 +246,7 @@ def check_camera_lock(s):
     else:
         click(ui.lock)
     yield from wait_for(lambda:space.lock_camera and not ui.enabled)
+    check(title+' lock hides sequence strip',not ui.counter.visible and not ui.order.width)
     check(title+' lock hides both kinds of arrows',
           ui.lock.get_value() and not any(a.visible for a in ui.arrows.values()))
     view = s.view_state(), rv.view_camera_zoom, tuple(rv.view_camera_offset)
@@ -283,6 +286,7 @@ def check_camera_lock(s):
         space.lock_camera = False
     yield from wait_for(lambda:not space.lock_camera and ui.enabled)
     check(title+' unlock restores navigation',ui.arrows['next'].visible and not ui.lock.get_value())
+    check(title+' unlock restores sequence index',ui.counter.visible and ui.title==sequence)
 
 
 def scenario():

@@ -135,6 +135,7 @@ class Controls(unittest.TestCase):
             self.assertFalse(ui.lock.rect.overlaps(ui.close.rect))
             self.assertFalse(ui.lock.rect.overlaps(ui.order))
         r = ui.lock.rect
+        counter = ui.counter.rect
         for value in ('PRESS','RELEASE'):
             ui.handle(InputEvent('LEFTMOUSE',value,r.x+10,r.y+10))
         self.assertTrue(state[0])
@@ -143,10 +144,14 @@ class Controls(unittest.TestCase):
         self.assertIsNone(ui.router.capture)
         self.assertIsNone(ui.router.hover)
         self.assertFalse(any(a.visible for a in ui.arrows.values()))
+        self.assertFalse(ui.counter.visible or ui.order.width)
+        self.assertFalse(ui.covers(counter.x+5,counter.y+5))
         ui.go('next')
         self.assertFalse(self.visited)
         state[0] = False
         self.assertFalse(ui.lock.get_value())
+        self.layout(940,460,False)
+        self.assertTrue(ui.counter.visible)  # Edit Mode with the camera unlocked
 
     def test_sequence_endcaps_and_tooltip_targets(self):
         self.layout(1060,620)

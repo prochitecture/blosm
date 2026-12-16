@@ -122,7 +122,8 @@ class BrowseControls:
         # Reserve a digit cell per character so layout and pointer hits do
         # not depend on access to Blender's drawing context.
         ow = min(210, 2*cap + 16 + 8*len(self.title))
-        ordered = bool(self.title) and h >= 86 and x+w-reserve-left >= ow
+        ordered = (bool(self.title) and h >= 86 and x+w-reserve-left >= ow
+                   and not (self.lock and self.lock.get_value()))
         ox = max(left, min(cx-ow/2, x+w-reserve-ow))
         self.order = Rect(ox, top-22, ow, 22) if ordered else Rect(0,0,0,0)
         self.counter.rect = Rect(ox+cap, top-22, ow-2*cap, 22)
