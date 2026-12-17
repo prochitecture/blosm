@@ -16,6 +16,7 @@ ALIGNMENT_WEIGHT = 24.
 YEAR_MS = 31_557_600_000  # 365.25 days
 AGE_PENALTY_PER_YEAR = .5
 MAX_AGE_PENALTY = 2.
+MAX_FOV_PENALTY = 2.
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class Capture:
     panoramic: bool
     sequence: str
     timestamp: Decimal | None  # UTC milliseconds from capture_timestamp
+    focal: float | None = None  # lens / effective horizontal sensor width
 
     @property
     def order(self):
@@ -110,7 +112,15 @@ def _choose_step(candidates):
     return min(pool, key=rank)[2]
 
 
-def spatial_steps(nearby, yaw):
+def _fov_penalty(focal, other):
+    """Compare image scales symmetrically. Keep every geometric candidate eligible."""
+    if not focal or not other.focal or other.panoramic:
+        return 0.
+    ratio = max(focal, other.focal) / min(focal, other.focal)
+    return min(MAX_FOV_PENALTY, 4.*max(0., ratio-1.10))
+
+
+def spatial_steps(nearby, yaw, focal=None):
     """Choose one neighbor per 90-degree sector in the current view.
 
     Prefer a step on axis and a similar look direction over a slightly closer
@@ -126,11 +136,12 @@ def spatial_steps(nearby, yaw):
         alignment = cos(bearing-yaw-turn*pi/2)
         facing = 1. if other.panoramic else cos(other.heading-yaw)
         score = distance + ALIGNMENT_WEIGHT*(1-alignment) + 5*(1-facing) - (1 if same else 0)
+        score += _fov_penalty(focal, other)
         sectors[direction].append((score, distance, other.key, other.timestamp))
     return {direction: _choose_step(items) for direction, items in sectors.items()}
 
 
-def spatial_turns(nearby, yaw):
+def spatial_turns(nearby, yaw, focal=None):
     """Rank flat photos by distance and change of heading, independent of bearing."""
     candidates = defaultdict(list)
     for other, distance, _, _ in nearby:
@@ -144,16 +155,17 @@ def spatial_turns(nearby, yaw):
             continue
         # Use the step alignment weight and the same bounded recency preference.
         score = distance + ALIGNMENT_WEIGHT*(1-cos(error))
+        score += _fov_penalty(focal, other)
         candidates[action].append((score, distance, other.key, other.timestamp))
     return {action: _choose_step(items) for action, items in candidates.items()}
 
 
-def photo_actions(nearby, yaw):
+def photo_actions(nearby, yaw, focal=None):
     """Prefer a turn on each side, without offering two arrows to one photo."""
     nearby = tuple(nearby)
-    turns = spatial_turns(nearby, yaw)
+    turns = spatial_turns(nearby, yaw, focal)
     reserved = set(turns.values())
-    steps = spatial_steps((item for item in nearby if item[0].key not in reserved), yaw)
+    steps = spatial_steps((item for item in nearby if item[0].key not in reserved), yaw, focal)
     for side in ('left', 'right'):
         if 'turn_'+side in turns:
             steps.pop(side, None)

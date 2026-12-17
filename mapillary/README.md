@@ -152,8 +152,9 @@ information and may omit the directional pad. The arrow-key shortcuts still work
 
 Spatial steps can cross sequences. **Forward** means in the direction you
 are looking, including after rotating a panorama. It does not mean the next
-photo in time. When the spatial scores are close, the arrows favor newer
-photos, even if you're viewing an older one. Use the date filters to explore
+photo in time. For comparable candidates, the arrows favor newer photos
+and a similar field of view when both photos have perspective calibration.
+Use the date filters to explore
 a specific period. Sequence arrows still follow capture order.
 Candidates come from the current view layer and viewport,
 respect applied date/type filters and skip hidden cameras. The currently
@@ -180,6 +181,9 @@ photo works offline. Browsing never requests area metadata or prefetches neighbo
 
 When both photos are ready the view travels between their camera positions
 and blends the images. A brief label shows the direction and distance.
+For a large change in magnification, the viewer zooms in before moving
+to a narrower view or zooms out after reaching a wider view. Smaller
+changes blend into the movement.
 This works with sequence steps, spatial arrows and keyboard navigation,
 including switches between panoramas and ordinary photos. The initial panel
 action opens a view directly. Pressing again during a move keeps just the

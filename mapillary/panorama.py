@@ -225,7 +225,7 @@ class MapillaryViewer(PhotoBrowser):
         if not self.preview:
             self.return_view = self.view_state()
             self.render_camera = self.session.scene.camera
-        self.motion = CameraMove(source, target)
+        self.motion = CameraMove(source, target, self.session.frame)
         self.status = self.motion.cue()
         self.apply_motion()
         self.session.request_animation()
@@ -317,7 +317,7 @@ class MapillaryViewer(PhotoBrowser):
             self.immersive = False
             self.framing = self.motion.target.framing
             # Keep only this endpoint while acquiring the next requested one.
-            self.preview = CameraMove(self.motion.target, self.motion.target)
+            self.preview = CameraMove(self.motion.target, self.motion.target, self.session.frame)
             self.preview.weight = 1.
             self.preview.apply(self.session)
             self.expected_view = self.view_state()

@@ -9,6 +9,7 @@ from mathutils import Vector
 from . import filters
 from .filter_data import DAY_MS, EPOCH, capture_timestamp, photo_category
 from .neighbors import Capture, Index, photo_actions, spatial_steps
+from .perspective import horizontal_focal
 from .tiles import identifier
 from ..viewport.visibility import hidden_get
 
@@ -16,11 +17,18 @@ from ..viewport.visibility import hidden_get
 def capture(obj):
     matrix = obj.matrix_world
     forward = matrix.to_quaternion() @ Vector((0, 0, -1))
+    model = obj.get('mapillary_camera_model')
+    focal = None
+    # An imported proxy lens is not calibration. Panoramas use the user's zoom.
+    if (model == 'perspective' and obj.data.type == 'PERSP'
+            and not str(obj.get('mapillary_projection_status', '')).startswith('proxy_')):
+        focal = horizontal_focal(obj.data, obj.get('mapillary_upright_width'),
+                                 obj.get('mapillary_upright_height'))
     return Capture(identifier(obj['mapillary_image_id']), matrix.translation.x,
                    matrix.translation.y, math.atan2(forward.x, forward.y),
-                   photo_category(obj.get('mapillary_camera_model')) == 'panoramic',
+                   photo_category(model) == 'panoramic',
                    str(obj.get('mapillary_sequence_id') or '').strip(),
-                   capture_timestamp(obj.get('mapillary_captured_at')))
+                   capture_timestamp(obj.get('mapillary_captured_at')), focal)
 
 
 def date_label(obj):
@@ -136,7 +144,7 @@ class Cameras:
             }
         heading = origin.heading if yaw is None else yaw
         if yaw is None:
-            steps, turns = photo_actions(self.nearby, heading)
+            steps, turns = photo_actions(self.nearby, heading, origin.focal)
             moves.update(turns)
         else:
             # Panoramas rotate locally and keep their lateral steps.

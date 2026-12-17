@@ -3,18 +3,20 @@ from decimal import Decimal
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mapillary.neighbors import Capture, Index, photo_actions, spatial_steps, spatial_turns
+from mapillary.perspective import horizontal_focal
 from viewport.browse import BrowseControls, navigation_fade
 from viewport.ground import DEPTH, DIRECTIONS, RADIUS, SQUASH, directions
 from viewport.ui import InputEvent, Rect, HANDLED, PASS_THROUGH
 
 
-def point(key, x=0, y=0, heading=0, seq='a', timestamp=1, pano=False):
+def point(key, x=0, y=0, heading=0, seq='a', timestamp=1, pano=False, focal=None):
     return Capture(str(key), x, y, math.radians(heading), pano, seq,
-                   Decimal(timestamp) if timestamp is not None else None)
+                   Decimal(timestamp) if timestamp is not None else None, focal)
 
 
 def index(*points):
@@ -26,6 +28,40 @@ def index(*points):
 
 
 class Neighbors(unittest.TestCase):
+    def test_horizontal_focal_normalizes_sensor_and_upright_dimensions(self):
+        data = SimpleNamespace(lens=27.,sensor_fit='HORIZONTAL',sensor_width=36.,sensor_height=24.)
+        self.assertEqual(horizontal_focal(data,4000,3000),.75)
+        data.sensor_fit='VERTICAL'
+        self.assertEqual(horizontal_focal(data,3000,4000),1.5)
+        data.sensor_fit='AUTO'
+        self.assertEqual(horizontal_focal(data,3000,4000),1.)
+        self.assertEqual(horizontal_focal(data,4000,3000),.75)
+        self.assertIsNone(horizontal_focal(data,None,None))
+
+    def test_spatial_preference_is_symmetric_bounded_and_independent_of_sequence(self):
+        for start,end in ((29.32,17.8),(17.8,29.32)):
+            origin = point(0,focal=start/36)
+            wide_change = point(1,y=5,timestamp=2,focal=end/36)
+            for distance,expected in ((6.,'2'),(7.1,'1')):
+                similar = point(2,y=distance,timestamp=3,focal=start/36)
+                data = index(similar,origin,wide_change)
+                self.assertEqual(data.timeline(origin)[2],{'next':'1'})
+                self.assertEqual(photo_actions(data.nearby(origin),0,origin.focal)[0],{'forward':expected})
+            self.assertEqual(photo_actions(index(wide_change).nearby(origin),0,origin.focal)[0],
+                             {'forward':'1'})
+
+    def test_fov_applies_to_turns_and_leaves_small_or_unknown_changes_neutral(self):
+        origin = point(0,focal=.8)
+        similar = point(2,y=4.5,heading=90,focal=.8)
+        for focal,expected in ((.5,'2'),(.78,'1'),(None,'1')):
+            other = point(1,y=4,heading=90,focal=focal)
+            links = tuple(index(similar,other).nearby(origin))
+            self.assertEqual(spatial_turns(links,0,origin.focal),{'turn_right':expected})
+            self.assertEqual(spatial_turns(links,0,None),{'turn_right':'1'})
+        pano = point(3,y=4,pano=True,focal=.4)
+        flat = point(4,y=4.5,focal=.8)
+        self.assertEqual(spatial_steps(index(flat,pano).nearby(origin),0,origin.focal),{'forward':'3'})
+
     def test_timeline(self):
         a = point('9007199254740993', timestamp=10)
         b = point('9007199254740992', timestamp=10, pano=True)

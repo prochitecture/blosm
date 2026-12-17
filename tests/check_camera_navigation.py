@@ -336,6 +336,47 @@ def sample_move(s, fraction):
     s.animate(0.)
 
 
+def sample_travel(s, fraction):
+    move = s.motion
+    sample_move(s, (move.travel_start+fraction*move.travel_duration)/move.duration)
+
+
+def check_lens_change(s, a, e):
+    """Replay the Berlin lens ratio in both directions using actual viewport matrices."""
+    rv = space.region_3d
+    lenses = a.data.lens, e.data.lens
+    def at(seconds):
+        sample_move(s, seconds/s.motion.duration)
+        return rv.view_matrix.inverted().translation, rv.window_matrix[1][1]
+
+    s.move(key(4))
+    out = s.motion
+    check('wide destination has a separate zoom-out',out.zoom_duration>0 and not out.travel_start)
+    _, narrow = at(0.)
+    eye, halfway = at(out.travel_duration*.5)
+    check('moving to a wider photo holds magnification during travel',
+          (eye-a.location.lerp(e.location,.5)).length<.001 and abs(halfway-narrow)<1e-5)
+    eye, middle = at(out.travel_duration+out.zoom_duration*.5)
+    check('zoom-out keeps the destination pose and shows only its photo',
+          (eye-e.location).length<.001 and out.weight==1 and scene.camera==a and middle<narrow)
+    _, wide = at(out.duration*.99999)
+    sample_move(s,1.1)
+    check('arrives at full destination scale without a jump',
+          scene.camera==e and wide<middle and abs(wide-rv.window_matrix[1][1])<1e-5)
+    s.move(key(0))
+    back = s.motion
+    eye, start = at(back.zoom_duration*.5)
+    check('reverse step zooms in at the original eye before blending',
+          back.travel_start>0 and (eye-e.location).length<.001 and back.weight==0
+          and abs(start-middle)<1e-5)
+    eye, halfway = at(back.travel_start+back.travel_duration*.5)
+    check('reverse step travels at the same fixed scale',
+          (eye-a.location.lerp(e.location,.5)).length<.001 and abs(halfway-narrow)<1e-5)
+    sample_move(s,1.1)
+    check('round trip retains both native lenses and framing',
+          scene.camera==a and (a.data.lens,e.data.lens)==lenses and fitted(s))
+
+
 def check_blend_pixels(s):
     frame = s.session.frame
     surface = gpu.types.GPUOffScreen(region.width, region.height, format='RGBA16F')
@@ -347,7 +388,7 @@ def check_blend_pixels(s):
             with s.session.painter.state(frame) as painter:
                 gpu.state.blend_set('NONE')
                 for t in (0., .5, .99):
-                    sample_move(s,t)
+                    sample_travel(s,t)
                     s.blend.draw(painter,s.motion,.37)
                     pixel = buffer.read_color(region.width//2,region.height//2,1,1,4,0,'FLOAT')
                     pixel.dimensions = 4
@@ -369,6 +410,29 @@ def check_moves(s, a, b, d, e):
                 and (len(bpy.data.cameras),len(bpy.data.objects))==counts)
     initial = (a.matrix_world.copy(), b.matrix_world.copy(), a.data.lens, b.data.lens,
                scene.render.resolution_x, scene.render.resolution_y, space.lens)
+    check_lens_change(s,a,e)
+    # Offer another right step 1 m farther away, with a matching field of
+    # view on a different sensor. The first photo remains the sequence head.
+    alternative = camera(18,5,0,sequence='side')
+    alternative.data.sensor_fit = 'HORIZONTAL'
+    alternative.data.sensor_width = 24.
+    alternative.data.lens = a.data.lens*1.04*24./a.data.sensor_width
+    layer.update()
+    s.cameras.invalidate()
+    yield from wait_for(lambda:s.controls.moves.get('right')==key(18))
+    check('index prefers comparable scale across sensors without changing sequence',
+          s.controls.moves['next']==key(1))
+    s.move(key(18))
+    sample_move(s,.5)
+    check('small lens change remains part of one continuous move',
+          s.motion.zoom_duration==0 and abs(s.motion.zoom_weight-.5)<1e-5
+          and s.motion.zoom_weight==s.motion.weight)
+    s.cancel_load()
+    alternative_data = alternative.data
+    bpy.data.objects.remove(alternative,do_unlink=True)
+    bpy.data.cameras.remove(alternative_data)
+    s.cameras.invalidate()
+    yield from wait_for(lambda:s.controls.moves.get('right')==key(4))
     s.move(key(1))
     check('prepared move retains source and both images until handoff',
           s.motion and s.obj==scene.camera==a and s.motion.target.obj==b and not transports)
@@ -377,10 +441,11 @@ def check_moves(s, a, b, d, e):
     check('source controls fade out without changing the displayed sequence number',
           not ui.navigation.visible and ui.title=='1 / 6' and abs(ui.navigation_alpha-.5)<1e-4)
     check_blend_pixels(s)
+    sample_move(s,.99)
     check('incoming panorama uses its own ground layout and sequence position',
           ui.incoming and ui.title=='2 / 6' and ui.navigation_alpha>.98
           and ui.image==s.session.frame.available and ui.turn_in_place and ui.moves['forward']==key(2))
-    sample_move(s,.5)
+    sample_travel(s,.5)
     check('moving camera hides both navigation groups and leaves corner controls live',
           not ui.navigation_alpha and not ui.navigation.visible and ui.message.width
           and all(item in tuple(ui.root.leaves()) for item in (ui.close,ui.lock,ui.slider,ui.credit)))
@@ -430,7 +495,7 @@ def check_moves(s, a, b, d, e):
     s.cancel_load()
     s.move(key(3))
     motion = s.motion
-    sample_move(s,.5)
+    sample_travel(s,.5)
     space.show_region_ui = True
     yield from wait_for(lambda:s.session.frame.available.width<s.session.frame.region.width-50)
     check('resize preserves move and both endpoints',s.motion is motion and abs(motion.weight-.5)<1e-5)
@@ -854,6 +919,8 @@ def scenario():
     d = camera(3,0,12,packed=False)
     photo.load_photo(png((151,63,61),160,320), key(3), 'Portrait test')
     e = camera(4,4,0,sequence='other')
+    a.data.lens, e.data.lens = 29.32, 17.80
+    a.data.sensor_fit = e.data.sensor_fit = 'HORIZONTAL'
     f = camera(5,-4,0,True,sequence='other')
     g = camera(6,0,16,packed=False)
     h = camera(7,0,20,True,packed=False)

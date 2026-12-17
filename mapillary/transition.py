@@ -8,6 +8,10 @@ from mathutils import Matrix, Vector
 
 from ..viewport.draw import DISPLAY_RGB_GLSL
 from ..viewport.transition import Transition, perspective
+from .perspective import horizontal_focal
+
+
+SEPARATE_ZOOM_RATIO = 1.25
 
 
 # Both the stationary and moving viewer must use the same spherical mapping,
@@ -146,9 +150,7 @@ class CaptureView:
             if data.show_passepartout:
                 self.shade = data.passepartout_alpha
             w, h = ref.size
-            vertical = data.sensor_fit == 'VERTICAL' or (data.sensor_fit == 'AUTO' and h > w)
-            sensor = data.sensor_height if data.sensor_fit == 'VERTICAL' else data.sensor_width
-            self.fx = data.lens/sensor * (h/w if vertical else 1.)
+            self.fx = horizontal_focal(data, w, h)
             self.fy = self.fx*w/h
 
     def projection(self, frame):
@@ -175,14 +177,43 @@ class CaptureView:
         return (Matrix.Diagonal((self.fx,self.fy,-1.)) @ matrix).to_4x4()
 
 
+def _ease(fraction):
+    t = min(1., max(0., fraction))
+    return t*t*(3.-2.*t)
+
+
 class CameraMove(Transition):
     """Eased virtual eye with bounded image motion for uncertain depth."""
-    def __init__(self, source, target):
+    def __init__(self, source, target, frame):
         self.delta = target.position-source.position
         self.angle = 2*math.acos(min(1., abs(source.look.dot(target.look))))
         # Give long sequence gaps and large turns more time to be legible.
-        duration = .42 + .18*self.angle/math.pi + .22*min(1., self.delta.length/60.)
-        super().__init__(source, target, duration)
+        self.travel_duration = .42 + .18*self.angle/math.pi + .22*min(1., self.delta.length/60.)
+        # Compare actual viewport magnification, including fit, aspect and manual
+        # zoom. Choose the ordering once so resizing cannot restart a phase.
+        af = source.projection(frame)[2]
+        bf = target.projection(frame)[2]
+        ratio = max(af,bf)/min(af,bf)
+        self.zoom_duration = 0.
+        if ratio >= SEPARATE_ZOOM_RATIO:
+            self.zoom_duration = min(.32, .14 + .16*math.log2(ratio))
+        # Travel at the tighter framing. This crops the wider image during
+        # the blend without requiring pixels beyond the narrower photograph.
+        self.travel_start = self.zoom_duration if bf > af else 0.
+        self.zoom_weight = 0.
+        super().__init__(source, target, self.travel_duration+self.zoom_duration)
+
+    def advance(self):
+        complete = super().advance()
+        if self.zoom_duration:
+            # Pose, frame and photo blend share the travel weight. A completed
+            # blend can still have a stationary zoom-out left before handoff.
+            self.weight = _ease((self.elapsed-self.travel_start)/self.travel_duration)
+            zoom_start = 0. if self.travel_start else self.travel_duration
+            self.zoom_weight = _ease((self.elapsed-zoom_start)/self.zoom_duration)
+        else:
+            self.zoom_weight = self.weight
+        return complete
 
     def cue(self):
         """Explain the travel even when the scene contains no meshes."""
@@ -216,7 +247,7 @@ class CameraMove(Transition):
                        (2*cx+width)/w-1., (2*cy+height)/h-1.)
         # Interpolate angular FOV, never millimetres from different sensors.
         fa, fb = 2*math.atan(h/(2*af)), 2*math.atan(h/(2*bf))
-        fov = fa+(fb-fa)*t
+        fov = fa+(fb-fa)*self.zoom_weight
         f = h/(2*math.tan(fov/2))
         eye = a.position.lerp(b.position, t)
         look = a.look.slerp(b.look, t).normalized()

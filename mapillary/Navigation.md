@@ -30,6 +30,14 @@ dependency on the optional building analysis package.
   metres plus `24 × (1 − cos(off-axis angle))` plus
   `5 × (1 − cos(change in viewing direction))`, subtracting 1 for the same
   known sequence. A panorama can face any direction.
+* For two perspective photos, prefer a similar horizontal field of view.
+  Compare the focal lengths in units of upright image width, accounting
+  for sensor fit. Let `r` be the larger value divided by the smaller.
+  Add `min(2, 4 × max(0, r − 1.10))` to the spatial score before comparing
+  dates. The first 10% is free and the maximum cost equals two metres.
+  A large change can still win, including when it is the only option.
+  Skip this adjustment for panoramas, proxy lenses and unknown calibration.
+  No photos are opened to rank candidates. Sequence order is unchanged.
 * In each sector, compare candidates within 2 points of the best spatial
   score. Add 0.5 points per year (365.25 days) older than the newest photo
   in that group, capped at 2 points. Undated photos receive the full penalty
@@ -53,7 +61,7 @@ minimum applies only to steps. Both searches use the same visible, filtered
 index and revalidate the destination before loading and displaying it.
 
 The turn score is distance in metres plus `24 × (1 − cos(heading error))`.
-The same bounded age penalty as for steps applies to comparable turn candidates.
+Apply the same field-of-view and age penalties as for steps.
 The offset of the camera to one side of the street does not determine its turn
 direction. `photo_actions` reserves each winning destination for its curved arrow
 and chooses straight steps from the remaining cameras. Each side independently
@@ -116,7 +124,7 @@ packed photo. Only an explicit navigation action can fetch an image. While
 it loads, the source stays live. A newer request replaces a pending download.
 
 Once both images are usable, [CameraMove](transition.py) uses the shared
-[Transition](../viewport/transition.py) and the existing viewer timer. A step
+[Transition](../viewport/transition.py) and the existing viewer timer. Travel
 takes 0.42–0.82 seconds depending on distance and angular change. The eye
 interpolates between the actual world positions. Quaternion slerp follows the
 short arc, including for pitched or rolled photos. Zoom interpolates the
@@ -125,6 +133,16 @@ sensor fit and lens. A panorama keeps the current world bearing independently
 of its capture rotation. A direction and horizontal distance label helps in
 views without nearby mesh geometry.
 
+* Compare the two projections' focal lengths in viewport pixels when the
+  move starts. This includes the fitted image size, manual framing and
+  any panorama zoom. Below a ratio of 1.25, interpolate the field of view
+  during travel. At or above 1.25, travel at the tighter framing and use
+  a separate eased zoom lasting `min(0.32, 0.14 + 0.16 × log₂(ratio))` seconds.
+  Zoom in on the source before moving to a narrower view. When moving to
+  a wider view, finish the pose change and blend first, then zoom out on
+  the destination. This keeps the wider photo cropped during travel.
+  Phase times stay fixed on resize. The overall clock drives the UI fades
+  and handoff, even when the photo blend has already finished.
 * For steps involving ordinary photos the viewer uses a temporary camera
   local to the 3D View. The photo shader and the camera share the same
   interpolated optical center and vertical FOV. This preserves the projection
@@ -198,7 +216,8 @@ no per-frame edits to imported camera objects or scene render dimensions.
   --enable-event-simulate` and pass `--artifacts <directory>` after `--`.
   It uses packed photos and delayed in-memory HTTP fixtures. It samples
   actual GPU blend colors and opacity, checks intermediate eye positions,
-  resizing, rapid retargeting, cancellation, deletion, failed handoff rollback
+  fixed magnification during a two-way lens change, ranking across sensor
+  sizes, resizing, rapid retargeting, cancellation, deletion, failed handoff rollback
   and exit in mid-motion. It also checks
   the GPU pixels for all three curved arrows and tests filtering and locking.
   Add `--count 10000` for the scale case, which also alternates two 4096×2048
