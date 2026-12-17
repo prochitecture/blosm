@@ -274,7 +274,10 @@ class MapillaryViewer(PhotoBrowser):
             if not b.ref.image.has_data or b.ref.image.get('mapillary_image_id') != b.key:
                 raise RuntimeError('The requested photo is no longer available')
             if not motion.advance():
-                self.apply_motion()
+                if self.update_navigation_fade():
+                    self.refresh()  # Layout also reapplies the current projection.
+                else:
+                    self.apply_motion()
                 return
             follow = motion.follow_up
             # A skipped flat endpoint can be held by the overlay. It needs no
@@ -284,6 +287,8 @@ class MapillaryViewer(PhotoBrowser):
                 # Drop the old source before acquiring the next pair of textures.
                 del motion, a, b
                 self.move(follow)
+                if self.motion:
+                    self.motion.continuing = True
         except (ValueError, RuntimeError, ReferenceError) as exc:
             if self.motion:
                 self.abort_move()
@@ -519,9 +524,13 @@ class MapillaryViewer(PhotoBrowser):
 
     def photo_rect(self, frame):
         if self.motion or self.preview:
-            source = (self.motion or self.preview).source
-            x, y, width = source.framing.preview(frame, source.ref.size)
-            height = width*source.ref.size[1]/source.ref.size[0]
+            # Anchor fading arrows to the endpoint where they can be used.
+            move = self.motion or self.preview
+            endpoint = move.target if self.controls.incoming else move.source
+            if endpoint.navigation:
+                return frame.available
+            x, y, width = endpoint.framing.preview(frame, endpoint.ref.size)
+            height = width*endpoint.ref.size[1]/endpoint.ref.size[0]
             return Rect(x-width/2, y-height/2, width, height)
         # Blender updates this matrix when the user pans/zooms the native
         # camera view, even when the WINDOW region has not been resized.
@@ -556,7 +565,7 @@ class MapillaryViewer(PhotoBrowser):
             self.shader.uniform_float('clip_rect',painter.pixel_clip())
             self.shader.uniform_sampler('photo_texture',self.image_ref.texture)
             self.batch.draw(self.shader)
-        if not self.immersive:
+        if not self.immersive and not self.motion:
             self.controls.fit_ground(self.photo_rect(frame))
         self.controls.draw(painter)
 

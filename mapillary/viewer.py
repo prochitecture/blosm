@@ -3,7 +3,7 @@ import bpy
 
 from ..downloads.diagnostics import redact_text
 from ..progressive import blender as runtime
-from ..viewport.browse import BrowseControls
+from ..viewport.browse import BrowseControls, navigation_fade
 from ..viewport.session import Surface
 from . import photo
 from .navigation import Cameras, date_label
@@ -71,15 +71,36 @@ class PhotoBrowser(Surface):
         self.refresh()
         self.tick(.004)
 
+    def update_navigation_fade(self):
+        """Only change the displayed choices once the outgoing group is transparent."""
+        motion, ui = self.motion, self.controls
+        incoming, ui.navigation_alpha = navigation_fade(
+            motion.elapsed, motion.duration, continuing=motion.continuing,
+            queued=motion.follow_up is not None)
+        changed = incoming != ui.incoming
+        ui.incoming = incoming
+        return changed
+
     def refresh(self):
         if self.session.closed:
             return
         if self.ready:
             cursor = self.image_ticket.key if self.target is not None and not self.failed else None
-            if self.motion and self.motion.follow_up:
-                cursor = self.motion.follow_up
-            self.controls.set_moves(*self.cameras.choices(self.obj, self.yaw, cursor),
-                                    turn_in_place=self.turn_around if self.immersive else None)
+            if self.motion:
+                # The shortcut cursor can already be another step ahead. Freeze
+                # the outgoing strip and fade in the actual destination's choices.
+                cursor = self.motion.follow_up or cursor
+                self.controls.set_shortcuts(self.cameras.choices(self.obj, self.yaw, cursor)[0])
+                self.update_navigation_fade()
+                if self.controls.incoming:
+                    target = self.motion.target
+                    yaw = target.navigation.yaw if target.navigation else None
+                    self.controls.set_moves(*self.cameras.choices(target.obj, yaw),
+                                            turn_in_place=self.turn_around if target.navigation else None)
+            else:
+                self.controls.set_shortcuts()
+                self.controls.set_moves(*self.cameras.choices(self.obj, self.yaw, cursor),
+                                        turn_in_place=self.turn_around if self.immersive else None)
         if self.session.frame:
             self.layout(self.session.frame)
         self.session.invalidate()
@@ -103,7 +124,7 @@ class PhotoBrowser(Surface):
             enabled=self.ready and self.mode=='OBJECT' and not self.locked,
             credit='Mapillary · CC-BY-SA', caption=caption, status=self.status,
             pending=self.target is not None and not self.motion, failed=self.failed,
-            image=None if self.immersive else self.photo_rect(frame))
+            image=None if self.immersive and not self.motion else self.photo_rect(frame))
 
     def update_mode(self):
         # Sync Blender's native checkbox on input and idle ticks alike. The

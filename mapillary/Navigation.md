@@ -157,9 +157,17 @@ views without nearby mesh geometry.
   packed bytes and undo data separately. Oversized cached images bypass blending.
   No image is decoded, downloaded or copied per frame.
 
-During movement, overlay navigation remains active. A single follow-up key
-is retained and the sequence counter advances from it. On arrival, keep an
-intermediate flat photo on the overlay if a newer request is pending. Only a
+When a camera move starts, the sequence buttons and counter, ground arrows
+and turns fade out together over 100 ms. The destination's controls fade in
+over the last 100 ms. These controls have no pointer targets or tooltips
+until arrival. The travel cue, lock, opacity, credit and exit stay available.
+Arrow keys and Alt+Arrow still work. Sequence shortcuts advance from the
+latest request and only one follow-up is retained. Consecutive cached moves
+skip the intermediate fade-in and fade-out. Controls remain available while
+waiting for a download. In-place panorama rotation and zoom are unaffected.
+
+On arrival, keep an intermediate flat photo on the overlay if a newer
+request is pending. Only a
 settled flat destination calls `switch_photo` and creates a camera-view undo
 step. If the follow-up fails or is cancelled, settle the intermediate photo.
 Recheck visibility, pose, ticket and image before committing. A failed native

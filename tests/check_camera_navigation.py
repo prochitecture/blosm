@@ -372,8 +372,22 @@ def check_moves(s, a, b, d, e):
     s.move(key(1))
     check('prepared move retains source and both images until handoff',
           s.motion and s.obj==scene.camera==a and s.motion.target.obj==b and not transports)
+    ui = s.controls
+    sample_move(s,.05/s.motion.duration)
+    check('source controls fade out without changing the displayed sequence number',
+          not ui.navigation.visible and ui.title=='1 / 6' and abs(ui.navigation_alpha-.5)<1e-4)
     check_blend_pixels(s)
+    check('incoming panorama uses its own ground layout and sequence position',
+          ui.incoming and ui.title=='2 / 6' and ui.navigation_alpha>.98
+          and ui.image==s.session.frame.available and ui.turn_in_place and ui.moves['forward']==key(2))
     sample_move(s,.5)
+    check('moving camera hides both navigation groups and leaves corner controls live',
+          not ui.navigation_alpha and not ui.navigation.visible and ui.message.width
+          and all(item in tuple(ui.root.leaves()) for item in (ui.close,ui.lock,ui.slider,ui.credit)))
+    s.handle(InputEvent('RIGHT_ARROW','PRESS',alt=True))
+    check('hidden sequence advances from the current target',s.motion.follow_up==key(2))
+    s.handle(InputEvent('LEFT_ARROW','PRESS',alt=True))
+    check('hidden sequence can remove a queued step',s.motion.follow_up is None)
     check('transient projection belongs only to the browsing viewport',
           space.use_local_camera and not space.camera.users_collection
           and space.camera!=scene.camera and space.camera!=layer.objects.active)
@@ -424,11 +438,20 @@ def check_moves(s, a, b, d, e):
     s.move(key(4))
     check('only the latest request follows the active move',
           s.motion is motion and motion.follow_up==key(4) and not transports)
+    sample_move(s,.98)
+    check('no fade-in at skipped destination',not ui.navigation_alpha)
     sample_move(s,1.1)
     check('queued step skips intermediate portrait scene and undo edits',
           s.motion and s.motion.source.obj==s.obj==d and s.motion.target.obj==e and scene.camera==a
           and photo.photo_background(d) is None and not transports)
+    check('no navigation flash at the start of the queued move',not ui.navigation_alpha)
+    sample_move(s,.95)
+    check('last step fades in the new sequence',ui.incoming and 0<ui.navigation_alpha<1
+          and ui.title=='1 / 2' and ui.moves['next']==key(5))
+    sample_move(s,1.1)
     yield from wait_for(lambda:s.obj==e)
+    check('navigation active on arrival',ui.navigation.visible and ui.navigation_alpha==1
+          and ui.shortcuts is None and ui.title=='1 / 2')
     check('queued step settles on final native camera',
           not s.preview and s.obj==scene.camera==e and fitted(s) and space.lens==initial[-1])
     check('successive moves release their shared projection',released())
@@ -685,8 +708,17 @@ def scenario():
             bpy.ops.screen.screenshot(filepath=str(folder/'previous_hint.png'))
             framing = relative_framing(s)
             s.controls.go('previous')
-            for t in (0., .3, .5, .7, .999):
+            for t in (0., .1, .3, .5, .7, .9, .999):
                 sample_move(s,t)
+                ui = s.controls
+                if t == .5:
+                    check('Berlin midpoint has only travel cue and persistent controls',
+                          not ui.navigation.visible and not ui.navigation_alpha
+                          and ui.message.width and ui.slider.visible and ui.lock.visible
+                          and ui.close.visible and ui.credit.visible)
+                if t == .999:
+                    check('Berlin destination fades in with the previous sequence number',
+                          ui.incoming and ui.title=='7 / 8' and ui.navigation_alpha>.99)
                 yield
                 yield
                 bpy.ops.screen.screenshot(filepath=str(folder/f'berlin_step_{round(100*t):03d}.png'))
@@ -970,6 +1002,7 @@ def scenario():
     yield from wait_for(lambda:transports[-1].waiting)
     old = transports[-1]
     check('uncached request keeps original native view',s.target==g and scene.camera==s.obj==d)
+    check('navigation stays active during download',ui.navigation.visible and ui.navigation_alpha==1)
     s.handle(InputEvent('UP_ARROW','PRESS'))
     check('repeating a spatial step leaves the same transfer running',len(transports)==1 and not old.closed)
     s.handle(InputEvent('UP_ARROW','PRESS',alt=True))

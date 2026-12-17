@@ -126,6 +126,7 @@ def ground_arrow_shader():
     info.push_constant('VEC4', 'step_data')
     info.push_constant('VEC4', 'clip_rect')
     info.push_constant('FLOAT', 'highlight')
+    info.push_constant('FLOAT', 'alpha_scale')
     info.push_constant('INT', 'turn')
     interface = gpu.types.GPUStageInterfaceInfo('blosm_ground_arrow')
     interface.smooth('VEC2', 'local_pos')
@@ -185,13 +186,14 @@ def ground_arrow_shader():
         float alpha = white + shadow * (1.0 - white) + blue;
         vec3 rgb = vec3(white) + blue * vec3(0.0, 0.72, 0.98);
         if (alpha < 0.001) discard;
-        fragColor = vec4(rgb / alpha, alpha);
+        fragColor = vec4(rgb / alpha, alpha * alpha_scale);
     }''')
     return gpu.shader.create_from_info(info)
 
 
 class Painter:
     def __init__(self):
+        self._opacity = 1.
         self.shader = gpu.shader.from_builtin('UNIFORM_COLOR')
         self.batch = batch_for_shader(self.shader,'TRI_FAN',{'pos':((0,0),(1,0),(1,1),(0,1))})
         self.widget_shader = widget_shader()
@@ -248,6 +250,19 @@ class Painter:
         try: yield
         finally:self.clip_rect=old
 
+    @contextmanager
+    def fade(self, opacity):
+        """Scale only the enclosed drawing operations, including text and icons."""
+        previous = self._opacity
+        self._opacity *= max(0., min(1., opacity))
+        try:
+            yield
+        finally:
+            self._opacity = previous
+
+    def _color(self, color):
+        return color if self._opacity == 1. else (*color[:3], color[3]*self._opacity)
+
     def pixel_clip(self):
         x,y,_,_=gpu.state.viewport_get()
         r,s=self.clip_rect,self.frame.scale
@@ -263,7 +278,7 @@ class Painter:
             gpu.matrix.translate((rect.x*s,rect.y*s,0))
             gpu.matrix.scale((rect.width*s,rect.height*s,1))
             self.shader.bind()
-            self.shader.uniform_float('color',color)
+            self.shader.uniform_float('color',self._color(color))
             self.batch.draw(self.shader)
 
     def _bind_quad(self, shader, rect):
@@ -291,16 +306,16 @@ class Painter:
         border = max(1, round(.7*s)) if outline is not None else 0
         shader.uniform_float('metrics', (w, h, border, max(0., min(1., fraction))))
         shader.uniform_float('radii', tuple(radius if corner else 0. for corner in corners))
-        shader.uniform_float('background', color)
-        shader.uniform_float('outline', outline or color)
-        shader.uniform_float('item_color', fill or color)
+        shader.uniform_float('background', self._color(color))
+        shader.uniform_float('outline', self._color(outline or color))
+        shader.uniform_float('item_color', self._color(fill or color))
         shader.uniform_float('shading', shading)
         self.batch.draw(shader)
 
     def icon(self, rect, name, color):
         shader = self.icon_shader
         self._bind_quad(shader, rect)
-        shader.uniform_float('ink', color)
+        shader.uniform_float('ink', self._color(color))
         shader.uniform_int('symbol', _ICONS[name])
         self.batch.draw(shader)
 
@@ -354,6 +369,7 @@ class Painter:
         shader.uniform_float('step_data', (*direction, RADIUS, DEPTH))
         shader.uniform_float('clip_rect', self.pixel_clip())
         shader.uniform_float('highlight', .43 if active else 0.)
+        shader.uniform_float('alpha_scale', self._opacity)
         shader.uniform_int('turn', _TURN_SYMBOLS.get(action, 0))
         self.batch.draw(shader)
 
@@ -411,7 +427,7 @@ class Painter:
         if center:
             x += (max_width-blf.dimensions(0,value)[0]/s)/2
         blf.position(0,round(x*s),round(y*s),0)
-        blf.color(0,*(color or self.theme.panel.text))
+        blf.color(0,*self._color(color or self.theme.panel.text))
         blf.draw(0,value)
         # Blender's font drawing can disable blending for subsequent widgets.
         gpu.state.blend_set('ALPHA')
@@ -428,7 +444,7 @@ class Painter:
         with self.clip(rect):
             self.image_shader.bind()
             self.image_shader.uniform_float('bounds',(target.x/region.width,target.y/region.height,target.width/region.width,target.height/region.height))
-            self.image_shader.uniform_float('opacity',opacity)
+            self.image_shader.uniform_float('opacity',opacity*self._opacity)
             self.image_shader.uniform_int('premultiplied',int(reference.premultiplied))
             self.image_shader.uniform_float('clip_rect',self.pixel_clip())
             self.image_shader.uniform_sampler('image_texture',reference.texture)

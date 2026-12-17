@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mapillary.neighbors import Capture, Index, photo_actions, spatial_steps, spatial_turns
-from viewport.browse import BrowseControls
+from viewport.browse import BrowseControls, navigation_fade
 from viewport.ground import DEPTH, DIRECTIONS, RADIUS, SQUASH, directions
 from viewport.ui import InputEvent, Rect, HANDLED, PASS_THROUGH
 
@@ -133,6 +133,49 @@ class Controls(unittest.TestCase):
         self.ui.layout(Rect(13,11,w,h), ready=True, enabled=enabled,
                        credit='Source', caption='2026',
                        status='',pending=False,failed=False)
+
+    def test_navigation_fade(self):
+        for duration in (.42, .82):
+            for elapsed, incoming, opacity in ((0,False,1),(.05,False,.5),(.1,False,0),
+                    (duration/2,False,0),(duration-.05,True,.5),(duration,True,1)):
+                endpoint, alpha = navigation_fade(elapsed, duration)
+                self.assertEqual(endpoint, incoming)
+                self.assertAlmostEqual(alpha, opacity)
+            self.assertEqual(navigation_fade(duration-.01,duration,queued=True),(False,0))
+            self.assertEqual(navigation_fade(.01,duration,continuing=True),(False,0))
+        self.assertEqual(navigation_fade(0,0),(True,1))
+
+    def test_moving_shortcuts_are_independent_of_fading_controls(self):
+        ui = self.ui
+        self.layout(1060,620)
+        r = ui.arrows['next'].rect
+        x,y = r.x+5,r.y+5
+        ui.handle(InputEvent('LEFTMOUSE','PRESS',x,y))
+        self.assertIs(ui.router.capture,ui.arrows['next'])
+        ui.set_shortcuts(dict(next='E',turn_left='F'))
+        self.assertIsNone(ui.router.capture)
+        self.assertIsNone(ui.router.focus)
+        self.assertIsNone(ui.router.hover)
+        self.assertFalse(ui.covers(x,y))
+        self.assertNotIn(ui.counter,ui.root.leaves())
+        self.assertNotIn(ui.arrows['forward'],ui.root.leaves())
+        ui.handle(InputEvent('LEFTMOUSE','RELEASE',x,y))
+        ui.handle(InputEvent('RIGHT_ARROW','PRESS',alt=True))
+        ui.handle(InputEvent('LEFT_ARROW','PRESS'))
+        self.assertEqual(self.visited,['E','F'])
+        ui.set_shortcuts()
+        self.assertIs(ui.root.hit(x,y),ui.arrows['next'])
+
+    def test_travel_cue_does_not_move_arrows_in_a_short_view(self):
+        ui = self.ui
+        self.layout(960,320)
+        resting = ui.pad
+        self.assertIsNotNone(resting)
+        ui.set_shortcuts({})
+        ui.layout(ui.root.rect, ready=True, enabled=True, credit='Source', caption='2026',
+                  status='Back  ·  15 m', pending=False, failed=False)
+        self.assertTrue(ui.message.width)
+        self.assertEqual(resting,ui.pad)
 
     def test_shortcuts_and_resize(self):
         self.layout(1060,620)

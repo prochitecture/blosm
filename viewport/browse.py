@@ -11,6 +11,21 @@ HINTS = {'previous':'Previous (Alt + Left)', 'next':'Next (Alt + Right)',
          'forward':'Move forward', 'back':'Move back', 'left':'Move left', 'right':'Move right'}
 
 
+def navigation_fade(elapsed, duration, *, continuing=False, queued=False):
+    """Return the endpoint to draw (True for destination) and its opacity."""
+    fade = min(.1, duration/2)
+    if fade <= 0:
+        return True, 1.
+    remaining = duration-elapsed
+    incoming = remaining <= fade and not queued
+    if incoming:
+        alpha = 1.-remaining/fade
+    else:
+        alpha = 0. if continuing else 1.-elapsed/fade
+    alpha = max(0., min(1., alpha))
+    return incoming, alpha*alpha*(3.-2.*alpha)
+
+
 class ExitButton(Button):
     def contains(self, x, y):
         r = self.rect
@@ -53,11 +68,15 @@ class BrowseControls:
         self.arrows.update({key: GroundArrow(key, '', lambda k=key: self.go(k))
                             for key in DIRECTIONS + TURNS})
         self.counter = Widget('counter')
-        self.root = Container('viewer', [self.close, self.counter, self.slider, self.credit, self.retry,
-                                        self.cancel, *self.arrows.values()])
+        self.navigation = Container('navigation', [self.counter, *self.arrows.values()])
+        self.root = Container('viewer', [self.close, self.slider, self.credit, self.retry,
+                                        self.cancel, self.navigation])
         if self.lock:
             self.root.children.append(self.lock)
         self.router = Router(self.root)
+        self.navigation_alpha = 1.
+        self.incoming = False
+        self.shortcuts = None
         self.moves = {}
         self.turn_in_place = None
         self.directions = {}
@@ -68,10 +87,25 @@ class BrowseControls:
         self.enabled = True
         self.order = self.toolbar = self.message = self.source_box = Rect(0,0,0,0)
 
+    def set_shortcuts(self, moves=None):
+        """While moving, route keys independently of the fading, inert buttons."""
+        self.shortcuts = moves
+        self.navigation.visible = moves is None
+        if moves is None:
+            self.navigation_alpha = 1.
+            self.incoming = False
+        else:
+            for attr in ('focus', 'hover', 'capture'):
+                if getattr(self.router, attr) in self.navigation.children:
+                    setattr(self.router, attr, None)
+
     def go(self, key):
         if not self.enabled:
             return
-        if key == 'turn_around' and self.turn_in_place:
+        if self.shortcuts is not None:
+            if key in self.shortcuts:
+                self.move(self.shortcuts[key])
+        elif key == 'turn_around' and self.turn_in_place:
             self.turn_in_place()
         elif key in self.moves:
             self.move(self.moves[key])
@@ -94,7 +128,7 @@ class BrowseControls:
 
     def layout(self, available, *, ready, enabled, credit, caption, status,
                pending, failed, image=None):
-        self.root.rect = available
+        self.root.rect = self.navigation.rect = available
         self.status, self.caption, self.enabled = status, caption, enabled
         pad = min(12., available.width/10, available.height/10)
         x, y = available.x+pad, available.y+pad
@@ -161,7 +195,8 @@ class BrowseControls:
         self.retry.rect = Rect(self.cancel.rect.x-(64 if self.cancel.visible else -12), self.message.y+3, 60, 22)
         if self.retry.visible and self.cancel.visible and w < 144:
             self.retry.visible = False
-        self.ground_top = row_top-(34 if has_message else 0)
+        # A transient travel cue must not resize the arrows at either endpoint.
+        self.ground_top = row_top-(34 if has_message and self.navigation.visible else 0)
         self.obstacles = [self.toolbar] if self.slider.visible else []
         if self.credit.visible:
             self.obstacles.append(self.source_box)
@@ -175,6 +210,10 @@ class BrowseControls:
         self.image = image
         self.pad = GroundPad.fit(image, self.root.rect, self.ground_top, self.obstacles,
                                  around='turn_around' in self.directions)
+        if self.pad and not self.navigation.visible and self.message.width:
+            # On very short views give the cue priority over the fading arrows.
+            if any(self.pad.bounds(d).overlaps(self.message) for d in self.directions.values()):
+                self.pad = None
         for key in DIRECTIONS + TURNS:
             arrow = self.arrows[key]
             arrow.visible = self.enabled and self.pad is not None and key in self.directions
@@ -188,7 +227,8 @@ class BrowseControls:
                 setattr(self.router, attr, None)
 
     def covers(self, x, y):
-        return (self.toolbar.contains(x,y) or self.order.contains(x,y) or self.source_box.contains(x,y)
+        return (self.toolbar.contains(x,y) or (self.navigation.visible and self.order.contains(x,y))
+                or self.source_box.contains(x,y)
                 or self.message.contains(x,y) or self.root.hit(x,y) is not None)
 
     def handle(self, event):
@@ -199,7 +239,7 @@ class BrowseControls:
             key = KEYS[event.type]
             if event.alt:
                 key = 'next' if key in ('forward','right') else 'previous'
-            elif 'turn_'+key in self.moves:
+            elif 'turn_'+key in (self.shortcuts if self.shortcuts is not None else self.moves):
                 key = 'turn_'+key
             if event.value == 'PRESS':
                 self.go(key)
@@ -216,10 +256,14 @@ class BrowseControls:
     def draw(self, painter):
         if self.slider.visible:
             painter.panel(self.toolbar)
-        r = self.order
-        if r.width:
-            painter.panel(r)
-            painter.label(self.counter.rect, self.title)
+        if self.navigation_alpha:
+            with painter.fade(self.navigation_alpha):
+                if self.order.width:
+                    painter.panel(self.order)
+                    painter.label(self.counter.rect, self.title)
+                # Detached from normal drawing and hit testing during motion.
+                if not self.navigation.visible:
+                    self.navigation.draw(painter, self.router)
         if self.credit.visible:
             painter.panel(self.source_box)
             if self.caption_rect.height:

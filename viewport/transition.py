@@ -17,6 +17,8 @@ class Transition:
         self.clock = clock
         self.started = self.sampled = clock()
         self.presented = False
+        self.elapsed = 0.
+        self.continuing = False  # Direct handoff from a previous move.
         self.weight = 0. if self.duration else 1.
         self.follow_up = None
 
@@ -27,7 +29,8 @@ class Transition:
     def advance(self):
         if self.duration:
             self.sampled = self.clock()
-            t = max(0., min(1., (self.sampled-self.started)/self.duration))
+            self.elapsed = max(0., min(self.duration, self.sampled-self.started))
+            t = self.elapsed/self.duration
             self.weight = t*t*(3.-2.*t)
         return self.weight == 1.
 
