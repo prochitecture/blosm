@@ -158,7 +158,8 @@ class MapillaryViewer(PhotoBrowser):
         else:
             pose, rotation, orientation, navigation = self.panorama_settings(obj)
             ref = self.panorama_ref(image, orientation) if image is not None else None
-        lease = TemporaryHide(obj, self.session.layer)
+        layer = self.session.layer
+        lease = TemporaryHide(obj, layer)
         self.release_panorama()
         self.image_ref, self.visibility = ref, lease
         self.pose, self.rotation, self.orientation = pose, rotation, orientation
@@ -168,6 +169,12 @@ class MapillaryViewer(PhotoBrowser):
         self.immersive = True
         # A later handoff to a flat photo starts with a fresh camera offset.
         self.photo_layout = self.framing = None
+        # A hidden object can be active without being selected. Change it only
+        # on entry, so later picking and editing remain under the user's control.
+        if self.mode == 'OBJECT':
+            if self.ready and layer.objects.active == self.obj:
+                self.obj.select_set(False, view_layer=layer)
+            layer.objects.active = obj
 
     @staticmethod
     def panorama_ref(image, orientation):

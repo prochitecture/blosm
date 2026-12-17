@@ -69,7 +69,6 @@ image['mapillary_image_id']=obj['mapillary_image_id']
 image['mapillary_creator']='Synthetic direction fixture'
 initial_camera=bpy.context.scene.camera
 initial_render=(bpy.context.scene.render.resolution_x,bpy.context.scene.render.resolution_y)
-initial_active=bpy.context.view_layer.objects.active
 pose=obj.matrix_world.copy()
 
 
@@ -151,9 +150,10 @@ def tick():
                 session,surface=state['session'],state['surface']
                 check('cached image opens without import/network',surface.ready and runtime.active is None)
                 check('GPU draw succeeds',session.error is None and not session.closed)
-                check('camera and scene state untouched',obj.matrix_world==pose and bpy.context.scene.camera==initial_camera
-                      and initial_render==(bpy.context.scene.render.resolution_x,bpy.context.scene.render.resolution_y)
-                      and bpy.context.view_layer.objects.active==initial_active)
+                check('pose and render settings untouched',obj.matrix_world==pose and bpy.context.scene.camera==initial_camera
+                      and initial_render==(bpy.context.scene.render.resolution_x,bpy.context.scene.render.resolution_y))
+                check('panorama camera active but invisible',bpy.context.view_layer.objects.active==obj
+                      and bpy.context.object==obj and obj.hide_get() and not obj.visible_get())
                 rv=area.spaces.active.region_3d
                 eye=rv.view_matrix.inverted().translation
                 check('viewport eye matches capture position',(eye-obj.location).length<1e-4)

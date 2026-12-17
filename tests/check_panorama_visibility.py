@@ -131,7 +131,7 @@ def tick():
                 second.close('USER')
                 check('restoring the old source does not steal the new selection',layer.objects.active==camera(OTHER)
                       and camera(OTHER).select_get() and not obj.select_get())
-                mesh=bpy.data.objects['Cube'];activate(mesh);open_camera();bpy.ops.object.mode_set(mode='EDIT')
+                mesh=bpy.data.objects['Cube'];open_camera();activate(mesh);bpy.ops.object.mode_set(mode='EDIT')
                 next_phase(2)
             elif p==2:
                 check('Edit Mode retains panorama and temporarily hidden source',viewport.current() is state['session']
@@ -169,7 +169,8 @@ def tick():
                 activate(camera(SOURCE));open_camera()
                 state['path']=str(args.artifacts/'saved_during_panorama.blend')
                 bpy.ops.wm.save_as_mainfile(filepath=state['path'])
-                check('saving resumes temporary hiding in the still-open viewer',not state['session'].closed and camera(SOURCE).hide_get())
+                check('saving resumes temporary hiding with the camera active',not state['session'].closed
+                      and camera(SOURCE).hide_get() and layer.objects.active==camera(SOURCE))
                 visibility.save_pre()
                 check('save preparation suspends temporary hiding and its markers',not camera(SOURCE).hide_get()
                       and not layer.blosm_temporary_hidden)

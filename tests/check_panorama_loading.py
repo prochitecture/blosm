@@ -215,6 +215,8 @@ def tick():
                 check('return to Object Mode resumes the same download and panorama',viewport.current() is state['session']
                       and runtime.active is None and state['mode_transport'].closed
                       and photo.cached_image('9100000000000006') is not None)
+                check('finishing the initial download respects a later manual selection',
+                      bpy.context.view_layer.objects.active==bpy.data.objects['Cube'])
                 finish();return None
         return .1
     except Exception:

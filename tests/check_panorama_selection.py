@@ -153,6 +153,9 @@ def tick():
                 state['look']=state['surface'].look.copy()
             elif step==2:
                 check('cached panorama ready without network: '+state['surface'].status,state['surface'].ready and runtime.active is None)
+                check('panorama becomes active and invisible without clearing unrelated selection',
+                      bpy.context.object==obj and bpy.context.view_layer.objects.active==obj
+                      and obj.hide_get() and selected()=={mesh})
                 click(mesh,jitter=True)
             elif step==3:
                 check('native click selects a mesh despite a small pointer jitter',selected()=={mesh}
@@ -245,21 +248,25 @@ def tick():
                       state['surface'].handle(ui.InputEvent('F','PRESS',100,state['session'].frame.region.height*.58,shift=True))==ui.PASS_THROUGH
                       and not state['session'].closed)
                 open_view()
-                check('a cached panorama can attach in another mode',viewport.current() is state['session'])
+                check('a cached panorama respects the active sculpt object',
+                      viewport.current() is state['session'] and bpy.context.active_object==mesh)
                 bpy.ops.object.mode_set(mode='OBJECT')
                 open_view()
+                bpy.context.view_layer.objects.active=mesh
                 bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
             elif step==15:
                 check('Weight Paint Mode keeps the panorama',bpy.context.mode=='PAINT_WEIGHT'
                       and not state['session'].closed and viewport.current() is state['session'])
                 bpy.ops.object.mode_set(mode='OBJECT')
                 open_view()
+                bpy.context.view_layer.objects.active=mesh
                 bpy.ops.object.mode_set(mode='VERTEX_PAINT')
             elif step==16:
                 check('Vertex Paint Mode keeps the panorama',bpy.context.mode=='PAINT_VERTEX'
                       and not state['session'].closed and viewport.current() is state['session'])
                 bpy.ops.object.mode_set(mode='OBJECT')
                 open_view()
+                bpy.context.view_layer.objects.active=mesh
                 bpy.ops.object.mode_set(mode='TEXTURE_PAINT')
             elif step==17:
                 check('Texture Paint Mode keeps the panorama',bpy.context.mode=='PAINT_TEXTURE'
@@ -267,8 +274,8 @@ def tick():
                 bpy.ops.object.mode_set(mode='OBJECT')
                 for item in tuple(selected()):item.select_set(False)
                 rig.select_set(True)
-                bpy.context.view_layer.objects.active=rig
                 open_view()
+                bpy.context.view_layer.objects.active=rig
                 bpy.ops.object.mode_set(mode='POSE')
             elif step==18:
                 check('Pose Mode keeps the panorama',bpy.context.mode=='POSE'

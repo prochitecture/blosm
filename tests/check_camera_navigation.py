@@ -282,6 +282,7 @@ def check_camera_lock(s):
           math.isclose(mesh.data.vertices[0].co.x,x+.125,abs_tol=1e-5)
           and camera.matrix_world==pose and viewport.current() is s.session
           and view==(s.view_state(),rv.view_camera_zoom,tuple(rv.view_camera_offset)))
+    check(title+' keeps the chosen mesh active after editing',layer.objects.active==mesh)
     if s.immersive:
         click(ui.lock)
     else:
@@ -975,6 +976,9 @@ def scenario():
     yield from wait_for(lambda:s.obj==b)
     check('ordinary to panorama in one viewer',s.immersive and b.hide_get()
           and scene.camera==a and space.region_3d.view_perspective=='PERSP' and s.ready)
+    check('hidden panorama replaces the ordinary camera as active object',
+          layer.objects.active==b and bpy.context.object==b and not b.visible_get()
+          and not a.select_get() and scene.camera==a)
     check('temporary hide keeps sequence position',ui.title=='2 / 6')
     check('panorama handoff keeps the toolbar and labels hidden',not any(view_controls(space)))
     yield from check_camera_lock(s)
@@ -999,6 +1003,9 @@ def scenario():
     check('panorama step carries look direction and transfers temporary hiding',
           s.obj==c and not b.hide_get() and c.hide_get()
           and abs(s.navigation.yaw-yaw)<1e-5 and abs(s.navigation.pitch-pitch)<1e-5)
+    check('panorama step activates the hidden destination and keeps unrelated selection',
+          layer.objects.active==c and bpy.context.object==c and not c.visible_get()
+          and scene.objects['Cube'].select_get() and scene.camera==a)
     check('look sensitivity after a move uses logical pixels',
           (s.navigation.width,s.navigation.height)==(s.session.frame.region.width,s.session.frame.region.height))
     check('eye moves to the requested panorama',(space.region_3d.view_matrix.inverted().translation-c.location).length<1e-4)
@@ -1011,6 +1018,7 @@ def scenario():
     s.cancel_load()
     check('cancel while moving restores panorama at original eye',
           s.obj==c and c.hide_get() and (space.region_3d.view_matrix.inverted().translation-c.location).length<.001)
+    check('cancel preserves the active panorama',layer.objects.active==c)
     if args.count:
         import gc
         import weakref
@@ -1082,6 +1090,7 @@ def scenario():
     yield from wait_for(lambda:s.obj==h or s.failed)
     check('newest download wins and switches to panorama',s.obj==h and h.hide_get()
           and not photo.cached_image(key(6)) and s.immersive and not s.failed)
+    check('downloaded panorama is active and hidden',layer.objects.active==h and not h.visible_get())
     around = ui.arrows['turn_around']
     original_turn = around.rect
     s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
@@ -1094,6 +1103,7 @@ def scenario():
           around.visible and around.rect==original_turn)
     check('failure leaves panorama, credit and controls usable',
           s.obj==h and s.ready and s.identity==key(7) and ui.retry.visible and h.hide_get())
+    check('failed request keeps the active panorama',layer.objects.active==h)
     yield
     bpy.ops.screen.screenshot(filepath=str(folder/'error.png'))
     click(ui.retry)
@@ -1156,6 +1166,8 @@ def scenario():
     yield from wait_for(lambda:s.cameras.index is not None)
     yield
     check('direct panorama hides controls',not any(view_controls(space)))
+    check('direct panorama is active and hidden',
+          window.view_layer.objects.active==current and current.hide_get() and not current.visible_get())
     check('prelocked panorama opens with controls locked',s.ready and s.locked and not s.controls.enabled)
     space.lock_camera = False
     s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))

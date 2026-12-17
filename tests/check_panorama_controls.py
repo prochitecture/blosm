@@ -210,8 +210,8 @@ def tick():
             elif p==9 and state['ticks']>12:
                 check('external navigation closes the viewer without restoring an old view',viewport.current() is None
                       and state['surface'].view_state()==state['external_view'])
-                mesh=bpy.data.objects['Cube'];mesh.select_set(True);bpy.context.view_layer.objects.active=mesh
                 open_view();wheel(1)
+                mesh=bpy.data.objects['Cube'];mesh.select_set(True);bpy.context.view_layer.objects.active=mesh
                 bpy.ops.object.mode_set(mode='EDIT');next_phase(10)
             elif p==10 and state['ticks']>8:
                 check('mode change keeps panorama and stops the zoom gesture',viewport.current() is state['session']

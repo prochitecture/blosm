@@ -110,8 +110,13 @@ starts a queued download or applies a late result.
 a valid lens correction) or the panoramic shader. Each successful flat step
 sets the scene camera, render dimensions and active camera and records an
 undo boundary when global undo is enabled. Image publication retains its own
-controller checkpoint. Entering a panorama leaves the render camera alone;
-only the new source camera is temporarily hidden. A new panorama preserves
+controller checkpoint. Entering a panorama in Object Mode activates its
+temporarily hidden camera on the viewer's view layer and leaves the scene
+render camera unchanged. Assign the active object only on entry or handoff
+so picking, mode changes and download completion respect later user choices.
+Use `view_layer.objects.active` to identify a hidden active object. In a
+Blender 5.3 3D View, `context.object` also returns it while
+`context.active_object` can return `None`. A new panorama preserves
 the look direction independently of its capture orientation. Exiting retains
 the displayed viewpoint. Edit modes keep native tool bindings and pause
 camera changes. Undo, file load and add-on shutdown close the session.
