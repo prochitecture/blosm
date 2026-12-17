@@ -182,7 +182,10 @@ until arrival. The travel cue, lock, opacity, credit and exit stay available.
 Arrow keys and Alt+Arrow still work. Sequence shortcuts advance from the
 latest request and only one follow-up is retained. Consecutive cached moves
 skip the intermediate fade-in and fade-out. Controls remain available while
-waiting for a download. In-place panorama rotation and zoom are unaffected.
+waiting for a download. Loading, retry and travel messages leave the ground
+arrows at their usual size and position. In very short views, only arrows
+that would overlap a message are temporarily hidden and removed from hit
+testing. In-place panorama rotation and zoom are unaffected.
 
 On arrival, keep an intermediate flat photo on the overlay if a newer
 request is pending. Only a

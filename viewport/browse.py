@@ -195,8 +195,9 @@ class BrowseControls:
         self.retry.rect = Rect(self.cancel.rect.x-(64 if self.cancel.visible else -12), self.message.y+3, 60, 22)
         if self.retry.visible and self.cancel.visible and w < 144:
             self.retry.visible = False
-        # A transient travel cue must not resize the arrows at either endpoint.
-        self.ground_top = row_top-(34 if has_message and self.navigation.visible else 0)
+        # Loading, retry and travel messages share the same overlay row.
+        # Keep their appearance independent of arrow size and position.
+        self.ground_top = row_top
         self.obstacles = [self.toolbar] if self.slider.visible else []
         if self.credit.visible:
             self.obstacles.append(self.source_box)
@@ -210,17 +211,15 @@ class BrowseControls:
         self.image = image
         self.pad = GroundPad.fit(image, self.root.rect, self.ground_top, self.obstacles,
                                  around='turn_around' in self.directions)
-        if self.pad and not self.navigation.visible and self.message.width:
-            # On very short views give the cue priority over the fading arrows.
-            if any(self.pad.bounds(d).overlaps(self.message) for d in self.directions.values()):
-                self.pad = None
         for key in DIRECTIONS + TURNS:
             arrow = self.arrows[key]
             arrow.visible = self.enabled and self.pad is not None and key in self.directions
-            arrow.pad = self.pad if arrow.visible else None
             if arrow.visible:
                 arrow.direction = self.directions[key]
                 arrow.rect = self.pad.bounds(arrow.direction)
+                # On short views keep the message and its buttons unobstructed.
+                arrow.visible = not arrow.rect.overlaps(self.message)
+            arrow.pad = self.pad if arrow.visible else None
         for attr in ('focus','hover','capture'):
             widget = getattr(self.router, attr)
             if widget and not (widget.visible and widget.enabled):

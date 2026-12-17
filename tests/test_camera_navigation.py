@@ -202,6 +202,42 @@ class Controls(unittest.TestCase):
         ui.set_shortcuts()
         self.assertIs(ui.root.hit(x,y),ui.arrows['next'])
 
+    def test_panorama_turn_stays_fixed_during_load_retry_and_transition(self):
+        ui = self.ui
+        ui.set_moves(dict(previous='B',forward='C'), '2 / 2', turn_in_place=lambda:None)
+        self.layout(960,320)
+        turn = ui.arrows['turn_around']
+        original = turn.rect
+        self.assertTrue(turn.visible)
+        for status,failed,moving in [('Loading photo…',False,False), ('Failed',True,False),
+                                     ('Forward  ·  383 m',False,True), ('',False,False)]:
+            with self.subTest(status=status):
+                ui.set_shortcuts({} if moving else None)
+                ui.layout(ui.root.rect, ready=True, enabled=True, credit='Source', caption='2026',
+                          status=status, pending=bool(status) and not moving, failed=failed)
+                self.assertEqual(turn.rect,original)
+                self.assertTrue(turn.visible)
+                x,y = original.x+original.width/2,original.y+original.height/2
+                self.assertIs(ui.root.hit(x,y),None if moving else turn)
+        self.layout(960,420)
+        self.assertGreater(turn.rect.width,original.width)
+
+    def test_small_view_only_suppresses_arrows_overlapping_load_message(self):
+        ui = self.ui
+        ui.set_moves(dict(previous='B',forward='C'), '2 / 2', turn_in_place=lambda:None)
+        self.layout(960,144)
+        turn,forward = ui.arrows['turn_around'],ui.arrows['forward']
+        original = turn.rect
+        self.assertTrue(forward.visible and turn.visible)
+        ui.layout(ui.root.rect, ready=True, enabled=True, credit='Source', caption='',
+                  status='Loading photo…', pending=True, failed=False)
+        self.assertTrue(ui.cancel.visible and turn.visible)
+        self.assertEqual(turn.rect,original)
+        self.assertFalse(forward.visible)
+        self.assertFalse(turn.rect.overlaps(ui.message))
+        self.layout(960,144)
+        self.assertTrue(forward.visible)
+
     def test_travel_cue_does_not_move_arrows_in_a_short_view(self):
         ui = self.ui
         self.layout(960,320)

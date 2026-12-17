@@ -1082,10 +1082,16 @@ def scenario():
     yield from wait_for(lambda:s.obj==h or s.failed)
     check('newest download wins and switches to panorama',s.obj==h and h.hide_get()
           and not photo.cached_image(key(6)) and s.immersive and not s.failed)
+    around = ui.arrows['turn_around']
+    original_turn = around.rect
     s.handle(InputEvent('DOWN_ARROW','PRESS',alt=True))
     yield from wait_for(lambda:transports[-1].waiting)
+    check('previous photo download keeps the panorama turn button fixed',
+          around.visible and around.rect==original_turn and ui.cancel.visible)
     transports[-1].failure = transports[-1].release = True
     yield from wait_for(lambda:s.failed)
+    check('retry message keeps the panorama turn button fixed',
+          around.visible and around.rect==original_turn)
     check('failure leaves panorama, credit and controls usable',
           s.obj==h and s.ready and s.identity==key(7) and ui.retry.visible and h.hide_get())
     yield
