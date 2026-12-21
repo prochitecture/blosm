@@ -268,6 +268,15 @@ class Painter:
         r,s=self.clip_rect,self.frame.scale
         return (x+r.x*s,y+r.y*s,x+(r.x+r.width)*s,y+(r.y+r.height)*s)
 
+    def backdrop(self, color):
+        """Cover the scene under translucent sidebars of a standalone surface."""
+        old = self.clip_rect
+        try:
+            self.clip_rect = self.frame.region
+            self.rect(self.frame.region, color)
+        finally:
+            self.clip_rect = old
+
     def rect(self,rect,color):
         s = self.frame.scale
         r=self.clip_rect

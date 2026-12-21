@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mapillary.neighbors import Capture, Index, photo_actions, spatial_steps, spatial_turns
+from imagery.neighbors import Capture, Index, photo_actions, spatial_steps, spatial_turns
 from mapillary.perspective import horizontal_focal
 from viewport.browse import BrowseControls, navigation_fade
 from viewport.ground import DEPTH, DIRECTIONS, RADIUS, SQUASH, directions

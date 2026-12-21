@@ -1,0 +1,274 @@
+"""Standalone, opaque multi-resolution panorama surface. No Blender scene IDs."""
+import math
+from urllib.error import HTTPError
+
+import bpy
+import blf
+import imbuf
+from mathutils import Matrix
+
+from ..downloads.transport import DownloadTransport
+from ..viewport.browse import BrowseControls
+from ..viewport.navigation import PanoramaControls
+from ..viewport.session import Surface
+from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
+from .pyramid import detail
+from .stream import Stream
+from .tile_draw import Projector, upload
+
+
+def project(page, navigation, frame, *, preview=False):
+    """Transform the upright viewer rays into the possibly rolled capture."""
+    spec = page.spec
+    capture = PanoramaControls()
+    capture.yaw, capture.pitch = spec.heading, spec.pitch
+    rotation = Matrix(capture.matrix()) @ Matrix.Rotation(-spec.roll, 3, 'Z')
+    local = rotation.transposed() @ Matrix(navigation.matrix())
+    axes = tuple(local.col[0]), tuple(local.col[1]), tuple(-local.col[2])
+    a = frame.available
+    height = max(1., a.height*frame.scale)
+    width = max(1., a.width*frame.scale)
+    sy = math.tan(navigation.fov/2)
+    page.rays = [tuple(x*scale for x in axis)
+                 for axis, scale in zip(axes, (sy*width/height, sy, 1.))]
+    page.update({} if preview else detail(spec, axes, width, height, navigation.fov))
+
+
+class TiledViewer(Surface):
+    requires_object_mode = True
+    close_label = 'Exit panorama'
+
+    def __init__(self, provider, source):
+        self.provider, self.source = provider, source
+        self.navigation = PanoramaControls()
+        self.controls = self.stream = self.projector = self.drag = None
+        self.target = self.blend = None
+        self.status = ''
+        self.locked = self.failed = self.loading = False
+
+    @property
+    def capturing(self):
+        return self.drag is not None or self.controls.router.capture is not None
+
+    @property
+    def animating(self):
+        return self.navigation.animating or self.blend is not None
+
+    @property
+    def preparing(self):
+        return bool(self.stream and self.stream.pending)
+
+    def attach(self, session):
+        super().attach(session)
+        if not hasattr(imbuf.types.ImBuf, 'with_buffer'):
+            raise RuntimeError('This Blender version lacks in-memory tile pixel access')
+        session.hide_view_controls()
+        session.painter.prepare_browse_controls()
+        self.projector = Projector()
+        self.controls = BrowseControls(self.move, session.request_close, None, None,
+            self.credit, self.retry, self.cancel, get_lock=lambda: self.locked, set_lock=self.lock)
+        settings = session.scene.blosm
+        workers = settings.downloadWorkers if settings.concurrentDownloads else 1
+        self.stream = Stream(self.source, DownloadTransport(max_requests=workers,
+                             max_bytes=4 << 20, max_buffer_bytes=16 << 20), upload)
+        self.move(None)
+
+    def credit(self):
+        current = self.stream.current
+        if current and current.spec.report_url:
+            bpy.ops.wm.url_open(url=current.spec.report_url)
+
+    def pointer_leave(self):
+        if self.controls.router.hover:
+            self.controls.router.hover = None
+            self.session.invalidate()
+
+    def cancel_gesture(self):
+        self.drag = None
+        self.navigation.stop_motion()
+        if self.controls:
+            self.controls.router.reset_capture()
+
+    def lock(self, value):
+        self.locked = value
+        self.cancel_gesture()
+        if value and self.loading:
+            self.cancel()
+        self.refresh()
+
+    def retry(self):
+        if self.failed:
+            self.move(self.target)
+
+    def cancel(self):
+        self.stream.cancel()
+        self.loading = self.failed = False
+        self.blend = self.target = None
+        self.status = ''
+        self.refresh()
+
+    def move(self, key):
+        if self.locked or self.blend is not None or (self.loading and key == self.target):
+            return
+        self.cancel_gesture()
+        self.loading, self.failed = True, False
+        self.target = key
+        self.status = 'Loading panorama…'
+        try:
+            self.stream.start(key)
+        except Exception as exc:
+            self.fail(exc)
+        self.refresh()
+        self.session.next_poll = 0.
+        self.session.request_animation()
+
+    def fail(self, exc):
+        self.stream.cancel()
+        self.failed, self.loading = True, False
+        self.blend = None
+        self.status = 'Could not load panorama'
+        if isinstance(exc, HTTPError):
+            self.status += ' (HTTP %d)' % exc.code
+        # The provider may include credentials in exception text. Never echo it.
+
+    def tick(self, budget_seconds):
+        if self.failed:
+            return .2
+        try:
+            changed = self.stream.step(budget_seconds)
+            page = self.stream.incoming
+            if page and page.ready and self.blend is None:
+                if self.stream.current:
+                    self.blend = 0.
+                    self.status = ''
+                    self.cancel_gesture()
+                    self.session.request_animation()
+                else:
+                    self.navigation.yaw = page.spec.heading
+                    self.finish_move()
+                self.refresh()
+            elif changed:
+                if self.stream.current and not self.loading:
+                    self.status = 'Some details unavailable' if self.stream.current.failed else ''
+                self.refresh(reproject=False)
+        except Exception as exc:
+            self.fail(exc)
+            self.refresh()
+        return .01 if self.preparing else .05
+
+    def finish_move(self):
+        self.stream.accept()
+        self.blend = self.target = None
+        self.loading = False
+        self.status = ''
+
+    def animate(self, seconds):
+        if self.blend is not None:
+            self.blend += seconds/.36
+            if self.blend >= 1.:
+                self.finish_move()
+                self.refresh()
+            else:
+                self.session.invalidate()
+        elif self.navigation.advance(seconds):
+            self.refresh()
+
+    def turn_around(self):
+        if not self.locked and self.blend is None:
+            self.navigation.turn_around()
+            self.session.request_animation()
+
+    def layout(self, frame):
+        a = frame.available
+        self.navigation.resize(a.width, a.height)
+        self.refresh()
+
+    def refresh(self, *, reproject=True):
+        frame = self.session.frame
+        if not frame:
+            return
+        page = self.stream.current
+        nav = self.navigation
+        if page and reproject:
+            project(page, nav, frame)
+            if self.blend is not None:
+                project(self.stream.incoming, nav, frame, preview=True)
+            self.session.next_poll = 0.
+        ready = page is not None
+        enabled = ready and not self.locked and self.blend is None
+        moves, bearings = page.spec.directions(nav.yaw) if enabled else ({}, {})
+        self.controls.set_moves(moves, '', bearings=bearings,
+                                turn_in_place=self.turn_around if enabled else None)
+        report = ready and page.spec.report_url
+        a = frame.available
+        self.controls.layout(a, ready=ready, enabled=enabled,
+            credit='Report a problem with this image' if report else '',
+            credit_width=252, caption='', status=self.status,
+            pending=self.loading or self.failed, failed=self.failed)
+        if not report:
+            self.controls.credit.visible = False
+            self.controls.source_box = Rect(0,0,0,0)
+        if page:
+            credits = [page.spec.copyright]
+            if self.blend is not None and self.stream.incoming.spec.copyright not in credits:
+                credits.append(self.stream.incoming.spec.copyright)
+            self.attribution = '   '.join(filter(None, (getattr(self.provider, 'brand', self.provider.name), *credits)))
+            blf.size(0, 12*frame.scale)
+            width = 24+blf.dimensions(0, self.attribution)[0]/frame.scale
+            stack = report and a.width < width+36+self.controls.source_box.width
+            self.credit_box = Rect(a.x+12, a.y+(51 if stack else 12), width, 28)
+            self.can_draw = (a.width >= width+24 and a.height >= (160 if stack else 115)
+                             and (not report or (self.controls.credit.visible and a.width >= 276)))
+            self.controls.obstacles.append(self.credit_box)
+            self.controls.image = None
+            self.controls.fit_ground(a)
+        self.session.invalidate()
+
+    def handle(self, event):
+        # Opaque imagery has no selectable scene behind it.
+        if self.drag and event.type in ('MOUSEMOVE', 'LEFTMOUSE'):
+            delta = self.drag.move(event.x, event.y)
+            if delta and self.navigation.drag(*delta):
+                self.refresh()
+            if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                self.drag = None
+            return HANDLED
+        if self.controls.handle(event) == HANDLED:
+            return HANDLED
+        if self.stream.current and not self.locked and self.blend is None:
+            if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
+                self.navigation.stop_motion()
+                self.drag = ClickDrag(event, 2.)
+            elif event.type in {'WHEELUPMOUSE','WHEELDOWNMOUSE','NUMPAD_PLUS','NUMPAD_MINUS'} and event.value == 'PRESS':
+                self.navigation.wheel(1 if event.type in {'WHEELUPMOUSE','NUMPAD_PLUS'} else -1)
+                self.session.request_animation()
+        if event.type in {'MOUSEMOVE','MIDDLEMOUSE','LEFTMOUSE','RIGHTMOUSE','WHEELUPMOUSE',
+                          'WHEELDOWNMOUSE','NUMPAD_PLUS','NUMPAD_MINUS','TRACKPADPAN','TRACKPADZOOM'}:
+            return HANDLED
+        if event.value == 'PRESS':
+            self.session.request_close()
+        return PASS_THROUGH
+
+    def draw(self, frame, painter):
+        a, page = frame.available, self.stream.current
+        painter.backdrop((.04,.04,.04,1.))
+        if page:
+            if self.can_draw:
+                self.projector.draw(frame, page)
+                if self.blend is not None:
+                    t = self.blend
+                    self.projector.draw(frame, self.stream.incoming, t*t*(3.-2.*t))
+                box = self.credit_box
+                painter.rect(box, (0.,0.,0.,.82))
+                painter.text(self.attribution, box.x+10, box.y+9, size=12, color=(1.,1.,1.,1.))
+            else:
+                painter.label(a, 'Enlarge the viewport to show the panorama')
+        self.controls.draw(painter)
+
+    def detach(self, reason):
+        self.cancel_gesture()
+        if self.stream:
+            self.stream.close()
+        if self.controls:
+            self.controls.root.dispose()
+        self.source = self.stream = self.projector = None

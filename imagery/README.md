@@ -1,0 +1,164 @@
+# Panoramas & photos · imagery API v1
+
+Select **Panoramas & photos** in the Blosm sidebar. A single registered source
+appears as **Provider: Mapillary**. With multiple sources, choose one from the
+Provider dropdown. Selection belongs to the scene and is saved as a string ID.
+The old `scene.blosm.dataType == 'mapillary'` identifier, numeric enum slot,
+camera properties, opacity setting and operators remain compatible with existing
+files. A missing provider falls back to the built-in provider. Enabling the
+missing provider restores the saved choice.
+
+Blosm owns the [viewport session](../viewport/README.md), navigation controls,
+camera handoff and tiled renderer. Providers supply image identities, eligibility,
+capture metadata, image retrieval and attribution. They never install a second
+modal operator, timer loop or GPU draw handler to drive the shared surface.
+The optional visibility module remains a separate consumer.
+
+## Registering an extension
+
+Import the enabled Blosm package's `imagery` module. A legacy installation uses
+`blosm.imagery`. An extension can have a repository prefix such as
+`bl_ext.user_default.blosm.imagery`. Resolve the enabled package at runtime
+and defer registration if the host has not loaded yet. Do not copy Blosm or
+import its internal viewer modules.
+
+```python
+from blosm import imagery
+
+class Provider:
+    id = 'local_archive'
+    name = 'Local archive'
+
+    def draw_action(self, layout, context):
+        layout.operator('my_addon.open_archive')
+
+provider = Provider()
+
+def register():
+    if imagery.API_VERSION != 1:
+        raise RuntimeError("Unsupported imagery API")
+    # Register the extension's operator before exposing it.
+    imagery.register_provider(provider)
+
+def unregister():
+    imagery.unregister_provider(provider.id)
+    # Now unregister the extension's operator and preferences.
+```
+
+Call these on Blender's main thread. Use a unique lowercase identifier
+(letters, digits and underscores, starting with a letter). Enum names are kept
+alive by the registry. Duplicate registration fails. Use `providers()`,
+`active_provider(context.scene.blosm)` and `is_selected(context, provider.id)`
+to inspect state. Switching away closes the provider's viewer. Unregistering
+releases any open session and pending transfer before removing the extension.
+
+Optional provider hooks:
+
+* `draw_action(layout, context)` adds controls below the provider choice.
+* `draw_settings(layout, context)` draws the Settings panel contents.
+* `draw_viewer(layout, context)` enables an additional viewer panel.
+* `uses_extent` and `progressive` enable the common bounds and progressive
+  controls. `import_data(operator, context)` enables Import cameras and must
+  return a Blender operator result. On-demand providers can omit all three.
+* `deselect(scene)` drops any queued provider-specific action on switching.
+
+The extension owns its private credentials. Keep secrets out of Blender scene
+data, generated URLs shown to the user, and exceptions. Avoid work during draw.
+
+## Camera-backed providers
+
+Subclass `imagery.CameraProvider`. See [Mapillary](../mapillary/provider.py) and
+the independent [Local fixture](../tests/check_imagery.py). Create or reuse
+Blender camera objects. `imagery.create_camera(name, position, rotation,
+camera_type='PERSP', lens=50., sensor_height=24.)` returns a locked, unlinked
+camera. Position is in scene coordinates, rotation is a camera-to-world 3×3
+matrix and the horizontal sensor is 36 mm. Attach metadata and link it to a
+collection. The caller owns cleanup if linking fails.
+
+* `key(obj)` returns a stable, lossless string. `image_key(image)` returns that
+  key for a provider image and None for unrelated images. Only images owned by
+  this provider may be reused as native background slots.
+* `matches(obj, filters)` must reject unrelated objects. A None filter tests
+  identity alone. Optional `filters(layer)` returns a comparable filter snapshot.
+* `capture(obj)` returns `imagery.Capture(key, x, y, heading, panoramic, sequence,
+  timestamp, focal)`. Use projected metres, radians clockwise from north, UTC
+  milliseconds or None, and focal length divided by effective horizontal sensor
+  width or None. Empty sequence strings omit ordered navigation.
+* `is_panorama(obj)` selects the projection. `orientation(obj)` defaults to 1.
+  The spherical shader supports upright images and EXIF 3, 6, 8 with appropriate
+  camera poses. `current_image(obj, image)` can select an existing corrected image.
+* `cached_image(key)` supplies a Blender image or None. For uncached steps
+  `start_load(context, obj)` can return a Blosm progressive task and its running
+  controller. The viewer reads task.job, task.image and task.result_error.
+  Providers using local images can omit this hook.
+* `credit`, `caption(obj, image)` and `open_credit(key)` define source information.
+  Implement `opacity(scene)` and `set_opacity(scene, fraction)` to expose the
+  slider. Its absence keeps a fully opaque image.
+
+Call `imagery.open_camera(context, provider, camera)` in a 3D View. The first
+ordinary image must be available. If an undoable operator already assigned the
+background, pass `displayed=True` to avoid applying it twice. Panorama entry
+can wait for the image. Only the displayed panorama camera is temporarily hidden.
+A session keeps one pending replacement and validates eligibility on handoff.
+
+## Multiresolution panoramas
+
+Call `imagery.open_tiled(context, provider, source)` with a fresh source for
+each view. This standalone surface requires Blender's in-memory ImBuf pixel
+access, tested on Blender 5.2 and 5.3. It creates no Blender camera, Image,
+temporary file or persistent cache. Its look is independent of scene geometry.
+
+```python
+class Source:
+    def describe(self, target):
+        data = yield imagery.request(self.metadata_url(target), timeout=30.)
+        record = self.parse(data)
+        return imagery.Panorama(
+            record.key, ((512, 256), (1024, 512), (2048, 1024)), 512, 512,
+            heading=record.heading, links=record.links,
+            copyright=record.copyright, report_url=record.report_url)
+
+    def tile(self, panorama, z, x, y):
+        return imagery.request(self.tile_url(panorama.key, z, x, y), timeout=30.)
+```
+
+Implement the URL and metadata functions in the extension. The initial target
+is None. Later targets come from the current panorama's links. The generator
+can yield multiple HTTP requests in order, for example to create a session.
+Responses are bytes. Return a validated Panorama. The provider must validate
+external links before passing them to the host. A nonempty report URL enables
+the report button. The optional provider attribute `brand` overrides the name
+in the credit strip.
+
+Each level gives the actual 2:1 equirectangular image width and height in
+pixels. The origin is top left. The provider maps the zero-based level and
+column/row to its own API. JPEG and PNG tiles may crop or pad the final column
+and row on the right and bottom. Heading describes the center ray clockwise
+from north, pitch is positive up and roll is clockwise about the viewing axis.
+All are in radians. Links are (key, geographic bearing) pairs. The viewer
+chooses the closest link to each local cardinal axis, preserving its bearing.
+
+The [stream](stream.py) loads a complete low-resolution fallback first, then
+requests only detail tiles intersecting conservative bounds for the current
+view. The [pyramid](pyramid.py) chooses resolution from vertical FOV and
+physical viewport height. Detail follows pan, zoom and resize. In-flight stale
+results consume their original slots until completion and cannot replace a new
+panorama. The [projector](tile_draw.py) uploads transient RGBA8 textures and
+clips rays at exact tile edges. A move blends to the destination preview and
+keeps the previous heading. No adjacent panorama is prefetched.
+
+Current bounds are 16 levels, 4096 tiles per level, eight fallback tiles,
+1024 pixels per tile edge, 4 MiB per HTTP response and 16 MiB of concurrent
+payloads. The hidden worker settings apply. A 96 MiB detail/preview texture
+budget lowers resolution for large views. Decoder scratch memory, GPU driver
+overhead and framebuffers are additional. Individual decode/upload calls run on
+the main thread and cannot be preempted. Missing detail retains the preview.
+
+## Verification
+
+Run `python -B tests/test_imagery.py` for offline geometry, registry and stream
+checks. In an isolated offline Blender UI, run `tests/check_imagery.py` with
+event simulation and `-- --artifacts <folder>`. It exercises a test tile source
+and a camera-backed provider. The optional `--extension <folder>` exercises
+the private Street View extension against synthetic responses and disposable
+preferences. Never run this fixture against a personal profile.

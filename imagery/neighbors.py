@@ -1,4 +1,4 @@
-"""Local Mapillary navigation in projected metres; no RNA, network or image data."""
+"""Local camera navigation in projected metres; no RNA, network or image data."""
 from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass

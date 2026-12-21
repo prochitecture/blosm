@@ -347,7 +347,8 @@ class BLOSM_OT_ResetMapillaryFilters(bpy.types.Operator):
 
 
 def panel_visible(context):
-    return context.scene.blosm.dataType == 'mapillary'
+    from ..imagery.registry import selected
+    return selected(context, 'mapillary')
 
 
 def panel_title(settings):

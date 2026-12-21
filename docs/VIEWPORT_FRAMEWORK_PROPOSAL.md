@@ -710,7 +710,7 @@ They are not an implicit part of the first GPU viewer.
 ### 9.3 Smooth transitions between panoramas and ordinary photos
 
 The first iteration covers both same-type and mixed steps, using
-[on-demand loading](../mapillary/viewer.py) and the [shared transition
+[on-demand loading](../imagery/viewer.py) and the [shared transition
 clock](../viewport/transition.py). The design below also covers future work.
 Keep the transition service in the
 shared viewport package so timing, easing, loading coordination and animation
@@ -878,8 +878,9 @@ they are not required to deliver the two same-type navigation paths above.
 
 ### 9.4 Shared navigation for Mapillary and Google Street View
 
-Stage 1 implements the shared controls and Mapillary provider. The optional
-building matches list and the Google provider remain separate tasks.
+The [imagery API](../imagery/README.md) implements provider registration,
+camera-based viewing and an independent multiresolution tile surface.
+The optional building matches list and external providers stay separate.
 A destination can be an
 imported camera or a temporary panorama reference. The viewer must be able to
 open a destination, look around, zoom and follow a directional arrow without

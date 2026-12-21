@@ -1,12 +1,14 @@
 # Mapillary camera import
 
-The [native viewport API](../viewport/README.md) implements immersive panorama
-viewing, animated navigation and reusable controls. The
+Mapillary is the built-in provider for [Panoramas & photos](../imagery/README.md).
+The shared viewer uses the [native viewport API](../viewport/README.md) for
+immersive panorama viewing, animated navigation and reusable controls. The
 [framework proposal](../docs/VIEWPORT_FRAMEWORK_PROPOSAL.md) describes future map
 selection and content panels.
 
-Choose **Mapillary cameras**, set the geographic bounds and your **Mapillary
-client access token** in Blosm preferences, then import. Use the existing
+Choose **Panoramas & photos** and select **Mapillary** if multiple providers
+are enabled. Set the geographic bounds and your **Mapillary client access
+token** in Blosm preferences, then click **Import cameras**. Use the existing
 **Progressive import** checkbox for interactive loading; disable it for a
 synchronous result. Command-line mode blocks. Progressive mode requires an
 interactive window and Object Mode. Camera import itself downloads no photographs
@@ -18,9 +20,9 @@ Blender's Transform panel.
 
 ### Filter camera visibility
 
-Select **Mapillary cameras** as the import type and expand **Camera filters**
+Select **Mapillary** under **Panoramas & photos** and expand **Camera filters**
 in the **Blosm** sidebar tab. This separate panel remains accessible when
-the main Blosm panel is collapsed. Switching to another import type hides
+the main Blosm panel is collapsed. Switching to another provider or import type hides
 **Mapillary viewer**, **Camera filters** and **Visibility analysis** while
 keeping applied filters in effect. Camera filters starts collapsed. Blender remembers its open or closed
 state, and collapsing it preserves both draft choices and applied settings.
@@ -253,10 +255,10 @@ or slide, especially across a large gap or a sharp turn.
 
 ### View a camera's flat photo
 
-Choose **Mapillary cameras** as the import type in the Blosm tab. Select an
+Choose **Panoramas & photos** and the **Mapillary** provider in the Blosm tab. Select an
 imported non-panoramic camera and click **View Mapillary photo** in **Mapillary viewer**,
 between **Settings** and **Camera filters**. This panel appears only for the
-Mapillary import type. The button sets the
+Mapillary provider. The button sets the
 scene's rendering camera and switches the 3D View into that camera. The photo
 fills the camera frame as a front background at the shared opacity; the scene's render
 resolution/aspect is set to the photo dimensions with square pixels. Camera
@@ -368,6 +370,10 @@ the scan cooperative, but an individual parsing/Blender call can exceed the
 scheduler's soft budget. See `Validation.md` for measured count-phase timings.
 
 ## Adapter structure
+
+The [provider adapter](provider.py) supplies camera keys, capture metadata,
+visibility rules, image loading, attribution and provider panels to the
+[shared viewer](../imagery/README.md).
 
 - `tiles.py`: zoom-14 tile enumeration, cooperative protobuf/MVT point decoding,
   exact IDs and conversion of tile-local geometry to geographic coordinates.

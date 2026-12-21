@@ -1,4 +1,4 @@
-"""Mapillary spherical projection (SfM +X right, +Y down, +Z forward).
+"""Equirectangular projection (SfM +X right, +Y down, +Z forward).
 
 Transform.ts rotates the *2D image* for EXIF, after spherical projection.
 Undo the EXIF rotation in the imported camera's 3D basis before projection;

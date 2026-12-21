@@ -8,7 +8,7 @@ import time
 from urllib.parse import urlencode
 
 import bpy
-from mathutils import Matrix
+from ..imagery import create_camera
 from ..downloads import Request
 from ..downloads.diagnostics import redact_text
 from ..downloads.transport import DownloadTransport
@@ -310,25 +310,10 @@ class MapillaryImport:
                     self.scene.collection.children.link(self.collection)
                     self.collection['source'] = 'Mapillary'
                     self.collection['source_url'] = 'https://www.mapillary.com/'
-                camera = bpy.data.cameras.new('Mapillary ' + record['id'])
-                camera.type = camera_pose.camera_type
-                camera.lens = camera_pose.lens
-                camera.sensor_fit = 'HORIZONTAL'
-                camera.sensor_width = 36.
-                camera.sensor_height = camera_pose.sensor_height
-                camera.display_size = 0.75
-                if camera.type == 'PANO' and hasattr(camera, 'panorama_type'):
-                    camera.panorama_type = 'EQUIRECTANGULAR'
-                obj = bpy.data.objects.new('Mapillary ' + record['id'], camera)
-                obj.location = camera_pose.position
-                obj.rotation_mode = 'QUATERNION'
-                obj.rotation_quaternion = Matrix(camera_pose.rotation).to_quaternion()
-                obj.lock_location = (True, True, True)
-                obj.lock_rotation = (True, True, True)
-                # Quaternion cameras also expose W as an editable component.
-                obj.lock_rotations_4d = True
-                obj.lock_rotation_w = True
-                obj.lock_scale = (True, True, True)
+                obj = create_camera('Mapillary ' + record['id'], camera_pose.position, camera_pose.rotation,
+                                    camera_type=camera_pose.camera_type, lens=camera_pose.lens,
+                                    sensor_height=camera_pose.sensor_height)
+                camera = obj.data
                 props = dict(camera_pose.properties)
                 props.update(image_id=record['id'], sequence_id=str(metadata.get('sequence') or record.get('sequence_id') or ''),
                              captured_at=str(metadata.get('captured_at') or record.get('captured_at') or ''),

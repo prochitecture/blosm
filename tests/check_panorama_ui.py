@@ -77,7 +77,7 @@ def check_gpu_projection(surface):
     import gpu
     from mathutils import Matrix,Vector
     from blosm.viewport.assets import ImageRef
-    from blosm.mapillary.panorama_math import image_uv
+    from blosm.imagery.panorama_math import image_uv
     gradient=bpy.data.images.new('GPU test gradient',width=256,height=128,float_buffer=True)
     pixels=np.zeros((128,256,4),dtype=np.float32)
     pixels[:,:,0]=(np.arange(256)+.5)[None,:]/256

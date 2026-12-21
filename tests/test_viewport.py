@@ -16,7 +16,7 @@ def module(name,path):
 ui=module('viewport_ui_test','viewport/ui.py')
 framing=module('viewport_framing_test','viewport/framing.py')
 transition=module('viewport_transition_test','viewport/transition.py')
-pano=module('panorama_math_test','mapillary/panorama_math.py')
+pano=module('panorama_math_test','imagery/panorama_math.py')
 
 
 class TransitionTests(unittest.TestCase):

@@ -284,8 +284,9 @@ Blender's control between changes.
 
 ## Panorama-specific behavior
 
-The Mapillary adapter owns image interpretation, pose validation, spherical shader
-and the fixed-eye perspective view. The host knows none of those details. Upright
+The [imagery framework](../imagery/README.md) owns the spherical shader and
+fixed-eye perspective view. Mapillary supplies capture metadata and image
+interpretation. Upright
 heading/pitch controls clamp pitch to ±89° and reconstruct a roll-free view.
 Grabbing uses current FOV and viewport size; wheel/Numpad zoom eases within the
 normal 30–90° vertical range and 120° horizontal cap. Resize recalibrates the
@@ -312,7 +313,7 @@ The imported camera already includes the basic EXIF rotation. The adapter first
 converts its local ray back to raw SfM axes, projects it spherically, and then
 rotates UVs into the upright downloaded image. Rotating a 3D bearing is not the
 same operation as rotating a 2D equirectangular image. See
-[panorama_math.py](../mapillary/panorama_math.py), Mapillary's
+[panorama_math.py](../imagery/panorama_math.py), Mapillary's
 [SphericalCamera](https://github.com/mapillary/mapillary-js/blob/main/src/geometry/camera/SphericalCamera.ts)
 and [Transform](https://github.com/mapillary/mapillary-js/blob/main/src/geo/Transform.ts).
 The shader explicitly blends wrapped longitude samples and clamps the poles.

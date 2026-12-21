@@ -6,7 +6,7 @@ dependency on the optional building analysis package.
 
 ## How a step is chosen
 
-* [navigation.py](navigation.py) snapshots the owner viewport's visible
+* [The shared camera index](../imagery/navigation.py) snapshots the owner viewport's visible
   objects. It adds back the current panorama if hidden only by its temporary
   lease. The applied date/type predicate also has to match, even for an
   excluded photo manually unhidden since Apply. Selection is irrelevant.
@@ -19,7 +19,7 @@ dependency on the optional building analysis package.
   index stays usable during a rebuild. Targets are checked again by object,
   identity, pose, current filter and viewport visibility before use. If a
   camera has moved, a stale step is rejected and the index rebuilt.
-* [neighbors.py](neighbors.py) sorts each sequence by UTC capture time in
+* [neighbors.py](../imagery/neighbors.py) sorts each sequence by UTC capture time in
   milliseconds, with decimal image IDs breaking ties deterministically.
   Missing timestamps or sequence IDs allow spatial steps only. The order
   approximates capture order from imported metadata; gaps may be substantial.
@@ -77,7 +77,7 @@ drag, wheel gesture, mode change or view lock interrupts the animation.
 
 ## Display and lifecycle
 
-[PhotoBrowser](viewer.py) owns the navigation index, controls, displayed
+[PhotoBrowser](../imagery/viewer.py) owns the navigation index, controls, displayed
 camera and a single pending request. It feeds an ordered label and opaque
 destinations to [BrowseControls](../viewport/browse.py). A later provider can
 use panorama links without Blender objects; optional building matches can
@@ -106,7 +106,7 @@ view. A newer target advances the session generation and cancels only the
 owned job. Loading errors keep the old view available. A closed viewer never
 starts a queued download or applies a late result.
 
-[MapillaryViewer](panorama.py) reuses the native camera background (including
+[CameraViewer](../imagery/panorama.py) reuses the native camera background (including
 a valid lens correction) or the panoramic shader. Each successful flat step
 sets the scene camera, render dimensions and active camera and records an
 undo boundary when global undo is enabled. Image publication retains its own
@@ -128,7 +128,7 @@ behavior. All in-view camera steps use the same path for a cached or a newly
 packed photo. Only an explicit navigation action can fetch an image. While
 it loads, the source stays live. A newer request replaces a pending download.
 
-Once both images are usable, [CameraMove](transition.py) uses the shared
+Once both images are usable, [CameraMove](../imagery/transition.py) uses the shared
 [Transition](../viewport/transition.py) and the existing viewer timer. Travel
 takes 0.42–0.82 seconds depending on distance and angular change. The eye
 interpolates between the actual world positions. Quaternion slerp follows the

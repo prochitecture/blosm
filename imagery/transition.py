@@ -8,7 +8,7 @@ from mathutils import Matrix, Vector
 
 from ..viewport.draw import DISPLAY_RGB_GLSL
 from ..viewport.transition import Transition, perspective
-from .perspective import horizontal_focal
+from .optics import horizontal_focal
 
 
 SEPARATE_ZOOM_RATIO = 1.25
@@ -133,9 +133,9 @@ class PhotoBlend:
 
 class CaptureView:
     """Snapshot an image's capture pose separately from the user's look."""
-    def __init__(self, obj, ref, framing=None, *, orientation=None, navigation=None):
+    def __init__(self, obj, ref, framing=None, *, key, orientation=None, navigation=None):
         self.obj, self.ref = obj, ref
-        self.key = ref.image['mapillary_image_id']
+        self.key = key
         self.pose = obj.matrix_world.copy()
         self.position = self.pose.translation.copy()
         self.rotation = self.pose.to_quaternion().normalized()

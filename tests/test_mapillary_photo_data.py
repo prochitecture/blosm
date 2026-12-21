@@ -84,9 +84,9 @@ class PhotoHeaderChecks(unittest.TestCase):
     def test_pixel_and_download_caps_apply_before_native_decode(self):
         for content in (jpeg(65535,65535),jpeg(0,12),png(0,1),jpeg(photos.MAX_SIDE+1,1),jpeg(1,photos.MAX_SIDE+1)):
             with self.assertRaises(ValueError):photos.image_info(content)
-        with patch.object(photos,'MAX_PIXELS',5):
+        with patch.object(photos.image_data,'MAX_PIXELS',5):
             with self.assertRaises(ValueError):photos.image_info(png())
-        with patch.object(photos,'MAX_PHOTO_BYTES',15):
+        with patch.object(photos.image_data,'MAX_PHOTO_BYTES',15):
             with self.assertRaises(ValueError):photos.image_info(jpeg())
 
     def test_malformed_and_truncated_containers(self):
@@ -100,9 +100,9 @@ class PhotoHeaderChecks(unittest.TestCase):
             with self.assertRaises(ValueError):photos.image_info(jpeg(orientation=orientation))
         duplicate=b'\xff\xd8'+segment(0xe1,b'Exif\0\0'+tiff(1))+jpeg(orientation=1)[2:]
         with self.assertRaises(ValueError):photos.image_info(duplicate)
-        with patch.object(photos,'MAX_HEADER_BYTES',16):
+        with patch.object(photos.image_data,'MAX_HEADER_BYTES',16):
             with self.assertRaises(ValueError):photos.image_info(jpeg())
-        with patch.object(photos,'MAX_SEGMENTS',1):
+        with patch.object(photos.image_data,'MAX_SEGMENTS',1):
             with self.assertRaises(ValueError):photos.image_info(jpeg())
 
 

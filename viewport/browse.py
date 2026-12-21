@@ -127,7 +127,7 @@ class BrowseControls:
         self.directions = directions(angles, turns)
 
     def layout(self, available, *, ready, enabled, credit, caption, status,
-               pending, failed, image=None):
+               pending, failed, image=None, credit_width=None):
         self.root.rect = self.navigation.rect = available
         self.status, self.caption, self.enabled = status, caption, enabled
         pad = min(12., available.width/10, available.height/10)
@@ -156,7 +156,7 @@ class BrowseControls:
         together = w >= 390 or not self.slider.visible
         self.credit.visible = w >= 145 and h >= (86 if together else 128)
         self.credit.label = credit
-        cw = min(w, 218 if w >= 680 else 180)
+        cw = min(w, credit_width or (218 if w >= 680 else 180))
         cy = y if together else y+40
         caption_height = 21 if self.credit.visible and caption and w >= 680 and h >= 100 else 0
         self.source_box = Rect(x+w-cw, cy, cw, 34+caption_height) if self.credit.visible else Rect(0,0,0,0)

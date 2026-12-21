@@ -332,7 +332,12 @@ class BLOSM_OT_ImportData(bpy.types.Operator):
         elif dataType == "3d-tiles":
             return self.import3dTiles(context)
         elif dataType == "mapillary":
-            return self.importMapillary(context)
+            from .imagery import active_provider
+            provider = active_provider(context.scene.blosm)
+            if not hasattr(provider, 'import_data'):
+                self.report({'WARNING'}, "The selected provider does not import cameras")
+                return {'CANCELLED'}
+            return provider.import_data(self, context)
         
         return {'FINISHED'}
 
@@ -740,6 +745,9 @@ def register():
     from . import viewport
     viewport.register()
     from .mapillary import photo, panorama, filters
+    from .mapillary.provider import provider
+    from .imagery import register_provider
+    register_provider(provider)
     filters.register()
     photo.register()
     panorama.register()
@@ -765,6 +773,8 @@ def register():
 def unregister():
     from . import viewport
     viewport.unregister()
+    from .imagery import unregister_provider
+    unregister_provider('mapillary')
     from .mapillary import panorama
     panorama.unregister()
     progressiveImport.unregister()

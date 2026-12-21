@@ -1,13 +1,10 @@
-"""One viewport session for Mapillary camera backgrounds and immersive views."""
+"""One shared viewport session for camera backgrounds and immersive views."""
 import bpy
 
-from ..downloads.diagnostics import redact_text
 from ..progressive import blender as runtime
 from ..viewport.browse import BrowseControls, navigation_fade
 from ..viewport.session import Surface
-from . import photo
-from .navigation import Cameras, date_label
-from .tiles import identifier
+from .navigation import Cameras
 
 
 class PhotoBrowser(Surface):
@@ -17,9 +14,10 @@ class PhotoBrowser(Surface):
     Keep the displayed source, attribution and visibility lease until the
     replacement has passed its final checks and is ready to display.
     """
-    def __init__(self, obj, *, immersive):
+    def __init__(self, provider, obj, *, immersive):
+        self.provider = provider
         self.obj = obj
-        self.identity = identifier(obj['mapillary_image_id'])
+        self.identity = self.provider.key(obj)
         self.immersive = immersive
         self.ready = self.failed = False
         self.status = ''
@@ -33,10 +31,10 @@ class PhotoBrowser(Surface):
 
     @property
     def opacity(self):
-        return photo.opacity(self.session.scene)
+        return self.provider.opacity(self.session.scene)
 
     def set_opacity(self, value):
-        photo.set_opacity(self.session.scene, value)
+        self.provider.set_opacity(self.session.scene, value)
 
     @property
     def locked(self):
@@ -47,20 +45,20 @@ class PhotoBrowser(Surface):
         self.update_mode()
 
     def open_credit(self):
-        bpy.ops.wm.url_open(url='https://www.mapillary.com/app/?pKey='+self.identity)
+        self.provider.open_credit(self.identity)
 
     def attach(self, session):
         super().attach(session)
         session.hide_view_controls(manage_camera_lock=True)
         session.painter.prepare_browse_controls()
-        self.cameras = Cameras(session)
+        self.cameras = Cameras(session, self.provider)
         self.controls = BrowseControls(self.move, session.request_close, lambda: self.opacity,
-                                       self.set_opacity, self.open_credit, self.retry_load,
+                                       self.set_opacity if hasattr(self.provider, "set_opacity") else None,
+                                       self.open_credit, self.retry_load,
                                        self.cancel_load, get_lock=lambda: self.locked, set_lock=self.set_locked)
         self.close, self.slider = self.controls.close, self.controls.slider
         self.mode = bpy.context.mode
         self.last_lock = self.locked
-        photo.clear_pending()
         self.prepare_initial_view()
         if self.immersive:
             self.request(self.obj)
@@ -118,11 +116,10 @@ class PhotoBrowser(Surface):
         if frame is None:
             return
         self.resize_view(frame)
-        creator = self.image.get('mapillary_creator','') if self.ready else ''
-        caption = '  ·  '.join(part for part in (date_label(self.obj), creator) if part)
+        caption = self.provider.caption(self.obj, self.image) if self.ready else ''
         self.controls.layout(frame.available, ready=self.ready,
             enabled=self.ready and self.mode=='OBJECT' and not self.locked,
-            credit='Mapillary · CC-BY-SA', caption=caption, status=self.status,
+            credit=self.provider.credit, caption=caption, status=self.status,
             pending=self.target is not None and not self.motion, failed=self.failed,
             image=None if self.immersive and not self.motion else self.photo_rect(frame))
 
@@ -166,7 +163,7 @@ class PhotoBrowser(Surface):
     def request(self, obj):
         self.stop_load()
         self.target = obj
-        self.image_ticket = self.session.ticket(identifier(obj['mapillary_image_id']))
+        self.image_ticket = self.session.ticket(self.provider.key(obj))
         self.status = 'Loading photo…'
 
     def stop_load(self):
@@ -192,7 +189,7 @@ class PhotoBrowser(Surface):
             self.refresh()
 
     def acquire(self):
-        """Return a packed photo, or None while queued/downloading."""
+        """Return an available photo, or None while queued/downloading."""
         if self.task is not None:
             if self.controller is runtime.active:
                 return None
@@ -201,7 +198,7 @@ class PhotoBrowser(Surface):
             if self.task.job.error or self.task.image is None:
                 raise RuntimeError(self.task.result_error or 'Photo download failed')
             return self.task.image
-        image = photo.cached_image(self.image_ticket.key)
+        image = self.provider.cached_image(self.image_ticket.key)
         if image is not None:
             return image
         if runtime.is_busy():
@@ -209,19 +206,8 @@ class PhotoBrowser(Surface):
         elif self.mode != 'OBJECT':
             self.status = 'Waiting for Object Mode to load the photo…'
         else:
-            from ..app.blender import app
-            prefs = bpy.context.preferences.addons.get(app.addonName)
-            token = photo.get_token(prefs.preferences.mapillaryAccessToken if prefs else '')
-            try:
-                self.task = photo.PhotoImport(bpy.context, self.target, token,
-                                              activate=False, report_result=False)
-                self.controller = runtime.start(self.task, bpy.context)
-                self.status = 'Downloading photo…'
-            except Exception as exc:
-                if self.task is not None:
-                    self.task.cancel()
-                raise RuntimeError(redact_text(exc, headers={'Authorization':'OAuth '+token}
-                                               if token else {})) from None
+            self.task, self.controller = self.provider.start_load(bpy.context, self.target)
+            self.status = 'Downloading photo...'
         return None
 
     def poll_load(self):
@@ -239,7 +225,7 @@ class PhotoBrowser(Surface):
             image = self.acquire()
             if image is None or not self.session.accepts(self.image_ticket):
                 return
-            if not image.has_data or image.get('mapillary_image_id') != self.image_ticket.key:
+            if not image.has_data or self.provider.image_key(image) != self.image_ticket.key:
                 raise RuntimeError('The requested photo is no longer available')
             if self.ready and self.begin_move(image):
                 return

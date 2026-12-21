@@ -103,7 +103,8 @@ class BLOSM_PT_Visibility(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.blosm.dataType == 'mapillary'
+        from ..imagery.registry import selected
+        return selected(context, 'mapillary')
 
     def draw(self, context):
         layout = self.layout

@@ -22,6 +22,7 @@ import os, math, webbrowser
 from bpy.app.handlers import persistent
 from ..app.blender import app
 from ..defs import Keys
+from ..imagery import registry as imagery
 from ..progressive import blender as progressiveImport
 from ..threed_tiles.attribution import BlosmImportAttribution, get_copyright
 
@@ -46,7 +47,8 @@ def getDataTypes():
                 "for streaming massive 3D geospatial content such as Photogrammetry and 3D Buildings"
             ),
             ("gpx", "gpx", "GPX tracks"),
-            ("mapillary", "Mapillary cameras", "Import georeferenced cameras and metadata from Mapillary")
+            # Keep the saved enum slot and identifier for existing scenes and scripts.
+            ("mapillary", "Panoramas & photos", "Browse imagery and import georeferenced cameras")
         ]
         return items
 
@@ -394,11 +396,13 @@ class BLOSM_PT_Extent(bpy.types.Panel):
         layout = self.layout
         addon = context.scene.blosm
         
+        browsing = addon.dataType == 'mapillary'
+        provider = imagery.active_provider(addon) if browsing else None
         file_extent = addon.osmSource == "file" and addon.coordinatesAsFilter
         if (addon.dataType == "osm" and (addon.osmSource != "file" or file_extent)) or\
             (addon.dataType == "overlay" and not bpy.data.objects.get(addon.terrainObject)) or\
             addon.dataType == "terrain" or\
-            addon.dataType in ("3d-tiles", "mapillary"):
+            addon.dataType == "3d-tiles" or getattr(provider, 'uses_extent', False):
             box = layout.box()
             row = box.row()
             row.alignment = "CENTER"
@@ -419,12 +423,27 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             split.split(factor=0.67).prop(addon, "minLat")
         
         box = layout.box()
-        if addon.dataType in ('3d-tiles', 'osm', 'mapillary'):
+        if addon.dataType in ('3d-tiles', 'osm'):
             box.prop(addon, 'progressiveImport')
         row = box.row(align=True)
         row.prop(addon, "dataType", text="")
         row.operator_context = 'INVOKE_DEFAULT'
-        row.operator("blosm.import_data", text="import")
+        if not browsing:
+            row.operator("blosm.import_data", text="import")
+        if browsing:
+            if len(imagery.providers()) > 1:
+                box.prop(addon, 'imageryProvider', text="Provider")
+            elif provider:
+                box.label(text="Provider: " + provider.name, icon='INFO')
+            else:
+                box.label(text="No imagery providers available", icon='INFO')
+            if getattr(provider, 'progressive', False):
+                box.prop(addon, 'progressiveImport')
+            if hasattr(provider, 'import_data'):
+                box.operator_context = 'INVOKE_DEFAULT'
+                box.operator("blosm.import_data", text="Import cameras", icon='CAMERA_DATA')
+            if hasattr(provider, 'draw_action'):
+                provider.draw_action(box, context)
         blocking_status = progressiveImport.blocking_status or getattr(
             getattr(progressiveImport.active, 'adapter', None), 'blocking_status', None)
         if blocking_status:
@@ -443,7 +462,7 @@ class BLOSM_PT_Extent(bpy.types.Panel):
 
 
 class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
-    bl_label = "Mapillary viewer"
+    bl_label = ""
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_context = "objectmode"
@@ -451,28 +470,19 @@ class BLOSM_PT_MapillaryViewer(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        return context.scene.blosm.dataType == 'mapillary'
+        settings = context.scene.blosm
+        return (settings.dataType == 'mapillary' and
+                hasattr(imagery.active_provider(settings), 'draw_viewer'))
+
+    def draw_header(self, context):
+        provider = imagery.active_provider(context.scene.blosm)
+        if provider:
+            self.layout.label(text=provider.name + " viewer")
 
     def draw(self, context):
-        from ..mapillary import photo, rectification
-        layout = self.layout
-        if photo.pending is not None:
-            layout.label(text='Mapillary photo queued until the current import finishes')
-            layout.operator('blosm.cancel_mapillary_photo')
-        camera = photo.imported_camera(context)
-        if camera is not None:
-            from ..mapillary.panorama import is_panorama
-            if is_panorama(camera):
-                layout.operator('blosm.view_mapillary_panorama', icon='WORLD')
-            else:
-                layout.operator('blosm.view_mapillary_photo', icon='CAMERA_DATA')
-        displayed, image = rectification.displayed_photo(context.scene, context.area)
-        if displayed is not None:
-            if camera is not None and camera != displayed:
-                layout.label(text='Current photo')
-            rectification.draw(layout, displayed, image)
-        elif camera is None:
-            layout.label(text='Select a Mapillary camera', icon='CAMERA_DATA')
+        provider = imagery.active_provider(context.scene.blosm)
+        if hasattr(provider, 'draw_viewer'):
+            provider.draw_viewer(self.layout, context)
 
 
 class BLOSM_PT_MapillaryFilters(bpy.types.Panel):
@@ -547,9 +557,10 @@ class BLOSM_PT_Settings(bpy.types.Panel):
         elif dataType == "gpx":
             self.drawGpx(context)
         elif dataType == "mapillary":
-            self.layout.box().prop_search(addon, "terrainObject", context.scene, "objects")
-            self.layout.label(text="Camera height: 2 m above terrain or Z=0 (estimated)")
-    
+            provider = imagery.active_provider(addon)
+            if hasattr(provider, 'draw_settings'):
+                provider.draw_settings(self.layout, context)
+
     def drawOsm(self, context):
         layout = self.layout
         addon = context.scene.blosm
@@ -869,6 +880,11 @@ class BlosmProperties(bpy.types.PropertyGroup):
         default = "osm"
     )
     
+    imageryProvider: bpy.props.EnumProperty(
+        name="Provider", description="Source of photos and panoramas",
+        items=imagery.enum_items, get=imagery.enum_get, set=imagery.enum_set,
+    )
+
     mode: bpy.props.EnumProperty(
         name = "Mode: 3D realistic, 3D simple or 2D"\
             if _has3dRealistic else\
