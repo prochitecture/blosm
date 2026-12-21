@@ -1,5 +1,6 @@
 """Public interface for independent image providers. See README.md."""
 from .neighbors import Capture
+from .sidebar import draw_placement_settings, draw_point_settings, can_open_point, open_point
 from .pyramid import Panorama
 from .registry import (active_provider, providers, register_provider, unregister_provider)
 from .registry import selected as is_selected
@@ -91,9 +92,11 @@ def open_camera(context, provider, obj, *, displayed=False):
     from .. import viewport
     from .panorama import CameraViewer
     from .camera import switch_photo
+    from .photos import clear_pending
 
     if provider not in providers() or not provider.matches(obj, None):
         raise ValueError("This camera does not belong to an available provider")
+    clear_pending()
     immersive = provider.is_panorama(obj)
     if not immersive and not displayed:
         image = provider.cached_image(provider.key(obj))
@@ -109,4 +112,6 @@ def open_tiled(context, provider, source):
     from .tiled import TiledViewer
     if provider not in providers():
         raise ValueError("Imagery provider unavailable")
+    from .photos import clear_pending
+    clear_pending()
     return viewport.open(context, TiledViewer(provider, source))

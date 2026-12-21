@@ -25,6 +25,7 @@ addon=importlib.import_module(ROOT.name);addon.register()
 viewport=importlib.import_module(ROOT.name+'.viewport')
 pano=importlib.import_module(ROOT.name+'.mapillary.panorama')
 photo=importlib.import_module(ROOT.name+'.mapillary.photo')
+photos=importlib.import_module(ROOT.name+'.imagery.photos')
 runtime=importlib.import_module(ROOT.name+'.progressive.blender')
 example=importlib.import_module(ROOT.name+'.viewport.example')
 runtime.show_result=lambda *_:None
@@ -71,7 +72,7 @@ class Transport:
     def close(self):self.closed=True;self.pending=None
 
 
-photo.DownloadTransport=Transport
+photos.DownloadTransport=Transport
 
 
 def camera(identity):

@@ -412,6 +412,11 @@ class Painter:
         self.text(value, rect.x+inset, baseline, size=size, color=color,
                   max_width=width, center=center)
 
+    @staticmethod
+    def measure(value, scale, size=12):
+        blf.size(0, size*scale)
+        return blf.dimensions(0, value)[0]/scale
+
     def text(self,value,x,y,*,size=13,color=None,max_width=None,center=False):
         s = self.frame.scale
         r=self.clip_rect

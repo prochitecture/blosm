@@ -1,4 +1,5 @@
 """Responsive ordered and directional navigation. No provider or RNA dependencies."""
+from dataclasses import dataclass
 from math import pi
 
 from .ground import DIRECTIONS, TURNS, GroundPad, directions
@@ -47,6 +48,16 @@ class GroundArrow(Button):
         painter.ground_arrow(self.pad, self.direction, self in (router.hover, router.capture), self.key)
 
 
+@dataclass(frozen=True)
+class Attribution:
+    """Optional source action, caption and always-readable attribution line."""
+    action: str = ''
+    caption: str = ''
+    compact: str = ''
+    text: str = ''
+    required: bool = False
+
+
 class BrowseControls:
     """The provider supplies an ordered list label and available moves.
 
@@ -85,6 +96,8 @@ class BrowseControls:
         self.hints = {}
         self.title = self.status = self.caption = ''
         self.enabled = True
+        self.attribution = Attribution()
+        self.credit_box = Rect(0,0,0,0)
         self.order = self.toolbar = self.message = self.source_box = Rect(0,0,0,0)
 
     def set_shortcuts(self, moves=None):
@@ -126,8 +139,16 @@ class BrowseControls:
             self.hints['turn_around'] = 'Turn around  ·  180° in place'
         self.directions = directions(angles, turns)
 
-    def layout(self, available, *, ready, enabled, credit, caption, status,
-               pending, failed, image=None, credit_width=None):
+    def layout(self, available, *, ready, enabled, status, pending, failed,
+               image=None, credit='', caption='', attribution=None, measure=None):
+        """Return whether all required credits fit, before rendering the image."""
+        info = self.attribution = attribution or Attribution(credit, caption)
+        credit, caption = info.action, info.caption
+        credit_width = None
+        if info.compact:
+            compact = available.width < 468
+            credit = info.compact if compact else credit
+            credit_width = 168 if compact else 252
         self.root.rect = self.navigation.rect = available
         self.status, self.caption, self.enabled = status, caption, enabled
         pad = min(12., available.width/10, available.height/10)
@@ -154,7 +175,7 @@ class BrowseControls:
         self.slider.rect = Rect(x+5, y+5, tw-10, 24)
 
         together = w >= max(390, tw+8+(credit_width or 0)) or not self.slider.visible
-        self.credit.visible = w >= 145 and h >= (86 if together else 128)
+        self.credit.visible = bool(credit) and w >= 145 and h >= (86 if together else 128)
         self.credit.label = credit
         cw = min(w, credit_width or (218 if w >= 680 else 180))
         cy = y if together else y+40
@@ -184,6 +205,21 @@ class BrowseControls:
 
         row_top = top-36
         lower = max(y+self.toolbar.height, self.source_box.y+self.source_box.height)
+        fits = not info.action or (self.credit.visible and (not credit_width or w >= credit_width))
+        self.credit_box = Rect(0,0,0,0)
+        if info.text:
+            width = 24 + measure(info.text)
+            # Stack the attribution above other controls when space is tight.
+            ax, ay = x, y
+            if self.slider.visible:
+                ax, ay = x+w-width, lower+5
+            elif self.credit.visible and w < width+12+cw:
+                ay = lower+5
+            if width <= w and ay+32 <= row_top:
+                self.credit_box = Rect(ax, ay, width, 28)
+                lower = max(lower, ay+28)
+            else:
+                fits = False
         has_message = bool(status) and w >= 105 and row_top-lower >= 40
         actions = (64 if failed else 0) + (76 if pending and ready else 0)
         mw = min(w, 540, 24 + 7*len(status) + actions)
@@ -201,8 +237,11 @@ class BrowseControls:
         self.obstacles = [self.toolbar] if self.slider.visible else []
         if self.credit.visible:
             self.obstacles.append(self.source_box)
+        if self.credit_box.width:
+            self.obstacles.append(self.credit_box)
         self.image = None
         self.fit_ground(image or available)
+        return fits or not info.required
 
     def fit_ground(self, image):
         """Track the last drawn image frame, also used to hit-test the next click."""
@@ -227,7 +266,7 @@ class BrowseControls:
 
     def covers(self, x, y):
         return (self.toolbar.contains(x,y) or (self.navigation.visible and self.order.contains(x,y))
-                or self.source_box.contains(x,y)
+                or self.source_box.contains(x,y) or self.credit_box.contains(x,y)
                 or self.message.contains(x,y) or self.root.hit(x,y) is not None)
 
     def handle(self, event):
@@ -267,6 +306,10 @@ class BrowseControls:
             painter.panel(self.source_box)
             if self.caption_rect.height:
                 painter.label(self.caption_rect, self.caption, small=True)
+        box = self.credit_box
+        if box.width:
+            painter.panel(box)
+            painter.text(self.attribution.text, box.x+10, box.y+9, size=12, color=painter.theme.panel.text)
         r = self.message
         if r.width:
             painter.panel(r)

@@ -4,7 +4,7 @@ import gpu
 from mathutils import Matrix, Vector
 from gpu_extras.batch import batch_for_shader
 from .. import viewport
-from ..viewport.ui import PASS_THROUGH, Rect
+from ..viewport.ui import Rect
 from ..viewport.assets import ImageRef
 from ..viewport.framing import CameraFraming
 from ..viewport.navigation import PanoramaControls
@@ -13,7 +13,6 @@ from ..viewport.visibility import TemporaryHide
 from ..viewport.draw import DISPLAY_RGB_GLSL
 from .camera import switch_photo
 from .viewer import PhotoBrowser
-from .interaction import SceneInteraction
 from .transition import CameraMove, CaptureView, PhotoBlend, PANORAMA_GLSL
 from .panorama_math import valid_image_size
 from .image_data import MAX_PIXELS, MAX_SIDE
@@ -44,7 +43,7 @@ def shader_create():
     return gpu.shader.create_from_info(info)
 
 
-class CameraViewer(SceneInteraction, PhotoBrowser):
+class CameraViewer(PhotoBrowser):
     def __init__(self, provider, obj, *, immersive):
         super().__init__(provider, obj, immersive=immersive)
         self.image_ref = self.shader = self.batch = self.visibility = None
@@ -69,34 +68,11 @@ class CameraViewer(SceneInteraction, PhotoBrowser):
     def fov(self):
         return self.navigation.fov
 
-    @property
-    def animating(self):
-        return self.motion is not None or (self.ready and self.immersive and self.navigation.animating)
-
-    def turn_around(self):
-        if self.motion or not (self.ready and self.immersive and self.mode=='OBJECT') or self.locked:
-            return
-        if self.target is not None:
-            self.cancel_load()
-        self.navigation.turn_around()
-        self.session.request_animation()
-
-    def animate(self, seconds):
-        if self.motion:
-            self.advance_move()
-            return
-        if self.locked or self.mode != bpy.context.mode:
-            self.navigation.stop_motion()
-            return
-        if not self.owns_view():
-            self.session.request_close('VIEW_CHANGED')
-            return
-        yaw = self.yaw
-        if self.navigation.advance(seconds):
-            if self.yaw != yaw:
-                self.update_look()
-            else:
-                self.apply_view()
+    def look_changed(self, rotated):
+        if rotated:
+            self.update_look()
+        else:
+            self.apply_view()
 
     def prepare_initial_view(self):
         self.snapshot = self.view_state()
@@ -106,9 +82,7 @@ class CameraViewer(SceneInteraction, PhotoBrowser):
             self.session.space.region_3d.update()
 
     def panorama_settings(self, obj):
-        space = self.session.space
-        if space.lock_object or space.region_3d.lock_rotation or space.local_view:
-            raise RuntimeError('Unlock the viewport and leave Local View before opening a panorama')
+        self.check_panorama_space(self.session.space)
         orientation = self.provider.orientation(obj)
         pose = obj.matrix_world.copy()
         if pose.to_3x3().determinant() <= 0:
@@ -246,12 +220,6 @@ class CameraViewer(SceneInteraction, PhotoBrowser):
 
     def advance_move(self):
         motion = self.motion
-        if not self.owns_view():
-            self.session.request_close('VIEW_CHANGED')
-            return
-        self.update_mode()
-        if self.motion is None:
-            return
         self.validate()
         a, b = motion.source, motion.target
         if (not self.session.accepts(self.image_ticket) or a.pose != self.obj.matrix_world
@@ -412,19 +380,6 @@ class CameraViewer(SceneInteraction, PhotoBrowser):
         self.apply_view()
         self.refresh()
 
-    def handle(self,event):
-        self.update_mode()
-        if self.ready and not self.owns_view():
-            self.session.request_close('VIEW_CHANGED')
-            return PASS_THROUGH
-        # Native Tab/mode-pie bindings take precedence over overlay focus.
-        # Mode changes keep the photo/view and switch gesture ownership.
-        if event.type=='TAB':
-            if self.motion or self.preview:
-                self.cancel_load()
-            return PASS_THROUGH
-        return self.handle_scene_input(event, moving=bool(self.motion or self.preview))
-
     def photo_rect(self, frame):
         if self.motion or self.preview:
             # Anchor fading arrows to the endpoint where they can be used.
@@ -474,7 +429,6 @@ class CameraViewer(SceneInteraction, PhotoBrowser):
 
     def detach(self, reason):
         self.release_panorama()
-        self.cancel_gesture()
         self.shader = self.batch = self.blend = self.preview = self.return_view = self.render_camera = None
         super().detach(reason)
         if reason == 'START_FAILED' and self.snapshot and self.session.valid():

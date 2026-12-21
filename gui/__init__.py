@@ -30,7 +30,7 @@ _has3dRealistic = app.has(Keys.mode3dRealistic)
 
 
 def _photoOpacityChanged(settings, context):
-    from ..mapillary.photo import sync_opacity
+    from ..imagery.backgrounds import sync_opacity
     sync_opacity(settings.id_data)
 
 if _has3dRealistic:

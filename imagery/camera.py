@@ -2,6 +2,7 @@
 
 
 import bpy
+from .backgrounds import track
 
 
 def private_camera_data(obj):
@@ -100,4 +101,5 @@ def show_photo(provider, context, obj, image, area=None):
         region.view_perspective = 'CAMERA'
         region.view_camera_offset = (0.,0.)
         region.view_camera_zoom = 0.
+    track(scene, obj)
     area.tag_redraw()

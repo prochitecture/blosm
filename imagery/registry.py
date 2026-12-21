@@ -43,6 +43,8 @@ def enum_set(settings, value):
                 if (current and current.scene == settings.id_data and
                         getattr(current.surface, 'provider', None) is previous):
                     current.close('PROVIDER_CHANGED')
+                from .photos import cancel_provider
+                cancel_provider(previous, settings.id_data)
                 if hasattr(previous, 'deselect'):
                     previous.deselect(settings.id_data)
             return
@@ -72,3 +74,5 @@ def unregister_provider(key):
         current = viewport.current()
         if current and getattr(current.surface, 'provider', None) is provider:
             current.close('PROVIDER_DISABLED')
+        from .photos import cancel_provider
+        cancel_provider(provider)

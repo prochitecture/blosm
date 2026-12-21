@@ -2,12 +2,12 @@
 import bpy
 
 from ..progressive import blender as runtime
-from ..viewport.browse import BrowseControls, navigation_fade
-from ..viewport.session import Surface
+from ..viewport.browse import Attribution
+from .base import ImageryViewer
 from .navigation import Cameras
 
 
-class PhotoBrowser(Surface):
+class PhotoBrowser(ImageryViewer):
     """Owns the current capture and at most one requested replacement.
 
     The display adapter supplies view ownership, presentation and gestures.
@@ -37,28 +37,15 @@ class PhotoBrowser(Surface):
         self.provider.set_opacity(self.session.scene, value)
 
     @property
-    def locked(self):
-        return self.session.space.lock_camera
-
-    def set_locked(self, value):
-        self.session.space.lock_camera = value
-        self.update_mode()
+    def has_opacity(self):
+        return hasattr(self.provider, 'set_opacity')
 
     def open_credit(self):
         self.provider.open_credit(self.identity)
 
     def attach(self, session):
         super().attach(session)
-        session.hide_view_controls(manage_camera_lock=True)
-        session.painter.prepare_browse_controls()
         self.cameras = Cameras(session, self.provider)
-        self.controls = BrowseControls(self.move, session.request_close, lambda: self.opacity,
-                                       self.set_opacity if hasattr(self.provider, "set_opacity") else None,
-                                       self.open_credit, self.retry_load,
-                                       self.cancel_load, get_lock=lambda: self.locked, set_lock=self.set_locked)
-        self.close, self.slider = self.controls.close, self.controls.slider
-        self.mode = bpy.context.mode
-        self.last_lock = self.locked
         self.prepare_initial_view()
         if self.immersive:
             self.request(self.obj)
@@ -68,16 +55,6 @@ class PhotoBrowser(Surface):
             self.ready = True
         self.refresh()
         self.tick(.004)
-
-    def update_navigation_fade(self):
-        """Only change the displayed choices once the outgoing group is transparent."""
-        motion, ui = self.motion, self.controls
-        incoming, ui.navigation_alpha = navigation_fade(
-            motion.elapsed, motion.duration, continuing=motion.continuing,
-            queued=motion.follow_up is not None)
-        changed = incoming != ui.incoming
-        ui.incoming = incoming
-        return changed
 
     def refresh(self):
         if self.session.closed:
@@ -107,37 +84,21 @@ class PhotoBrowser(Surface):
     def toolbar(self):
         return self.controls.toolbar
 
-    def pointer_leave(self):
-        if self.controls.router.hover is not None:
-            self.controls.router.hover = None
-            self.session.invalidate()
-
     def layout(self, frame):
         if frame is None:
             return
         self.resize_view(frame)
         caption = self.provider.caption(self.obj, self.image) if self.ready else ''
-        self.controls.layout(frame.available, ready=self.ready,
-            enabled=self.ready and self.mode=='OBJECT' and not self.locked,
-            credit=self.provider.credit, caption=caption, status=self.status,
-            pending=self.target is not None and not self.motion, failed=self.failed,
-            image=None if self.immersive and not self.motion else self.photo_rect(frame))
+        self.layout_controls(frame, Attribution(self.provider.credit, caption),
+                             pending=self.target is not None,
+                             image=None if self.immersive and not self.motion else self.photo_rect(frame))
 
-    def update_mode(self):
-        # Sync Blender's native checkbox on input and idle ticks alike. The
-        # cached value only detects transitions. The viewport owns the setting.
-        if self.mode != bpy.context.mode or self.last_lock != self.locked:
-            self.cancel_gesture()
-            self.mode = bpy.context.mode
-            self.last_lock = self.locked
-            if self.motion or (self.locked and self.ready and self.target is not None):
-                self.stop_load()
-            if self.mode == 'OBJECT':
-                self.settle_preview()
-            self.refresh()
+    def mode_changed(self):
+        if self.mode == 'OBJECT':
+            self.settle_preview()
 
     def move(self, key):
-        if not self.ready or self.mode != 'OBJECT' or self.locked:
+        if not self.enabled:
             return
         if self.motion:
             self.motion.request(key)
@@ -269,6 +230,5 @@ class PhotoBrowser(Surface):
 
     def detach(self, reason):
         self.stop_load()
-        if self.controls:
-            self.controls.root.dispose()
+        super().detach(reason)
         self.cameras = None

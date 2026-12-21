@@ -36,6 +36,7 @@ addon = importlib.import_module(ROOT.name)
 addon.register()
 from blosm import viewport
 from blosm.mapillary import photo
+from blosm.imagery import photos
 from blosm.viewport.ui import InputEvent, HANDLED, PASS_THROUGH
 from blosm.viewport import visibility
 
@@ -105,7 +106,7 @@ class Transport:
         self.closed = True
 
 
-photo.DownloadTransport = Transport
+photos.DownloadTransport = Transport
 
 
 def key(i):

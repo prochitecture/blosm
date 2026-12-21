@@ -22,17 +22,12 @@ class SceneInteraction:
         if self.ready and not self.locked and self.navigation.drag(x, y):
             self.update_look()
 
-    def handle_scene_input(self, event, *, moving, credit=None):
-        # The tiled attribution label is drawn outside BrowseControls. Respect
-        # any existing capture even when releasing over this extra rectangle.
-        if (credit and not self.capturing and event.type == 'LEFTMOUSE'
-                and credit.contains(event.x, event.y)):
-            return HANDLED
-        if moving:
+    def handle_scene_input(self, event, *, moving, blocked=False):
+        if moving or blocked:
             # Keep the overlay responsive. Do not select or transform objects
             # through a moving projection or let native gestures move the eye.
             if self.controls.handle(event)==HANDLED or event.type in {
-                    'LEFTMOUSE','MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE',
+                    'LEFTMOUSE','MIDDLEMOUSE','RIGHTMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE',
                     'TRACKPADPAN','TRACKPADZOOM','NDOF_MOTION','G','R','S'}:
                 return HANDLED
             return PASS_THROUGH
@@ -50,7 +45,10 @@ class SceneInteraction:
                 return HANDLED
             if event.shift and (event.type=='B' or (event.type=='F' and self.mode=='OBJECT')):
                 return HANDLED
-            return self.controls.handle(event)
+            result = self.controls.handle(event)
+            if not self.scene_access and event.type in {'LEFTMOUSE', 'RIGHTMOUSE'}:
+                return HANDLED
+            return result
         # A canvas drag owns its release even when crossing a toolbar button.
         if not self.immersive:
             # Blender retains its native framing, zoom, selection and editing.
@@ -61,10 +59,9 @@ class SceneInteraction:
             # Use the final position too if Blender coalesced the last move.
             delta=gesture.move(event.x,event.y)
             if delta is not None:self.drag_look(*delta)
-            if (gesture.press.type=='LEFTMOUSE' and gesture.release(event.x,event.y)
+            if (self.scene_access and gesture.press.type=='LEFTMOUSE' and gesture.release(event.x,event.y)
                     and self.session.frame.available.contains(event.x,event.y)
-                    and not self.controls.covers(event.x,event.y)
-                    and not (credit and credit.contains(event.x,event.y))):
+                    and not self.controls.covers(event.x,event.y)):
                 press=gesture.press
                 self.session.select_object(press.x,press.y,toggle=press.shift)
             return HANDLED
@@ -83,6 +80,8 @@ class SceneInteraction:
                 # while the shared input/UI API uses logical coordinates.
                 threshold=bpy.context.preferences.inputs.drag_threshold_mouse/self.session.frame.scale
                 self.drag=ClickDrag(event,threshold)
+            return HANDLED
+        if not self.scene_access and event.type == 'RIGHTMOUSE':
             return HANDLED
         # Mesh selection, sculpt/paint strokes, and transforms belong to native
         # tools in non-Object modes. Middle-drag remains fixed-eye panorama look.

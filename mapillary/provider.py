@@ -1,8 +1,7 @@
 """Mapillary-specific image identities, pose interpretation, acquisition and UI."""
 import bpy
-from ..imagery import CameraProvider
-from ..downloads.diagnostics import redact_text
-from ..progressive import blender as runtime
+from ..imagery import CameraProvider, draw_placement_settings
+from ..imagery import photos
 from . import photo, navigation
 from .tiles import identifier
 
@@ -14,6 +13,7 @@ class Mapillary(CameraProvider):
     uses_extent = progressive = True
     capture = staticmethod(navigation.capture)
     matches = staticmethod(navigation.matches)
+    owns_background = staticmethod(photo.owns_background)
     background = staticmethod(photo.photo_background)
     opacity = staticmethod(photo.opacity)
     set_opacity = staticmethod(photo.set_opacity)
@@ -54,18 +54,10 @@ class Mapillary(CameraProvider):
         return photo.cached_image(key)
 
     def start_load(self, context, obj):
-        from ..app.blender import app
-        prefs = context.preferences.addons.get(app.addonName)
-        token = photo.get_token(prefs.preferences.mapillaryAccessToken if prefs else '')
-        task = None
-        try:
-            task = photo.PhotoImport(context, obj, token, activate=False, report_result=False)
-            return task, runtime.start(task, context)
-        except Exception as exc:
-            if task is not None:
-                task.cancel()
-            raise RuntimeError(redact_text(exc, headers={'Authorization': 'OAuth '+token}
-                                           if token else {})) from None
+        return photo.start_download(context, obj, activate=False)
+
+    def start_photo(self, context, obj):
+        return photo.start_download(context, obj)
 
     def open_credit(self, key):
         bpy.ops.wm.url_open(url='https://www.mapillary.com/app/?pKey='+key)
@@ -76,18 +68,12 @@ class Mapillary(CameraProvider):
     def import_data(self, operator, context):
         return operator.importMapillary(context)
 
-    def deselect(self, scene):
-        if photo.pending and photo.pending[1] == scene:
-            photo.clear_pending()
-
     def draw_settings(self, layout, context):
-        layout.box().prop_search(context.scene.blosm, 'terrainObject', context.scene, 'objects')
-        layout.label(text="Camera height above terrain or Z=0")
-        layout.label(text="2 m (estimated)")
+        draw_placement_settings(layout, context)
 
     def draw_viewer(self, layout, context):
         from . import rectification
-        if photo.pending is not None:
+        if photos.pending and photos.pending.provider is self and photos.pending.scene == context.scene:
             layout.label(text='Mapillary photo queued until the current import finishes')
             layout.operator('blosm.cancel_mapillary_photo')
         camera = photo.imported_camera(context)

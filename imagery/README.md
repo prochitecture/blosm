@@ -14,6 +14,39 @@ capture metadata, image retrieval and attribution. They never install a second
 modal operator, timer loop or GPU draw handler to drive the shared surface.
 The optional visibility module remains a separate consumer.
 
+## Shared viewer
+
+Both the [camera browser](viewer.py) and the [tile viewer](tiled.py) inherit
+[ImageryViewer](base.py). This class owns the overlay, native camera lock,
+mode changes, gestures, animation ticks and teardown. Use the public entry
+points below to open either kind. An extension does not need to subclass
+the viewer or register a modal operator.
+
+* The renderer supplies view ownership, projection and endpoint validation.
+  [Transition](../viewport/transition.py) supplies elapsed time and easing.
+  The navigation buttons fade out, remain inert while moving, then show
+  the destination's choices. Camera sequences can queue one further step.
+  Tile links wait for the current move to finish.
+* Scene-backed views read the native lock on input and idle ticks. Standalone
+  views use a local lock. A loading or undersized viewport blocks picking
+  through its backdrop. Modifier keys and the sidebar shortcut leave the
+  viewer open. Tab passes through to Blender. A scene-backed panorama keeps
+  its projection while editing.
+* [BrowseControls](../viewport/browse.py) lays out the source action, caption
+  and attribution together. It reserves the same rectangles for drawing,
+  pointer handling and ground arrows. Tiled providers can supply
+  `brand` and `report_labels = (full_text, compact_text)`. The capture
+  `date` is an optional caption shown as supplied when space permits.
+  Both copyrights remain visible during a handoff. If required information
+  cannot fit, the viewer asks for a larger viewport.
+* [Shared background updates](backgrounds.py) discover existing camera
+  backgrounds on the first opacity change per scene. New backgrounds are
+  registered on display. The cache resets on file load, undo and redo.
+  Providers sharing the slider opt in with `owns_background(image)` and
+  the `imagery.opacity` and `imagery.set_opacity` callbacks. Unrelated
+  image slots retain their own opacity. The saved property remains
+  `mapillaryPhotoOpacity` for compatibility.
+
 ## Registering an extension
 
 Import the enabled Blosm package's `imagery` module. A legacy installation uses
@@ -65,6 +98,22 @@ Optional provider hooks:
 The extension owns its private credentials. Keep secrets out of Blender scene
 data, generated URLs shown to the user, and exceptions. Avoid work during draw.
 
+## Sidebar helpers
+
+Call `imagery.draw_placement_settings(layout, context)` for the terrain
+selector and estimated height. For an on-demand geographic point use
+`imagery.draw_point_settings(layout, context, location)` instead.
+The extension supplies a property group with `latitude` and `longitude`
+in degrees and chooses its own defaults. The provider implements
+`create_source(context, latitude, longitude)` and owns credentials,
+service-specific settings, billing notices and search policy.
+
+In the extension's operator, return `imagery.can_open_point(context, provider)`
+from poll and `imagery.open_point(self, context, provider, location)` from
+execute. The helper validates the coordinates, starts the tiled viewer and
+reports user-facing ValueError and RuntimeError messages. Keep raw HTTP errors
+and secrets out of the source factory.
+
 ## Camera-backed providers
 
 Subclass `imagery.CameraProvider`. See [Mapillary](../mapillary/provider.py) and
@@ -100,6 +149,34 @@ ordinary image must be available. If an undoable operator already assigned the
 background, pass `displayed=True` to avoid applying it twice. Panorama entry
 can wait for the image. Only the displayed panorama camera is temporarily hidden.
 A session keeps one pending replacement and validates eligibility on handoff.
+
+### On-demand ordinary photos
+
+Blender providers can use the [photos module](photos.py) for unpacked or
+packed full images. The [Mapillary adapter](../mapillary/photo.py) supplies
+the provider requests, metadata validation and cache identity.
+
+1. An undoable provider operator calls
+   `imagery.photos.request_photo(self, context, provider, camera, repeat)`.
+   Pass the Blender operator callable as `repeat` so deferred activation
+   gets the same undo behavior. A cache hit displays immediately. A busy
+   importer holds only the latest request and rechecks the owner, active
+   object and key before replay. Switching or disabling providers cancels
+   their requests.
+2. Implement `start_photo(context, obj)` for explicit opens and
+   `start_load(context, obj)` for navigation. A subclass of
+   `imagery.photos.PhotoTask` implements `fetch()` as a generator that yields
+   shared requests and returns a newly owned image. A failed publication
+   removes that image. Keep previously cached images outside this path.
+3. For an explicit open, construct the task with `browse=True` in the UI.
+   For navigation pass `activate=False, report_result=False`. Return
+   `task.start(context)` in both cases. The task runs blocking for explicit
+   background opens and uses the progressive controller in the UI.
+4. `imagery.photos.load_image(content, name, metadata=...)` bounds the
+   decoder, applies the downloaded file's EXIF orientation once and packs
+   the result by default. For temporary images pass `pack=False, keep=False`
+   and release them when finished. Tiled sources use memory-only textures
+   and never enter this loader.
 
 ## Multiresolution panoramas
 

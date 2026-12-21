@@ -143,7 +143,7 @@ class MemoryTransport:
             body = json.dumps(dict(panoId=key, imageWidth=13312, imageHeight=6656,
                 lat=52.51844 if key == 'first' else 52.51854, lng=13.42981,
                 tileWidth=512, tileHeight=512, heading=0, tilt=90, roll=0,
-                copyright='Synthetic tiles', reportProblemLink='https://maps.google.com/report',
+                date='2024-06', copyright='Synthetic tiles', reportProblemLink='https://maps.google.com/report',
                 links=[dict(panoId='second', heading=0)])).encode()
         else:
             z, x, y = map(int, path.split('/')[-3:])
@@ -250,7 +250,7 @@ def selection_checks(session):
           and bpy.context.object == camera)
     yield from click(right, shift=True)
     check('Shift-click toggles the camera off', set(bpy.context.selected_objects) == {cube})
-    box = surface.credit_box
+    box = surface.controls.credit_box
     yield from click(Vector((box.x+10,box.y+10))*session.frame.scale)
     check('attribution blocks picking', cube.select_get())
     yield from click(empty)
@@ -265,7 +265,7 @@ def selection_checks(session):
     nav.yaw = yaw
     surface.refresh()
     space.lock_camera = True
-    yield from wait(lambda: surface.locked)
+    yield from wait(lambda: surface.locked and not surface.controls.moves)
     yield from click(left)
     check('locked camera still permits native selection', bpy.context.object == cube and cube.select_get())
     for mode in ('EDIT_MESH','OBJECT'):
@@ -273,7 +273,7 @@ def selection_checks(session):
         event('TAB','RELEASE',left)
         yield from wait(lambda: session.closed or bpy.context.mode == mode)
         check('keeps panorama in ' + mode, not session.closed and bpy.context.mode == mode)
-    surface.lock(False)
+    surface.set_locked(False)
     cube.matrix_world, camera.matrix_world = original
     layer.update()
 
@@ -329,6 +329,9 @@ def scenario():
         imagery.open_tiled(bpy.context, provider, provider)
     session = viewport.current()
     surface = session.surface
+    for key in ('N', 'LEFT_SHIFT', 'LEFT_CTRL', 'TAB'):
+        check(key+' preserves the loading viewer',
+              surface.handle(InputEvent(key,'PRESS')) == 'PASS_THROUGH' and not session.closed)
     fail = surface.fail
     def record(exc):
         report['last_error'] = traceback.format_exc()
@@ -342,10 +345,12 @@ def scenario():
               surface.status == 'Session – Invalid API key (HTTP 400)' and
               len(transport.requests) == 1 and surface.controls.retry.visible)
         check('failed request leaves origin unset', 'lat' not in scene and 'lon' not in scene)
+        check('modifier keys leave retry available',
+              surface.handle(InputEvent('LEFT_SHIFT','PRESS')) == 'PASS_THROUGH' and not session.closed)
         yield from screenshot('session_error')
         report.pop('last_error', None)
         transport.fail = False
-        surface.retry()
+        surface.retry_load()
     yield from wait(lambda: surface.failed or session.closed or (surface.stream.current and
                     len(surface.stream.current.textures)>1 and not surface.preparing))
     assert not session.closed and not surface.failed, (session.error, surface.status)
@@ -362,6 +367,7 @@ def scenario():
     check('GPU projection succeeded', not session.error and not session.closed)
     if args.extension:
         controls = surface.controls
+        check('capture month reaches the shared attribution UI', controls.caption == '2024-06')
         location = bpy.context.window_manager.street_view_location
         check('initial user coordinates anchor new scene',
               (scene['lat'],scene['lon']) == (location.latitude,location.longitude))
@@ -369,19 +375,23 @@ def scenario():
         check('slider and attribution do not overlap',
               controls.slider.visible and controls.slider.get_value() == .3
               and not controls.toolbar.overlaps(controls.source_box)
-              and not surface.credit_box.overlaps(controls.toolbar)
-              and not surface.credit_box.overlaps(controls.source_box))
+              and not surface.controls.credit_box.overlaps(controls.toolbar)
+              and not surface.controls.credit_box.overlaps(controls.source_box))
         check('detail coverage masks the preview', stream.current.mask is not None)
         for value in (0., .5, 1.):
             slide(surface, value)
             yield from screenshot('alpha%d' % (value*100))
         slide(surface, .4)
         space.lock_camera = True
-        yield from wait(lambda: surface.locked)
+        yield from wait(lambda: surface.locked and not surface.controls.moves)
         check('locked view hides arrows but retains opacity', not controls.moves and controls.slider.visible)
-        surface.lock(False)
+        surface.set_locked(False)
         yield from selection_checks(session)
     else:
+        with patch.object(session, 'select_object') as pick:
+            for value in ('PRESS', 'RELEASE'):
+                surface.handle(InputEvent('LEFTMOUSE', value, 250, 250))
+            check('standalone click cannot pick through the image', not pick.called)
         check('standalone provider stays opaque', not surface.controls.slider.visible and not session.projection)
     old = set(stream.current.textures)
     surface.navigation.yaw = 2.98
@@ -430,9 +440,12 @@ def scenario():
           and 'private-test-key' not in surface.status and surface.controls.retry.visible)
     report.pop('last_error', None)
     transport.fail = False
-    surface.retry()
-    yield from wait(lambda:surface.blend is not None)
+    surface.retry_load()
+    yield from wait(lambda:surface.motion is not None)
+    check('fading arrows are inert', not surface.controls.navigation.visible)
     yield from wait(lambda:stream.current.spec.key == 'second')
+    check('destination controls restored', surface.controls.navigation.visible
+          and surface.controls.navigation_alpha == 1.)
     check('animated handoff retains heading', abs(surface.navigation.yaw)<.001)
     if args.extension:
         verify_projection(session,52.51854,13.42981,2.)
@@ -440,7 +453,7 @@ def scenario():
     transport.hold = True
     surface.move('first')
     yield
-    surface.cancel()
+    surface.cancel_load()
     transport.hold = False
     yield from wait(lambda: not surface.preparing)
     check('cancel ignores late responses',stream.current.spec.key=='second')

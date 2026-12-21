@@ -29,6 +29,7 @@ assert not bpy.app.background and bpy.context.window is not None
 addon = importlib.import_module(ROOT.name)
 addon.register()
 photo = importlib.import_module(ROOT.name+'.mapillary.photo')
+photos = importlib.import_module(ROOT.name+'.imagery.photos')
 viewport = importlib.import_module(ROOT.name+'.viewport')
 runtime = importlib.import_module(ROOT.name+'.progressive.blender')
 runtime.show_result = lambda *_args: None
@@ -92,7 +93,7 @@ class Transport:
         self.pending = None
 
 
-photo.DownloadTransport = Transport
+photos.DownloadTransport = Transport
 
 
 def scene():
@@ -226,8 +227,8 @@ def tick():
             state['queue_a_transport'] = transports[-1]
             obj = camera('9007199254740998')
             assert bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT',True)=={'FINISHED'}
-            check('a second explicit camera request queues behind the first photo',photo.pending is not None
-                  and photo.pending[-1]==obj and runtime.active.adapter.image_id=='9007199254740997')
+            check('a second explicit camera request queues behind the first photo',photos.pending is not None
+                  and photos.pending.obj==obj and runtime.active.adapter.image_id=='9007199254740997')
             state['queue_a_transport'].release = True
             state['phase'] = 'queued_download'
         elif phase=='queued_download' and transports[-1] is not state['queue_a_transport'] and transports[-1].photo_pending:
@@ -239,7 +240,7 @@ def tick():
             state['phase'] = 'queued_complete'
         elif phase=='queued_complete' and runtime.active is None:
             check('the latest queued photo loads and becomes the camera view',displayed('9007199254740998')
-                  and photo.pending is None)
+                  and photos.pending is None)
             check('queued photo opens navigation for the requested camera',
                   viewport.current() is not None and viewport.current().surface.obj==scene().camera)
             start('9007199254740996')

@@ -9,7 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from imagery.neighbors import Capture, Index, photo_actions, spatial_steps, spatial_turns
 from mapillary.perspective import horizontal_focal
-from viewport.browse import BrowseControls, navigation_fade
+from viewport.browse import Attribution, BrowseControls, navigation_fade
 from viewport.ground import DEPTH, DIRECTIONS, RADIUS, SQUASH, directions
 from viewport.ui import InputEvent, Rect, HANDLED, PASS_THROUGH
 
@@ -169,6 +169,33 @@ class Controls(unittest.TestCase):
         self.ui.layout(Rect(13,11,w,h), ready=True, enabled=enabled,
                        credit='Source', caption='2026',
                        status='',pending=False,failed=False)
+
+    def test_attribution_layout_and_hit_testing(self):
+        ui = BrowseControls(self.visited.append, None, lambda: .3, self.visited.append,
+                            None, None, None)
+        info = Attribution('Report this image', '2025-08', 'Report', 'Source and copyright', True)
+        def layout(width, height, item=info):
+            return ui.layout(Rect(13, 11, width, height), ready=True, enabled=True,
+                             status='', pending=False, failed=False, attribution=item,
+                             measure=lambda text: len(text)*7)
+        for width in (320, 460, 1100):
+            self.assertTrue(layout(width, 420))
+            box = ui.credit_box
+            self.assertGreater(box.width, 0)
+            self.assertFalse(box.overlaps(ui.toolbar))
+            self.assertFalse(box.overlaps(ui.source_box))
+            self.assertIn(box, ui.obstacles)
+            self.assertTrue(ui.covers(box.x+4, box.y+4))
+            self.assertEqual(ui.credit.label, 'Report' if width < 468 else 'Report this image')
+        self.assertEqual(ui.caption, '2025-08')
+        self.assertGreater(ui.caption_rect.height, 0)
+        self.assertFalse(layout(180, 400))
+        self.assertFalse(layout(480, 90))
+        self.assertTrue(layout(480, 400, Attribution(text='Standalone')))
+        self.assertFalse(ui.credit.visible)
+        self.assertEqual(ui.source_box.width, 0)
+        self.assertTrue(layout(480, 400, Attribution('Photo')))
+        self.assertEqual(ui.credit_box.width, 0)
 
     def test_navigation_fade(self):
         for duration in (.42, .82):

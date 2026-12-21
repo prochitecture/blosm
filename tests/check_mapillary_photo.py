@@ -31,6 +31,7 @@ bpy.context.preferences.filepaths.file_preview_type = 'NONE'
 addon = importlib.import_module(ROOT.name)
 addon.register()
 photo = importlib.import_module(ROOT.name+'.mapillary.photo')
+photos = importlib.import_module(ROOT.name+'.imagery.photos')
 runtime = importlib.import_module(ROOT.name+'.progressive.blender')
 runtime.show_result = lambda *_args: None
 TOKEN = 'fixture-mapillary-photo-secret'
@@ -293,7 +294,10 @@ try:
         other['mapillary_camera_model']=model
         photo.show_photo(bpy.context,other,image)
         models.append(other)
-    photo.set_opacity(bpy.context.scene,.61)
+    with patch.object(photos.backgrounds, '_discover', side_effect=AssertionError('Repeated full scene scan')):
+        photo.set_opacity(bpy.context.scene,.61)
+        check('opacity updates reuse the scene background index',
+              abs(bpy.context.scene.blosm.mapillaryPhotoOpacity - 61) < 1e-5)
     check('all camera types and existing photo backgrounds share the updated opacity',all(
           abs(bg.alpha-.61)<1e-6 for other in [obj]+models
           for bg in other.data.background_images if bg.image is image))
@@ -365,42 +369,46 @@ try:
     queued_two = camera(str(int(identity)+51))
     with patch.object(photo.runtime,'is_busy',return_value=True) as busy, \
             patch.object(photo,'get_token',side_effect=AssertionError('Queued photo read a credential')) as token_read, \
-            patch.object(photo,'DownloadTransport',side_effect=AssertionError('Queued photo started another helper')) as helper, \
+            patch.object(photos,'DownloadTransport',side_effect=AssertionError('Queued photo started another helper')) as helper, \
             patch.object(photo,'start_download',return_value=True) as start_download:
         activate(queued_one)
         first = bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
         activate(queued_two)
         second = bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
         check('busy import queues only the latest selected photo without another helper',
-              first==second=={'FINISHED'} and photo.pending[-1] is queued_two
-              and bpy.app.timers.is_registered(photo._pending_tick)
+              first==second=={'FINISHED'} and photos.pending.obj is queued_two
+              and bpy.app.timers.is_registered(photos._pending_tick)
               and not start_download.called and not helper.called and not token_read.called)
         check('queued request waits while the shared import is busy',
-              photo._pending_tick()==.1 and photo.pending[-1] is queued_two and not start_download.called)
+              photos._pending_tick()==.1 and photos.pending.obj is queued_two and not start_download.called)
         activate(queued_one)
         check('changing the selected camera clears a stale queued request',
-              photo._pending_tick() is None and photo.pending is None
-              and not bpy.app.timers.is_registered(photo._pending_tick))
+              photos._pending_tick() is None and photos.pending is None
+              and not bpy.app.timers.is_registered(photos._pending_tick))
 
         bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
         check('cancel queued photo removes its timer and request',
               bpy.ops.blosm.cancel_mapillary_photo('EXEC_DEFAULT')=={'FINISHED'}
-              and photo.pending is None and not bpy.app.timers.is_registered(photo._pending_tick))
+              and photos.pending is None and not bpy.app.timers.is_registered(photos._pending_tick))
 
         bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
         busy.return_value = False
         check('queued photo starts the original target after the shared import finishes',
-              photo._pending_tick() is None and photo.pending is None
+              photos._pending_tick() is None and photos.pending is None
               and start_download.call_count==1 and start_download.call_args.args[1] is queued_one
-              and not bpy.app.timers.is_registered(photo._pending_tick))
+              and not bpy.app.timers.is_registered(photos._pending_tick))
 
         busy.return_value = True
+        bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
+        photos.cancel_provider(photos.pending.provider, bpy.context.scene)
+        check('provider cancellation drops its pending camera and timer',
+              photos.pending is None and not bpy.app.timers.is_registered(photos._pending_tick))
         bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
         activate(next(o for o in bpy.context.scene.objects if o.get('mapillary_image_id')==identity))
         cached_result = bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT')
         check('cached photo works during another import and clears the queued download',
-              cached_result=={'FINISHED'} and photo.pending is None
-              and not bpy.app.timers.is_registered(photo._pending_tick)
+              cached_result=={'FINISHED'} and photos.pending is None
+              and not bpy.app.timers.is_registered(photos._pending_tick)
               and start_download.call_count==1 and not helper.called and not token_read.called)
 
     cancelled_id = str(int(identity)+20)
@@ -417,6 +425,10 @@ try:
     drive(deleted.job)
     check('deleting the target camera stops the request safely',deleted.job.error is not None
           and deleted_transport.closed and photo.cached_image(deleted_id) is None)
+    transient = photos.load_image(png(), 'Transient', pack=False, keep=False)
+    check('transient provider image has no packed file or fake user',
+          transient.has_data and not transient.packed_file and not transient.use_fake_user)
+    bpy.data.images.remove(transient)
     report = {'status':'passed','checks':checks,'blender':bpy.app.version_string}
 except Exception:
     report = {'status':'failed','checks':checks,'error':traceback.format_exc(),

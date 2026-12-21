@@ -3,17 +3,15 @@ import math
 from urllib.error import HTTPError
 
 import bpy
-import blf
 import imbuf
 from mathutils import Matrix
 
 from ..downloads.transport import DownloadTransport
-from ..viewport.browse import BrowseControls
+from ..viewport.browse import Attribution
 from ..viewport.navigation import PanoramaControls
-from ..viewport.session import Surface
-from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
+from ..viewport.transition import Transition
 from . import opacity, set_opacity
-from .interaction import SceneInteraction
+from .base import ImageryViewer
 from .placement import PanoramaPlacement
 from .pyramid import detail
 from .stream import Stream
@@ -37,7 +35,8 @@ def project(page, navigation, frame, *, preview=False):
     page.update({} if preview else detail(spec, axes, width, height, navigation.fov))
 
 
-class TiledViewer(SceneInteraction, Surface):
+class TiledViewer(ImageryViewer):
+    has_opacity = True
     immersive = True
     requires_object_mode = True
     close_label = 'Exit panorama'
@@ -46,9 +45,9 @@ class TiledViewer(SceneInteraction, Surface):
         self.provider, self.source = provider, source
         self.navigation = PanoramaControls()
         self.controls = self.stream = self.projector = self.drag = None
-        self.target = self.blend = None
+        self.target = self.motion = None
         self.status = ''
-        self.locked = self.failed = self.loading = False
+        self.failed = self.loading = False
         self.placement = None
 
     @property
@@ -56,86 +55,58 @@ class TiledViewer(SceneInteraction, Surface):
         return self.stream.current is not None
 
     @property
-    def animating(self):
-        return self.navigation.animating or self.blend is not None
+    def opacity(self):
+        return opacity(self.session.scene) if self.scene_access else 1.
+
+    def set_opacity(self, value):
+        set_opacity(self.session.scene, value)
+
+    def owns_view(self):
+        projection = self.session.projection
+        return not self.scene_access or (projection and projection.owns_view())
 
     @property
     def preparing(self):
         return bool(self.stream and self.stream.pending)
 
     def attach(self, session):
-        super().attach(session)
-        self.mode = bpy.context.mode
         if not hasattr(imbuf.types.ImBuf, 'with_buffer'):
             raise RuntimeError('This Blender version lacks in-memory tile pixel access')
         origin = getattr(self.source, 'scene_origin', None)
         if origin is not None:
-            space = session.space
-            if space.lock_object or space.region_3d.lock_rotation or space.local_view:
-                raise RuntimeError('Unlock the viewport and leave Local View before opening a panorama')
+            self.check_panorama_space(session.space)
             self.placement = PanoramaPlacement(bpy.context, origin)
-            self.locked = space.lock_camera
-        session.hide_view_controls(manage_camera_lock=self.placement is not None)
-        session.painter.prepare_browse_controls()
+        self.scene_access = self.placement is not None
+        self.requires_object_mode = not self.scene_access
+        super().attach(session)
         self.projector = Projector()
-        self.controls = BrowseControls(self.move, session.request_close,
-            lambda: opacity(session.scene),
-            (lambda value: set_opacity(session.scene, value)) if self.placement else None,
-            self.credit, self.retry, self.cancel, get_lock=lambda: self.locked, set_lock=self.lock)
         settings = session.scene.blosm
         workers = settings.downloadWorkers if settings.concurrentDownloads else 1
         self.stream = Stream(self.source, DownloadTransport(max_requests=workers,
                              max_bytes=4 << 20, max_buffer_bytes=16 << 20), upload)
         self.move(None)
 
-    def credit(self):
+    def open_credit(self):
         current = self.stream.current
         if current and current.spec.report_url:
             bpy.ops.wm.url_open(url=current.spec.report_url)
 
-    def pointer_leave(self):
-        if self.controls.router.hover:
-            self.controls.router.hover = None
-            self.session.invalidate()
-
-    def update_mode(self):
-        if not self.placement:
-            return
-        if self.locked != self.session.space.lock_camera:
-            self.lock(self.session.space.lock_camera)
-        if self.mode != bpy.context.mode:
-            self.mode = bpy.context.mode
-            self.cancel_gesture()
-            if self.loading and self.ready:
-                self.cancel()
-            else:
-                self.refresh()
-
     def update_look(self):
         self.refresh()
 
-    def lock(self, value):
-        self.locked = value
-        if self.placement:
-            self.session.space.lock_camera = value
-        self.cancel_gesture()
-        if value and self.loading and self.stream.current:
-            self.cancel()
-        self.refresh()
-
-    def retry(self):
+    def retry_load(self):
         if self.failed:
             self.move(self.target)
 
-    def cancel(self):
+    def cancel_load(self):
         self.stream.cancel()
         self.loading = self.failed = False
-        self.blend = self.target = None
+        self.motion = self.target = None
         self.status = ''
         self.refresh()
 
     def move(self, key):
-        if (self.locked and self.stream.current) or self.blend is not None or (self.loading and key == self.target):
+        if (self.ready and not self.enabled) or self.motion is not None or (self.loading and key == self.target):
             return
         self.cancel_gesture()
         self.loading, self.failed = True, False
@@ -152,7 +123,7 @@ class TiledViewer(SceneInteraction, Surface):
     def fail(self, exc):
         self.stream.cancel()
         self.failed, self.loading = True, False
-        self.blend = None
+        self.motion = None
         self.status = 'Could not load panorama'
         if isinstance(exc, HTTPError):
             # Only the source knows how to interpret its service's error codes.
@@ -178,11 +149,11 @@ class TiledViewer(SceneInteraction, Surface):
         try:
             changed = self.stream.step(budget_seconds)
             page = self.stream.incoming
-            if page and page.ready and self.blend is None:
+            if page and page.ready and self.motion is None:
                 if self.placement:
                     self.placement.locate(page)
                 if self.stream.current:
-                    self.blend = 0.
+                    self.motion = Transition(self.stream.current, page, .36)
                     self.status = ''
                     self.cancel_gesture()
                     self.session.request_animation()
@@ -203,29 +174,20 @@ class TiledViewer(SceneInteraction, Surface):
 
     def finish_move(self):
         self.stream.accept()
-        # A projected panorama can stay open during native mesh selection.
-        # Standalone providers keep their independent Object Mode surface.
-        self.requires_object_mode = self.placement is None
-        self.blend = self.target = None
+        self.motion = self.target = None
         self.loading = False
         self.status = ''
 
-    def animate(self, seconds):
-        if self.blend is not None:
-            self.blend += seconds/.36
-            if self.blend >= 1.:
-                self.finish_move()
-                self.refresh()
-            else:
-                self.apply_view()
-                self.session.invalidate()
-        elif self.navigation.advance(seconds):
+    def advance_move(self):
+        if self.motion.advance():
+            self.finish_move()
             self.refresh()
-
-    def turn_around(self):
-        if not self.locked and self.blend is None:
-            self.navigation.turn_around()
-            self.session.request_animation()
+        elif self.update_navigation_fade():
+            self.refresh(reproject=False)
+            self.apply_view()
+        else:
+            self.apply_view()
+            self.session.invalidate()
 
     def layout(self, frame):
         a = frame.available
@@ -234,8 +196,7 @@ class TiledViewer(SceneInteraction, Surface):
 
     @property
     def weight(self):
-        t = self.blend or 0.
-        return t*t*(3.-2.*t)
+        return self.motion.weight if self.motion else 0.
 
     def apply_view(self):
         """Match Blender's frustum to the usable rectangle, including sidebar offsets."""
@@ -247,7 +208,7 @@ class TiledViewer(SceneInteraction, Surface):
             return
         page = self.stream.current
         position, angle = page.position, page.convergence
-        if self.blend is not None:
+        if self.motion is not None:
             target = self.stream.incoming
             position = position.lerp(target.position, self.weight)
             angle += self.weight * math.remainder(target.convergence-angle, math.tau)
@@ -266,88 +227,34 @@ class TiledViewer(SceneInteraction, Surface):
         if page and reproject:
             self.apply_view()
             project(page, nav, frame)
-            if self.blend is not None:
+            if self.motion is not None:
                 project(self.stream.incoming, nav, frame, preview=True)
             self.session.next_poll = 0.
         ready = page is not None
         if ready and self.placement:
             update_mask(page)
-        enabled = ready and self.mode == 'OBJECT' and not self.locked and self.blend is None
-        moves, bearings = page.spec.directions(nav.yaw) if enabled else ({}, {})
-        self.controls.set_moves(moves, '', bearings=bearings,
-                                turn_in_place=self.turn_around if enabled else None)
-        report = ready and page.spec.report_url
-        a = frame.available
-        compact = self.placement and a.width < 468
-        link = 'Report a problem' if compact else 'Report a problem with this image'
-        self.controls.layout(a, ready=ready, enabled=enabled,
-            credit=link if report else '',
-            credit_width=168 if compact else 252, caption='', status=self.status,
-            pending=self.loading or self.failed, failed=self.failed)
-        if not report:
-            self.controls.credit.visible = False
-            self.controls.source_box = Rect(0,0,0,0)
-        if page:
-            credits = [page.spec.copyright]
-            if self.blend is not None and self.stream.incoming.spec.copyright not in credits:
-                credits.append(self.stream.incoming.spec.copyright)
-            self.attribution = '   '.join(filter(None, (getattr(self.provider, 'brand', self.provider.name), *credits)))
-            blf.size(0, 12*frame.scale)
-            width = 24+blf.dimensions(0, self.attribution)[0]/frame.scale
-            y = a.y+12
-            x = a.x+12
-            if self.controls.slider.visible:
-                x = a.x+a.width-width-12
-                y += self.controls.toolbar.height+5
-            if report and (self.controls.slider.visible or a.width < width+36+self.controls.source_box.width):
-                y = self.controls.source_box.y+self.controls.source_box.height+4
-            self.credit_box = Rect(x, y, width, 28)
-            self.can_draw = (a.width >= width+24 and a.height >= y-a.y+103
-                             and (not report or (self.controls.credit.visible and a.width >= (192 if compact else 276))))
-            self.controls.obstacles.append(self.credit_box)
-            self.controls.image = None
-            self.controls.fit_ground(a)
+        ui = self.controls
+        ui.set_shortcuts({} if self.motion else None)
+        if self.motion:
+            self.update_navigation_fade()
+        endpoint = self.motion.target if ui.incoming else page
+        moves, bearings = endpoint.spec.directions(nav.yaw) if self.enabled else ({}, {})
+        ui.set_moves(moves, '', bearings=bearings,
+                     turn_in_place=self.turn_around if self.enabled else None)
+        info = self.attribution(page) if ready else Attribution()
+        self.layout_controls(frame, info, pending=self.loading or self.failed)
         self.session.invalidate()
 
-    def handle(self, event):
-        # Let Blender toggle its sidebar. Session.update_layout will resize
-        # the panorama as the available viewport changes.
-        if event.type == 'N' and not (event.ctrl or event.shift or event.alt):
-            return PASS_THROUGH
-        self.update_mode()
-        if self.placement and self.ready and self.can_draw:
-            if not self.session.projection or not self.session.projection.owns_view():
-                self.session.request_close('VIEW_CHANGED')
-                return PASS_THROUGH
-            if event.type == 'TAB':
-                if self.loading:
-                    self.cancel()
-                return PASS_THROUGH
-            return self.handle_scene_input(event, moving=self.blend is not None,
-                                           credit=self.credit_box)
-        # Opaque standalone viewers cannot pick through to the scene.
-        if self.drag and event.type in ('MOUSEMOVE', 'LEFTMOUSE'):
-            delta = self.drag.move(event.x, event.y)
-            if delta and self.navigation.drag(*delta):
-                self.refresh()
-            if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
-                self.drag = None
-            return HANDLED
-        if self.controls.handle(event) == HANDLED:
-            return HANDLED
-        if self.stream.current and not self.locked and self.blend is None:
-            if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
-                self.navigation.stop_motion()
-                self.drag = ClickDrag(event, 2.)
-            elif event.type in {'WHEELUPMOUSE','WHEELDOWNMOUSE','NUMPAD_PLUS','NUMPAD_MINUS'} and event.value == 'PRESS':
-                self.navigation.wheel(1 if event.type in {'WHEELUPMOUSE','NUMPAD_PLUS'} else -1)
-                self.session.request_animation()
-        if event.type in {'MOUSEMOVE','MIDDLEMOUSE','LEFTMOUSE','RIGHTMOUSE','WHEELUPMOUSE',
-                          'WHEELDOWNMOUSE','NUMPAD_PLUS','NUMPAD_MINUS','TRACKPADPAN','TRACKPADZOOM'}:
-            return HANDLED
-        if event.value == 'PRESS':
-            self.session.request_close()
-        return PASS_THROUGH
+    def attribution(self, page):
+        spec = page.spec
+        credits = [spec.copyright]
+        if self.motion and self.motion.target.spec.copyright not in credits:
+            credits.append(self.motion.target.spec.copyright)
+        brand = getattr(self.provider, 'brand', self.provider.name)
+        text = '   '.join(filter(None, (brand, *credits)))
+        action, compact = getattr(self.provider, 'report_labels', ('Report a problem', 'Report'))
+        return Attribution(action if spec.report_url else '', spec.date or '',
+                           compact if spec.report_url else '', text, required=True)
 
     def draw(self, frame, painter):
         if self.session.projection and not self.session.projection.owns_view():
@@ -357,25 +264,23 @@ class TiledViewer(SceneInteraction, Surface):
             painter.backdrop((.04,.04,.04,1.))
         if page:
             if self.can_draw:
-                alpha = opacity(self.session.scene) if self.placement else 1.
+                alpha = self.opacity
                 # Source-over twice must leave the scene weight at 1-alpha.
                 incoming = self.weight*alpha
                 if alpha > incoming:
                     self.projector.draw(frame, page, (alpha-incoming)/(1.-incoming))
                 if incoming:
                     self.projector.draw(frame, self.stream.incoming, incoming)
-                box = self.credit_box
-                painter.panel(box)
-                painter.text(self.attribution, box.x+10, box.y+9, size=12, color=painter.theme.panel.text)
+                if self.motion:
+                    self.motion.first_draw()
             else:
                 painter.label(a, 'Enlarge the viewport to show the panorama')
         self.controls.draw(painter)
 
     def detach(self, reason):
-        self.cancel_gesture()
+        super().detach(reason)
+        self.motion = None
         if self.stream:
             self.stream.close()
-        if self.controls:
-            self.controls.root.dispose()
         self.placement = None
         self.source = self.stream = self.projector = None

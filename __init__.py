@@ -744,6 +744,8 @@ def register():
     progressiveImport.register()
     from . import viewport
     viewport.register()
+    from .imagery import photos
+    photos.register()
     from .mapillary import photo, panorama, filters
     from .mapillary.provider import provider
     from .imagery import register_provider
@@ -773,6 +775,8 @@ def register():
 def unregister():
     from . import viewport
     viewport.unregister()
+    from .imagery import photos
+    photos.unregister()
     from .imagery import unregister_provider
     unregister_provider('mapillary')
     from .mapillary import panorama

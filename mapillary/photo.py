@@ -1,45 +1,17 @@
 """On-demand, packed Mapillary photos through the shared import controller."""
 import hashlib
-from pathlib import Path
-import tempfile
-import time
 from urllib.parse import urlencode
 
 import bpy
-from bpy.app.handlers import persistent
 
-from ..imagery import opacity, set_opacity
+from ..imagery import photos, opacity, set_opacity
 from ..imagery.camera import private_camera_data
 from ..downloads import Request
 from ..downloads.diagnostics import redact_text
-from ..downloads.transport import DownloadTransport
 from ..progressive import blender as runtime
-from ..progressive.core import Job
 from .credentials import get_token
 from .tiles import identifier
-from .photo_data import photo_url, image_info
-
-MAX_BYTES = 32 * 1024 * 1024
-pending = None
-
-
-def sync_opacity(scene):
-    """Refresh existing Mapillary backgrounds; unopened photos read on display.
-
-    One scene setting persists with the project, independent of which camera or
-    image type is being viewed. User-created backgrounds retain their own alpha.
-    """
-    alpha = opacity(scene)
-    for obj in scene.objects:
-        if obj.type == 'CAMERA':
-            for background in obj.data.background_images:
-                if background.image and background.image.get('mapillary_photo_source') == 'Mapillary':
-                    background.alpha = alpha
-    from .. import viewport
-    session = viewport.current()
-    if session is not None and session.scene == scene:
-        session.invalidate()
-    runtime.redraw()
+from .photo_data import photo_url
 
 
 def imported_camera(context):
@@ -66,108 +38,39 @@ def cached_image(image_id):
     return None
 
 
-def view_area(context):
-    if context.area is not None and context.area.type == 'VIEW_3D':
-        return context.area
-    if context.window is not None:
-        return next((area for area in context.window.screen.areas if area.type == 'VIEW_3D'),None)
-    return None
+def owns_background(image):
+    return image.get('mapillary_photo_source') == 'Mapillary'
 
 
 def photo_background(obj):
     return next((bg for bg in obj.data.background_images
-                 if bg.image and bg.image.get('mapillary_photo_source') == 'Mapillary'), None)
+                 if bg.image and owns_background(bg.image)), None)
 
 
 def show_photo(context, obj, image, area=None):
     from ..imagery.camera import show_photo as show
     from .provider import provider
-    show(provider, context, obj, image, area or view_area(context))
+    show(provider, context, obj, image, area or photos.view_area(context))
 
 
 def load_photo(content, image_id, creator):
-    width, height, orientation = image_info(content)
-    image = None
-    try:
-        # Blender loads files, not byte buffers. Keep the transient file in its
-        # configured temporary directory, pack it, then remove the directory.
-        with tempfile.TemporaryDirectory(prefix='blosm-mapillary-',dir=bpy.app.tempdir) as folder:
-            path = Path(folder)/'photo'
-            path.write_bytes(content)
-            image = bpy.data.images.load(str(path),check_existing=False)
-            if tuple(image.size) != (width,height):
-                raise ValueError('Mapillary photo dimensions do not match its header')
-            if orientation != 1:
-                # Blender JPEG decoding ignores EXIF. Normalize the downloaded
-                # JPEG's own orientation once, never the original API EXIF tag.
-                import numpy as np
-                pixels = np.empty(width*height*4,dtype=np.float32)
-                image.pixels.foreach_get(pixels)
-                top = pixels.reshape(height,width,4)[::-1]
-                transforms = {2:lambda a:a[:,::-1],3:lambda a:a[::-1,::-1],
-                              4:lambda a:a[::-1],5:lambda a:a.transpose(1,0,2),
-                              6:lambda a:np.rot90(a,-1),
-                              7:lambda a:a.transpose(1,0,2)[::-1,::-1],
-                              8:lambda a:np.rot90(a,1)}
-                upright = transforms[orientation](top)
-                corrected = bpy.data.images.new('Mapillary photo '+image_id,
-                                                width=upright.shape[1],height=upright.shape[0])
-                try:
-                    corrected.colorspace_settings.name = image.colorspace_settings.name
-                    corrected.alpha_mode = image.alpha_mode
-                    corrected.pixels.foreach_set(np.ascontiguousarray(upright[::-1]).ravel())
-                    corrected.pack()
-                except Exception:
-                    bpy.data.images.remove(corrected)
-                    raise
-                bpy.data.images.remove(image)
-                image = corrected
-            else:
-                image.pack()
-        image.name = 'Mapillary photo '+image_id
-        image.filepath_raw = ''
-        image.use_fake_user = True
-        image['mapillary_photo_source'] = 'Mapillary'
-        image['mapillary_image_id'] = image_id
-        image['mapillary_creator'] = creator
-        image['mapillary_license'] = 'CC-BY-SA'
-        return image
-    except Exception:
-        if image is not None and image.name in bpy.data.images:
-            bpy.data.images.remove(image)
-        raise
+    return photos.load_image(content, 'Mapillary photo '+image_id, metadata={
+        'mapillary_photo_source': 'Mapillary', 'mapillary_image_id': image_id,
+        'mapillary_creator': creator, 'mapillary_license': 'CC-BY-SA'})
 
 
-class PhotoImport:
-    def __init__(self,context,obj,token,*,transport=None,activate=True,report_result=True,browse=False):
+class PhotoImport(photos.PhotoTask):
+    def __init__(self, context, obj, token, *, transport=None, activate=True,
+                 report_result=True, browse=False):
+        from .provider import provider
         if not token or any(c.isspace() for c in token):
             raise ValueError('Set a valid Mapillary client access token in Blosm preferences')
-        self.scene, self.view_layer = context.scene, context.view_layer
-        self.obj, self.area, self.window = obj, view_area(context), context.window
-        self.image_id = identifier(obj.get('mapillary_image_id'))
-        self.headers = {'Authorization':'OAuth '+token}
         self.auth_scope = hashlib.sha256(token.encode()).hexdigest()
-        self.revision = 0
-        self.phase = 'Downloading photo metadata…'
-        self.image = None
-        self.result_error = None
-        self.activate,self.report_result = activate,report_result
-        self.browse = browse
-        self.displayed = False
-        self.transport = transport if transport is not None else DownloadTransport(
-            max_requests=1,max_bytes=MAX_BYTES,max_buffer_bytes=MAX_BYTES)
-        self.job = Job(self.steps(),self.transport,validate=self.validate)
+        super().__init__(provider, context, obj, transport, activate=activate,
+                         report_result=report_result, browse=browse,
+                         headers={'Authorization': 'OAuth '+token})
 
-    def validate(self):
-        try:
-            if (self.obj.type == 'CAMERA' and self.scene.objects.get(self.obj.name) == self.obj
-                    and identifier(self.obj.get('mapillary_image_id')) == self.image_id):
-                return
-        except (ReferenceError,ValueError):
-            pass
-        raise RuntimeError('The Mapillary camera was deleted, unlinked or changed')
-
-    def steps(self):
+    def fetch(self):
         query = urlencode({'image_ids':self.image_id,'fields':'id,thumb_2048_url,creator'})
         content = yield Request('https://graph.mapillary.com/images?'+query,
                                 headers=self.headers,auth_scope=self.auth_scope,decode_gzip=True)
@@ -177,112 +80,19 @@ class PhotoImport:
         # Signed CDN URLs carry their own authorization. Never forward OAuth.
         content = yield Request(url,decode_gzip=True)
         self.validate()
-        image = load_photo(content,self.image_id,redact_text(creator,headers=self.headers))
-        try:
-            if self.window is None or self.window not in list(bpy.context.window_manager.windows):
-                raise RuntimeError('The photo view window was closed')
-            with bpy.context.temp_override(window=self.window,scene=self.scene,view_layer=self.view_layer):
-                # A download must not steal the view back after the user has
-                # selected a different camera (possibly queuing its photo).
-                if self.activate and self.view_layer.objects.active == self.obj:
-                    show_photo(bpy.context,self.obj,image,self.area)
-                    self.displayed = True
-        except Exception:
-            bpy.data.images.remove(image)
-            raise
-        self.image = image
-        self.revision += 1
-
-    @property
-    def status(self):
-        return 'Mapillary: '+self.phase
-
-    def cancel(self):
-        self.job.cancel()
-
-    def finish(self,silent=False):
-        self.result_error = redact_text(self.job.error,headers=self.headers) if self.job.error else None
-        self.headers.clear()
-        if not silent and self.browse and self.displayed and not self.job.error and not self.job.cancelled:
-            from .. import viewport
-            from .panorama import browse_photo
-            # Start after publication and its undo checkpoint. Never replace
-            # another viewer that opened while this initial photo was loading.
-            if (viewport.current() is None and self.scene.camera == self.obj
-                    and self.view_layer.objects.active == self.obj and self.area in list(self.window.screen.areas)):
-                try:
-                    browse_photo(bpy.context,self.obj,self.area)
-                except RuntimeError as error:
-                    runtime.notify('WARNING', 'Mapillary navigation unavailable: '+str(error))
-        if not silent and self.report_result:
-            if self.job.error:
-                runtime.notify_result('ERROR','Mapillary photo failed: '+self.result_error)
-            elif self.job.cancelled:
-                runtime.notify_result('INFO','Mapillary photo download cancelled')
-            elif not self.browse:
-                runtime.notify_result('INFO','Mapillary photo loaded')
-
-    def run_blocking(self):
-        while not self.job.done:
-            self.job.step()
-            if self.job.waiting:
-                time.sleep(.001)
-        self.finish()
-        return self.job.error is None
+        return load_photo(content, self.image_id, redact_text(creator, headers=self.headers))
 
 
-def start_download(context,obj):
+def start_download(context, obj, *, activate=True):
     from ..app.blender import app
     prefs = context.preferences.addons.get(app.addonName)
     token = get_token(prefs.preferences.mapillaryAccessToken if prefs else '')
-    task = None
     try:
-        task = PhotoImport(context,obj,token,browse=not bpy.app.background)
-        if bpy.app.background:
-            return task.run_blocking()
-        runtime.start(task,context)
-        return True
+        task = PhotoImport(context, obj, token, activate=activate, report_result=activate,
+                           browse=activate and not bpy.app.background)
+        return task.start(context)
     except Exception as error:
-        if task is not None:
-            task.cancel()
         raise RuntimeError(redact_text(error,headers={'Authorization':'OAuth '+token} if token else {})) from None
-
-
-@persistent
-def clear_pending(*_args):
-    global pending
-    pending = None
-    if bpy.app.timers.is_registered(_pending_tick):
-        bpy.app.timers.unregister(_pending_tick)
-
-
-def _pending_tick():
-    item = pending
-    if item is None:
-        return None
-    window,scene,layer,area,obj = item
-    try:
-        if (window not in list(bpy.context.window_manager.windows) or area not in list(window.screen.areas)
-                or area.type != 'VIEW_3D'
-                or scene.objects.get(obj.name) != obj or layer.objects.active != obj):
-            clear_pending()
-            runtime.redraw()
-            return None
-        if runtime.is_busy() or window.scene != scene or window.view_layer != layer or bpy.context.mode != 'OBJECT':
-            return .1
-        clear_pending()
-        # A background file can contain saved areas with no initialized UI
-        # region types. Let Blender execute headless operators without a HUD.
-        owner = {} if bpy.app.background else {'area':area}
-        with bpy.context.temp_override(window=window,scene=scene,view_layer=layer,**owner):
-            # Cached activation is a scene change too: preserve the operator's
-            # ordinary undo step instead of mutating the camera from this timer.
-            bpy.ops.blosm.view_mapillary_photo('EXEC_DEFAULT',True)
-    except Exception as error:
-        clear_pending()
-        runtime.notify_result('ERROR','Mapillary photo failed: '+str(error))
-    runtime.redraw()
-    return None
 
 
 class BLOSM_OT_ViewMapillaryPhoto(bpy.types.Operator):
@@ -298,30 +108,9 @@ class BLOSM_OT_ViewMapillaryPhoto(bpy.types.Operator):
         return context.mode == 'OBJECT' and camera is not None and not is_panorama(camera)
 
     def execute(self,context):
-        global pending
-        from .. import viewport
-        session=viewport.current()
-        if session is not None: session.request_close('REPLACED')
-        obj = imported_camera(context)
-        try:
-            image = cached_image(obj['mapillary_image_id'])
-            if image is not None:
-                clear_pending()
-                show_photo(context,obj,image)
-                from .panorama import browse_photo
-                browse_photo(context,obj,view_area(context))
-                return {'FINISHED'}
-            if runtime.is_busy():
-                clear_pending()
-                pending = (context.window,context.scene,context.view_layer,view_area(context),obj)
-                bpy.app.timers.register(_pending_tick,first_interval=.1)
-                self.report({'INFO'},'Photo queued until the current Blosm import finishes or is cancelled')
-                runtime.redraw()
-                return {'FINISHED'}
-            return {'FINISHED'} if start_download(context,obj) else {'CANCELLED'}
-        except Exception as error:
-            self.report({'ERROR'},str(error))
-            return {'CANCELLED'}
+        from .provider import provider
+        return photos.request_photo(self, context, provider, imported_camera(context),
+                                    bpy.ops.blosm.view_mapillary_photo)
 
 
 class BLOSM_OT_CancelMapillaryPhoto(bpy.types.Operator):
@@ -329,7 +118,7 @@ class BLOSM_OT_CancelMapillaryPhoto(bpy.types.Operator):
     bl_label = 'Cancel queued photo'
 
     def execute(self,context):
-        clear_pending()
+        photos.clear_pending()
         runtime.redraw()
         return {'FINISHED'}
 
@@ -339,16 +128,10 @@ def register():
     bpy.utils.register_class(BLOSM_OT_MapillaryLens)
     bpy.utils.register_class(BLOSM_OT_ViewMapillaryPhoto)
     bpy.utils.register_class(BLOSM_OT_CancelMapillaryPhoto)
-    for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
-        handlers.append(clear_pending)
 
 
 def unregister():
     from .rectification import BLOSM_OT_MapillaryLens
-    clear_pending()
-    for handlers in (bpy.app.handlers.load_pre,bpy.app.handlers.undo_pre,bpy.app.handlers.redo_pre):
-        if clear_pending in handlers:
-            handlers.remove(clear_pending)
     bpy.utils.unregister_class(BLOSM_OT_CancelMapillaryPhoto)
     bpy.utils.unregister_class(BLOSM_OT_ViewMapillaryPhoto)
     bpy.utils.unregister_class(BLOSM_OT_MapillaryLens)
