@@ -107,6 +107,8 @@ Call `imagery.open_tiled(context, provider, source)` with a fresh source for
 each view. This standalone surface requires Blender's in-memory ImBuf pixel
 access, tested on Blender 5.2 and 5.3. It creates no Blender camera, Image,
 temporary file or persistent cache. Its look is independent of scene geometry.
+Press **N** to toggle Blender's sidebar while viewing a tiled panorama. The
+viewer fits the available space and keeps the current panorama open.
 
 ```python
 class Source:

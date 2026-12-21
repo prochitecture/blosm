@@ -235,6 +235,10 @@ class TiledViewer(Surface):
         self.session.invalidate()
 
     def handle(self, event):
+        # Let Blender toggle its sidebar. Session.update_layout will resize
+        # the panorama as the available viewport changes.
+        if event.type == 'N' and not (event.ctrl or event.shift or event.alt):
+            return PASS_THROUGH
         # Opaque imagery has no selectable scene behind it.
         if self.drag and event.type in ('MOUSEMOVE', 'LEFTMOUSE'):
             delta = self.drag.move(event.x, event.y)

@@ -261,10 +261,26 @@ def scenario():
     if args.extension:
         yield from wait(lambda: max(stream.current.textures)[0]>max(old)[0])
         check('zoom requests a higher resolution', max(stream.current.textures)[0]>max(old)[0])
-    old_width = surface.navigation.width
-    space.show_region_ui = False
-    yield from wait(lambda: sidebar.width < 5 and surface.navigation.width > old_width+40)
-    check('viewport adapts to resizing', surface.navigation.width == session.frame.available.width)
+    # Toggle through Blender's keymap. Setting show_region_ui directly bypasses
+    # the modal viewer's event routing, which used to close the panorama on N.
+    nav = surface.navigation
+    original_width = nav.width
+    page = stream.current
+    pose = nav.yaw, nav.pitch, nav.fov
+    for visible in (False, True):
+        x, y = region.x + region.width//4, region.y + region.height//2
+        window.event_simulate(type='MOUSEMOVE', value='NOTHING', x=x, y=y)
+        for value in ('PRESS', 'RELEASE'):
+            window.event_simulate(type='N', value=value, x=x, y=y)
+        yield from wait(lambda: session.closed or (space.show_region_ui == visible and
+                        (nav.width == original_width if visible else nav.width > original_width+40)))
+        action = 'opening' if visible else 'closing'
+        check(action + ' sidebar with N keeps the same panorama',
+              viewport.current() is session and not session.closed and not transport.closed
+              and stream.current is page and surface.can_draw)
+        check(action + ' sidebar preserves view and fits available space',
+              pose == (nav.yaw, nav.pitch, nav.fov) and nav.width == session.frame.available.width)
+        yield from screenshot('sidebar_open' if visible else 'sidebar_closed')
     transport.fail = True
     surface.move('second')
     yield from wait(lambda:surface.failed)
