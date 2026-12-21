@@ -48,7 +48,7 @@ def getDataTypes():
             ),
             ("gpx", "gpx", "GPX tracks"),
             # Keep the saved enum slot and identifier for existing scenes and scripts.
-            ("mapillary", "Panoramas & photos", "Browse imagery and import georeferenced cameras")
+            ("mapillary", "panoramas and photos", "Browse imagery and import georeferenced cameras")
         ]
         return items
 

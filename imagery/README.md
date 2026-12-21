@@ -1,6 +1,6 @@
-# Panoramas & photos · imagery API v1
+# panoramas and photos · imagery API v1
 
-Select **Panoramas & photos** in the Blosm sidebar. A single registered source
+Select **panoramas and photos** in the Blosm sidebar. A single registered source
 appears as **Provider: Mapillary**. With multiple sources, choose one from the
 Provider dropdown. Selection belongs to the scene and is saved as a string ID.
 The old `scene.blosm.dataType == 'mapillary'` identifier, numeric enum slot,

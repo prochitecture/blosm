@@ -285,7 +285,7 @@ def scenario():
     yield
     settings.dataType = 'mapillary'
     check('saved data type and new label', settings.bl_rna.properties['dataType'].enum_items['mapillary'].name
-          == 'Panoramas & photos')
+          == 'panoramas and photos')
     check('single built-in provider', settings.imageryProvider == 'mapillary' and len(imagery.providers()) == 1)
     space.show_region_ui = True
     sidebar = next(r for r in area.regions if r.type == 'UI')
