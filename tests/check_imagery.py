@@ -16,6 +16,7 @@ import bpy
 import gpu
 import addon_utils
 from mathutils import Vector
+from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--artifacts', type=Path, required=True)
@@ -199,6 +200,84 @@ def slide(surface, value):
           abs(settings.mapillaryPhotoOpacity-value*100) < .001 and not surface.capturing)
 
 
+def selection_checks(session):
+    """Send actual Blender events through the off-axis tiled camera view."""
+    surface = session.surface
+    page = surface.stream.current
+    nav = surface.navigation
+    layer = bpy.context.view_layer
+    cube, camera = scene.objects['Cube'], scene.camera
+    original = cube.matrix_world.copy(), camera.matrix_world.copy()
+    cube.location = page.position + Vector((-2, 10, 1))
+    camera.location = page.position + Vector((2, 10, 1))
+    camera.rotation_euler = (math.pi/2, 0, 0)
+    cube.select_set(False)
+    layer.objects.active = None
+    layer.update()
+    yield from screenshot('picking')
+
+    def event(kind, value, point, shift=False):
+        x, y = point
+        window.event_simulate(type=kind, value=value, x=round(region.x+x),
+                              y=round(region.y+y), shift=shift)
+
+    def click(point, *, shift=False, dx=0):
+        end = point + Vector((dx, 0))
+        if shift:
+            event('LEFT_SHIFT','PRESS',point)
+        event('MOUSEMOVE','NOTHING',point,shift)
+        event('LEFTMOUSE','PRESS',point,shift)
+        if dx:
+            event('MOUSEMOVE','NOTHING',end,shift)
+        event('LEFTMOUSE','RELEASE',end,shift)
+        if shift:
+            event('LEFT_SHIFT','RELEASE',end)
+        for _ in range(4):
+            yield
+        check('selection keeps the same projection', viewport.current() is session
+              and surface.stream.current is page and session.projection.owns_view()
+              and scene.camera == camera)
+
+    def point(obj):
+        return location_3d_to_region_2d(region, space.region_3d, obj.matrix_world.translation)
+
+    left, right = point(cube), point(camera)
+    empty = (left+right)/2
+    yield from click(left, dx=1)
+    check('click with small jitter picks a mesh', bpy.context.object == cube and cube.select_get())
+    yield from click(right, shift=True)
+    check('Shift-click adds a camera', set(bpy.context.selected_objects) == {cube,camera}
+          and bpy.context.object == camera)
+    yield from click(right, shift=True)
+    check('Shift-click toggles the camera off', set(bpy.context.selected_objects) == {cube})
+    box = surface.credit_box
+    yield from click(Vector((box.x+10,box.y+10))*session.frame.scale)
+    check('attribution blocks picking', cube.select_get())
+    yield from click(empty)
+    check('clicking empty space clears selection', not bpy.context.selected_objects)
+    camera.hide_select = True
+    yield from click(right)
+    check('native selection restrictions apply', not bpy.context.selected_objects)
+    camera.hide_select = False
+    yaw = nav.yaw
+    yield from click(left, dx=48)
+    check('drag rotates without selecting', not bpy.context.selected_objects and nav.yaw != yaw)
+    nav.yaw = yaw
+    surface.refresh()
+    space.lock_camera = True
+    yield from wait(lambda: surface.locked)
+    yield from click(left)
+    check('locked camera still permits native selection', bpy.context.object == cube and cube.select_get())
+    for mode in ('EDIT_MESH','OBJECT'):
+        event('TAB','PRESS',left)
+        event('TAB','RELEASE',left)
+        yield from wait(lambda: session.closed or bpy.context.mode == mode)
+        check('keeps panorama in ' + mode, not session.closed and bpy.context.mode == mode)
+    surface.lock(False)
+    cube.matrix_world, camera.matrix_world = original
+    layer.update()
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC', value=value)
@@ -301,6 +380,7 @@ def scenario():
         yield from wait(lambda: surface.locked)
         check('locked view hides arrows but retains opacity', not controls.moves and controls.slider.visible)
         surface.lock(False)
+        yield from selection_checks(session)
     else:
         check('standalone provider stays opaque', not surface.controls.slider.visible and not session.projection)
     old = set(stream.current.textures)

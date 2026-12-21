@@ -13,6 +13,7 @@ from ..viewport.navigation import PanoramaControls
 from ..viewport.session import Surface
 from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
 from . import opacity, set_opacity
+from .interaction import SceneInteraction
 from .placement import PanoramaPlacement
 from .pyramid import detail
 from .stream import Stream
@@ -36,7 +37,8 @@ def project(page, navigation, frame, *, preview=False):
     page.update({} if preview else detail(spec, axes, width, height, navigation.fov))
 
 
-class TiledViewer(Surface):
+class TiledViewer(SceneInteraction, Surface):
+    immersive = True
     requires_object_mode = True
     close_label = 'Exit panorama'
 
@@ -50,8 +52,8 @@ class TiledViewer(Surface):
         self.placement = None
 
     @property
-    def capturing(self):
-        return self.drag is not None or self.controls.router.capture is not None
+    def ready(self):
+        return self.stream.current is not None
 
     @property
     def animating(self):
@@ -63,6 +65,7 @@ class TiledViewer(Surface):
 
     def attach(self, session):
         super().attach(session)
+        self.mode = bpy.context.mode
         if not hasattr(imbuf.types.ImBuf, 'with_buffer'):
             raise RuntimeError('This Blender version lacks in-memory tile pixel access')
         origin = getattr(self.source, 'scene_origin', None)
@@ -95,11 +98,21 @@ class TiledViewer(Surface):
             self.controls.router.hover = None
             self.session.invalidate()
 
-    def cancel_gesture(self):
-        self.drag = None
-        self.navigation.stop_motion()
-        if self.controls:
-            self.controls.router.reset_capture()
+    def update_mode(self):
+        if not self.placement:
+            return
+        if self.locked != self.session.space.lock_camera:
+            self.lock(self.session.space.lock_camera)
+        if self.mode != bpy.context.mode:
+            self.mode = bpy.context.mode
+            self.cancel_gesture()
+            if self.loading and self.ready:
+                self.cancel()
+            else:
+                self.refresh()
+
+    def update_look(self):
+        self.refresh()
 
     def lock(self, value):
         self.locked = value
@@ -159,8 +172,7 @@ class TiledViewer(Surface):
         if self.session.projection and not self.session.projection.owns_view():
             self.session.request_close('VIEW_CHANGED')
             return .2
-        if self.placement and self.locked != self.session.space.lock_camera:
-            self.lock(self.session.space.lock_camera)
+        self.update_mode()
         if self.failed:
             return .2
         try:
@@ -191,6 +203,9 @@ class TiledViewer(Surface):
 
     def finish_move(self):
         self.stream.accept()
+        # A projected panorama can stay open during native mesh selection.
+        # Standalone providers keep their independent Object Mode surface.
+        self.requires_object_mode = self.placement is None
         self.blend = self.target = None
         self.loading = False
         self.status = ''
@@ -257,7 +272,7 @@ class TiledViewer(Surface):
         ready = page is not None
         if ready and self.placement:
             update_mask(page)
-        enabled = ready and not self.locked and self.blend is None
+        enabled = ready and self.mode == 'OBJECT' and not self.locked and self.blend is None
         moves, bearings = page.spec.directions(nav.yaw) if enabled else ({}, {})
         self.controls.set_moves(moves, '', bearings=bearings,
                                 turn_in_place=self.turn_around if enabled else None)
@@ -299,7 +314,18 @@ class TiledViewer(Surface):
         # the panorama as the available viewport changes.
         if event.type == 'N' and not (event.ctrl or event.shift or event.alt):
             return PASS_THROUGH
-        # The tiled viewer owns the look gesture, even with a translucent image.
+        self.update_mode()
+        if self.placement and self.ready and self.can_draw:
+            if not self.session.projection or not self.session.projection.owns_view():
+                self.session.request_close('VIEW_CHANGED')
+                return PASS_THROUGH
+            if event.type == 'TAB':
+                if self.loading:
+                    self.cancel()
+                return PASS_THROUGH
+            return self.handle_scene_input(event, moving=self.blend is not None,
+                                           credit=self.credit_box)
+        # Opaque standalone viewers cannot pick through to the scene.
         if self.drag and event.type in ('MOUSEMOVE', 'LEFTMOUSE'):
             delta = self.drag.move(event.x, event.y)
             if delta and self.navigation.drag(*delta):

@@ -132,6 +132,15 @@ preview from contributing a second layer of opacity. The blended image and
 the Blender view share the same vertical field of view. Lock camera freezes
 navigation while leaving the slider available.
 
+Georeferenced tiled panoramas and camera-backed views share the same
+[scene interaction handler](interaction.py). In Object Mode click to select,
+Shift-click to toggle, click empty space to deselect and drag to look around.
+Picking uses Blender's selection rules and mouse drag threshold. Selecting
+another camera leaves the displayed panorama in place. Lock camera keeps
+native selection available. In Edit Mode left clicks go to Blender and
+middle-drag looks around when unlocked. Overlay controls and transitions
+block picking. Standalone opaque sources keep scene selection disabled.
+
 ### Source interface
 
 ```python

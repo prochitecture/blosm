@@ -4,7 +4,7 @@ import gpu
 from mathutils import Matrix, Vector
 from gpu_extras.batch import batch_for_shader
 from .. import viewport
-from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
+from ..viewport.ui import PASS_THROUGH, Rect
 from ..viewport.assets import ImageRef
 from ..viewport.framing import CameraFraming
 from ..viewport.navigation import PanoramaControls
@@ -13,6 +13,7 @@ from ..viewport.visibility import TemporaryHide
 from ..viewport.draw import DISPLAY_RGB_GLSL
 from .camera import switch_photo
 from .viewer import PhotoBrowser
+from .interaction import SceneInteraction
 from .transition import CameraMove, CaptureView, PhotoBlend, PANORAMA_GLSL
 from .panorama_math import valid_image_size
 from .image_data import MAX_PIXELS, MAX_SIDE
@@ -43,7 +44,7 @@ def shader_create():
     return gpu.shader.create_from_info(info)
 
 
-class CameraViewer(PhotoBrowser):
+class CameraViewer(SceneInteraction, PhotoBrowser):
     def __init__(self, provider, obj, *, immersive):
         super().__init__(provider, obj, immersive=immersive)
         self.image_ref = self.shader = self.batch = self.visibility = None
@@ -51,10 +52,6 @@ class CameraViewer(PhotoBrowser):
         self.photo_layout = self.framing = None
         self.blend = self.preview = self.return_view = None
         self.render_camera = None
-
-    @property
-    def capturing(self):
-        return self.drag is not None or self.controls.router.capture is not None
 
     @property
     def image(self):
@@ -357,13 +354,6 @@ class CameraViewer(PhotoBrowser):
         except ReferenceError:
             raise RuntimeError(f'The {self.provider.name} camera or image was removed') from None
 
-    def cancel_gesture(self):
-        self.drag = None
-        if self.navigation is not None:
-            self.navigation.stop_motion()
-        if self.controls:
-            self.controls.router.reset_capture()
-
     def apply_view(self):
         perspective(self.session.space, self.position, self.look, self.fov)
         self.expected_view=self.view_state()
@@ -422,10 +412,6 @@ class CameraViewer(PhotoBrowser):
         self.apply_view()
         self.refresh()
 
-    def drag_look(self, x, y):
-        if self.ready and not self.locked and self.navigation.drag(x, y):
-            self.update_look()
-
     def handle(self,event):
         self.update_mode()
         if self.ready and not self.owns_view():
@@ -437,84 +423,7 @@ class CameraViewer(PhotoBrowser):
             if self.motion or self.preview:
                 self.cancel_load()
             return PASS_THROUGH
-        if self.motion or self.preview:
-            # Keep the overlay responsive. Do not select or transform objects
-            # through a moving projection or let native gestures move the eye.
-            if self.controls.handle(event)==HANDLED or event.type in {
-                    'LEFTMOUSE','MIDDLEMOUSE','WHEELUPMOUSE','WHEELDOWNMOUSE',
-                    'TRACKPADPAN','TRACKPADZOOM','NDOF_MOTION','G','R','S'}:
-                return HANDLED
-            return PASS_THROUGH
-        if self.locked:
-            # Keep the projection fixed. Native selection, box selection and
-            # mesh transforms still receive their usual mouse and key events.
-            if self.mode=='EDIT_MESH' and event.ctrl and event.type in {'NUMPAD_PLUS','NUMPAD_MINUS'}:
-                return PASS_THROUGH  # Select More/Less
-            if event.type in {'MIDDLEMOUSE','TRACKPADPAN','TRACKPADZOOM','MOUSEROTATE',
-                    'MOUSESMARTZOOM','NDOF_MOTION','WHEELUPMOUSE','WHEELDOWNMOUSE',
-                    'WHEELINMOUSE','WHEELOUTMOUSE','NUMPAD_PLUS','NUMPAD_MINUS',
-                    'NUMPAD_0','NUMPAD_1','NUMPAD_2','NUMPAD_3','NUMPAD_4','NUMPAD_5',
-                    'NUMPAD_6','NUMPAD_7','NUMPAD_8','NUMPAD_9','NUMPAD_PERIOD',
-                    'NUMPAD_SLASH','HOME','ACCENT_GRAVE','UP_ARROW','DOWN_ARROW','LEFT_ARROW','RIGHT_ARROW'}:
-                return HANDLED
-            if event.shift and (event.type=='B' or (event.type=='F' and self.mode=='OBJECT')):
-                return HANDLED
-            return self.controls.handle(event)
-        # A canvas drag owns its release even when crossing a toolbar button.
-        if not self.immersive:
-            # Blender retains its native framing, zoom, selection and editing.
-            return self.controls.handle(event)
-        if self.drag is not None and event.type==self.drag.press.type and event.value=='RELEASE':
-            gesture=self.drag
-            self.drag=None
-            # Use the final position too if Blender coalesced the last move.
-            delta=gesture.move(event.x,event.y)
-            if delta is not None:self.drag_look(*delta)
-            if (gesture.press.type=='LEFTMOUSE' and gesture.release(event.x,event.y)
-                    and self.session.frame.available.contains(event.x,event.y)
-                    and not self.controls.covers(event.x,event.y)):
-                press=gesture.press
-                self.session.select_object(press.x,press.y,toggle=press.shift)
-            return HANDLED
-        if self.drag is not None and event.type=='MOUSEMOVE':
-            delta=self.drag.move(event.x,event.y)
-            if delta is not None:self.drag_look(*delta)
-            return HANDLED
-        if self.controls.handle(event)==HANDLED: return HANDLED
-        look_button='LEFTMOUSE' if self.mode=='OBJECT' else 'MIDDLEMOUSE'
-        if event.type==look_button:
-            if self.controls.covers(event.x,event.y):return HANDLED
-            if event.value=='PRESS':
-                # Picking starts against the currently displayed projection.
-                self.navigation.stop_motion()
-                # Match Blender's mouse drag threshold in physical pixels,
-                # while the shared input/UI API uses logical coordinates.
-                threshold=bpy.context.preferences.inputs.drag_threshold_mouse/self.session.frame.scale
-                self.drag=ClickDrag(event,threshold)
-            return HANDLED
-        # Mesh selection, sculpt/paint strokes, and transforms belong to native
-        # tools in non-Object modes. Middle-drag remains fixed-eye panorama look.
-        if self.mode!='OBJECT' and event.type=='LEFTMOUSE':
-            if event.value=='PRESS':self.navigation.stop_motion()
-            return PASS_THROUGH
-        if event.type in {'WHEELUPMOUSE','WHEELDOWNMOUSE','NUMPAD_PLUS','NUMPAD_MINUS'}:
-            if self.mode!='OBJECT' and (event.ctrl or event.shift or event.alt): return PASS_THROUGH
-            if self.ready and event.value=='PRESS':
-                was_animating=self.animating
-                self.navigation.wheel(1 if event.type in {'WHEELUPMOUSE','NUMPAD_PLUS'} else -1)
-                if self.animating and not was_animating:self.session.request_animation()
-            return HANDLED
-        # Navigation that would move the eye is owned by this surface. Object
-        # Mode transforms exit first; editing/brush shortcuts stay native.
-        if event.type in {'MIDDLEMOUSE','TRACKPADPAN','TRACKPADZOOM','NDOF_MOTION'}: return HANDLED
-        if event.value=='PRESS' and event.type in {'NUMPAD_0','NUMPAD_1','NUMPAD_2',
-                'NUMPAD_3','NUMPAD_4','NUMPAD_5','NUMPAD_6','NUMPAD_7','NUMPAD_8',
-                'NUMPAD_PERIOD','HOME','ACCENT_GRAVE'}:
-            self.session.request_close()
-        if self.mode=='OBJECT' and event.value=='PRESS' and event.type in {'G','R','S'}:
-            self.session.request_close()
-        if self.mode=='OBJECT' and event.type=='F' and event.value=='PRESS' and event.shift:self.session.request_close()
-        return PASS_THROUGH
+        return self.handle_scene_input(event, moving=bool(self.motion or self.preview))
 
     def photo_rect(self, frame):
         if self.motion or self.preview:
