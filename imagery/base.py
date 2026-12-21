@@ -52,7 +52,7 @@ class ImageryViewer(SceneInteraction, Surface):
             frame.available, ready=self.ready, enabled=self.enabled, status=self.status,
             pending=pending and not self.motion, failed=self.failed, image=image,
             attribution=attribution,
-            measure=lambda text: self.session.painter.measure(text, frame.scale))
+            measure=lambda text, size=12: self.session.painter.measure(text, frame.scale, size))
         if not self.can_draw:
             self.controls.enabled = False
             self.controls.navigation.visible = False

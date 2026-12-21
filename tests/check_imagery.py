@@ -368,6 +368,15 @@ def scenario():
     if args.extension:
         controls = surface.controls
         check('capture month reaches the shared attribution UI', controls.caption == '2024-06')
+        link = controls.credit
+        check('compact report link shares one row with the capture date',
+              link.as_link and link.visible and controls.source_box.height == 24
+              and not controls.caption_rect.overlaps(link.rect))
+        with patch.object(link, 'action') as report_click:
+            for value in ('PRESS', 'RELEASE'):
+                surface.handle(InputEvent('LEFTMOUSE', value, link.rect.x+8, link.rect.y+12))
+            check('report link consumes the click exactly once', report_click.call_count == 1
+                  and not surface.capturing)
         location = bpy.context.window_manager.street_view_location
         check('initial user coordinates anchor new scene',
               (scene['lat'],scene['lon']) == (location.latitude,location.longitude))

@@ -197,6 +197,31 @@ class Controls(unittest.TestCase):
         self.assertTrue(layout(480, 400, Attribution('Photo')))
         self.assertEqual(ui.credit_box.width, 0)
 
+    def test_compact_report_link(self):
+        ui = self.ui
+        ui.slider.set_value = self.visited.append
+        ui.credit.action = lambda: self.visited.append('report')
+        info = Attribution('Report a problem with this image', '2025-08',
+                           'Report a problem', 'Provider', required=True, as_link=True)
+        for width in (260, 440, 640, 1100):
+            self.assertTrue(ui.layout(Rect(0, 0, width, 420), ready=True, enabled=True,
+                                      status='', pending=False, failed=False, attribution=info,
+                                      measure=lambda text, size=12: 6*len(text)))
+            self.assertEqual(ui.credit.label, info.compact if width < 468 else info.action)
+            self.assertEqual(ui.source_box.height, 24)
+            self.assertFalse(ui.source_box.overlaps(ui.toolbar))
+            self.assertFalse(ui.source_box.overlaps(ui.credit_box))
+            rect = ui.credit.rect
+            self.assertEqual(rect.x+rect.width, width-12)
+            self.assertGreaterEqual(rect.width, 6*len(ui.credit.label))
+            self.assertFalse(ui.caption_rect.overlaps(rect))
+            for value in ('PRESS', 'RELEASE'):
+                self.assertEqual(ui.handle(InputEvent('LEFTMOUSE', value, rect.x+4, rect.y+3)), HANDLED)
+        self.assertEqual(self.visited, ['report']*4)
+        self.layout(1100, 420)
+        self.assertFalse(ui.credit.as_link)
+        self.assertEqual(ui.source_box.height, 55)
+
     def test_navigation_fade(self):
         for duration in (.42, .82):
             for elapsed, incoming, opacity in ((0,False,1),(.05,False,.5),(.1,False,0),

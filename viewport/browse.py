@@ -37,6 +37,18 @@ class ExitButton(Button):
         painter.button(self.rect, '', router.state(self), icon='CLOSE', circle=True)
 
 
+class SourceAction(Button):
+    """Reuse the normal button's focus, capture and release handling."""
+    as_link = False
+    link_size = 11
+
+    def draw(self, painter, router):
+        if self.as_link:
+            painter.link(self.rect, self.label, router.state(self), self.link_size)
+        else:
+            super().draw(painter, router)
+
+
 class GroundArrow(Button):
     pad = None
     direction = None
@@ -56,6 +68,7 @@ class Attribution:
     compact: str = ''
     text: str = ''
     required: bool = False
+    as_link: bool = False
 
 
 class BrowseControls:
@@ -70,7 +83,7 @@ class BrowseControls:
         self.close = ExitButton('close', 'Exit viewer (Esc)', close)
         self.slider = Slider('opacity', 'Opacity', get_opacity, set_opacity)
         self.lock = Checkbox('lock', 'Lock camera', get_lock, set_lock) if set_lock else None
-        self.credit = Button('credit', '', credit, icon='EXTERNAL')
+        self.credit = SourceAction('credit', '', credit, icon='EXTERNAL')
         self.retry = Button('retry', 'Retry', retry)
         self.cancel = Button('cancel', 'Cancel', cancel)
         self.arrows = {key: Button(key, '', lambda k=key: self.go(k), icon=direction.upper(),
@@ -149,6 +162,7 @@ class BrowseControls:
             compact = available.width < 468
             credit = info.compact if compact else credit
             credit_width = 168 if compact else 252
+        self.credit.as_link = info.as_link
         self.root.rect = self.navigation.rect = available
         self.status, self.caption, self.enabled = status, caption, enabled
         pad = min(12., available.width/10, available.height/10)
@@ -174,15 +188,29 @@ class BrowseControls:
         self.toolbar = Rect(x, y, tw, 34) if self.slider.visible else Rect(0,0,0,0)
         self.slider.rect = Rect(x+5, y+5, tw-10, 24)
 
+        # A report link and its optional capture date share a single row.
+        # Reserve a full pointer target even though the text is small.
+        link = info.as_link
+        show_caption = caption and w >= 680 and h >= 100
+        date_width = 16 + measure(caption) if link and show_caption else 0
+        if link:
+            credit_width = 14 + measure(credit, self.credit.link_size) + date_width
         together = w >= max(390, tw+8+(credit_width or 0)) or not self.slider.visible
         self.credit.visible = bool(credit) and w >= 145 and h >= (86 if together else 128)
         self.credit.label = credit
         cw = min(w, credit_width or (218 if w >= 680 else 180))
         cy = y if together else y+40
-        caption_height = 21 if self.credit.visible and caption and w >= 680 and h >= 100 else 0
-        self.source_box = Rect(x+w-cw, cy, cw, 34+caption_height) if self.credit.visible else Rect(0,0,0,0)
-        self.caption_rect = Rect(x+w-cw, cy+31, cw, caption_height)
-        self.credit.rect = Rect(x+w-cw+5, cy+5, cw-10, 24)
+        left_edge = x+w-cw
+        if link:
+            self.caption_rect = Rect(left_edge, cy, date_width, 24 if date_width else 0)
+            self.credit.rect = Rect(left_edge+date_width, cy, max(0, cw-date_width), 24)
+            source_height = 24
+        else:
+            caption_height = 21 if self.credit.visible and show_caption else 0
+            self.caption_rect = Rect(left_edge, cy+31, cw, caption_height)
+            self.credit.rect = Rect(left_edge+5, cy+5, cw-10, 24)
+            source_height = 34+caption_height
+        self.source_box = Rect(left_edge, cy, cw, source_height) if self.credit.visible else Rect(0,0,0,0)
         # Center the sequence in the view while keeping both corner controls clear.
         has_steps = enabled and any(key in self.moves for key in ORDERED)
         cap = 24 if has_steps else 0
@@ -213,6 +241,8 @@ class BrowseControls:
             ax, ay = x, y
             if self.slider.visible:
                 ax, ay = x+w-width, lower+5
+                if link and together and ax >= x+tw+8:
+                    ay = cy+source_height+5
             elif self.credit.visible and w < width+12+cw:
                 ay = lower+5
             if width <= w and ay+32 <= row_top:

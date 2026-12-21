@@ -254,7 +254,7 @@ class TiledViewer(ImageryViewer):
         text = '   '.join(filter(None, (brand, *credits)))
         action, compact = getattr(self.provider, 'report_labels', ('Report a problem', 'Report'))
         return Attribution(action if spec.report_url else '', spec.date or '',
-                           compact if spec.report_url else '', text, required=True)
+                           compact if spec.report_url else '', text, required=True, as_link=bool(spec.report_url))
 
     def draw(self, frame, painter):
         if self.session.projection and not self.session.projection.owns_view():

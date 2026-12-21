@@ -349,6 +349,21 @@ class Painter:
                           corners=corners, shading=style.shading)
         self.label(rect, label, color=style.text, icon=icon)
 
+    def link(self, rect, label, state, size):
+        """Small underlined text on the existing panel, with native hover feedback."""
+        style = self.theme.panel
+        if state in {'HOVER', 'PRESSED'}:
+            style = self.theme.button[state]
+            self.rounded_rect(rect, style.background, style.radius(rect))
+        scale = self.frame.scale
+        width = min(rect.width-12, self.measure(label, scale, size))
+        if width <= 0:
+            return
+        x = rect.x + (rect.width-width)/2
+        y = rect.y + (rect.height-blf.dimensions(0, 'H')[1]/scale)/2
+        self.text(label, x, y, size=size, color=style.text, max_width=rect.width-12)
+        self.rect(Rect(x, y-3, width, 1/scale), style.text)
+
     def checkbox(self, rect, label, checked, state='NORMAL'):
         self.panel(rect)
         box = Rect(rect.x+7, rect.y+(rect.height-16)/2, 16, 16)
