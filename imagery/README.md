@@ -130,6 +130,12 @@ external links before passing them to the host. A nonempty report URL enables
 the report button. The optional provider attribute `brand` overrides the name
 in the credit strip.
 
+A source can implement `http_error(status, body)` for failed lookups and
+preview requests. The body contains up to 64 KiB of redacted bytes. Return
+a short fixed UI label selected from known error codes or None to use the
+default. Never include server text, request URLs, keys or session IDs. The
+viewer appends the HTTP status. Retry remains an explicit user action.
+
 Each level gives the actual 2:1 equirectangular image width and height in
 pixels. The origin is top left. The provider maps the zero-based level and
 column/row to its own API. JPEG and PNG tiles may crop or pad the final column

@@ -128,6 +128,16 @@ class TiledViewer(Surface):
         self.blend = None
         self.status = 'Could not load panorama'
         if isinstance(exc, HTTPError):
+            # Only the source knows how to interpret its service's error codes.
+            # Keep Retry available even for malformed bodies or faulty providers.
+            explain = getattr(self.source, 'http_error', None)
+            if explain:
+                try:
+                    label = explain(exc.code, exc.read(65536))
+                    if isinstance(label, str) and label and label.isprintable():
+                        self.status = label
+                except Exception:
+                    pass
             self.status += ' (HTTP %d)' % exc.code
         # The provider may include credentials in exception text. Never echo it.
 

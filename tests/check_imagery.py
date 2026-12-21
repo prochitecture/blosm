@@ -1,5 +1,6 @@
 """Isolated UI exercise for imagery providers. Never uses a network or existing preferences."""
 import argparse
+import io
 import json
 from pathlib import Path
 import struct
@@ -7,6 +8,7 @@ import sys
 import time
 import traceback
 from unittest.mock import patch
+from urllib.error import HTTPError
 import zlib
 
 import bpy
@@ -123,6 +125,9 @@ class MemoryTransport:
         if self.hold or not self.jobs:
             return
         i, req = self.jobs.popitem()
+        if self.fail == 'invalid-key':
+            body = b'{"error":{"details":[{"reason":"API_KEY_INVALID"}],"message":"private-test-key"}}'
+            return i, None, HTTPError('', 400, 'private-test-key', {}, io.BytesIO(body))
         if self.fail:
             return i, None, RuntimeError('private-test-key')
         path = req.url.split('?')[0]
@@ -216,6 +221,16 @@ def scenario():
         fail(exc)
     surface.fail = record
     transport = transports[-1]
+    if args.extension:
+        transport.fail = 'invalid-key'
+        yield from wait(lambda: surface.failed)
+        check('session error is specific and safe before location lookup',
+              surface.status == 'Session – Invalid API key (HTTP 400)' and
+              len(transport.requests) == 1 and surface.controls.retry.visible)
+        yield from screenshot('session_error')
+        report.pop('last_error', None)
+        transport.fail = False
+        surface.retry()
     yield from wait(lambda: surface.failed or session.closed or (surface.stream.current and
                     len(surface.stream.current.textures)>1 and not surface.preparing))
     assert not session.closed and not surface.failed, (session.error, surface.status)
