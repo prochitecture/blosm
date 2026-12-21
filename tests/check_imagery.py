@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import math
 from pathlib import Path
 import struct
 import sys
@@ -14,6 +15,7 @@ import zlib
 import bpy
 import gpu
 import addon_utils
+from mathutils import Vector
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--artifacts', type=Path, required=True)
@@ -29,6 +31,7 @@ assert blosm
 from blosm import imagery, viewport
 from blosm.imagery import tiled
 from blosm.viewport.ui import InputEvent
+from blosm.util.transverse_mercator import TransverseMercator
 
 window = bpy.context.window_manager.windows[0]
 area = next(a for a in window.screen.areas if a.type == 'VIEW_3D')
@@ -137,6 +140,7 @@ class MemoryTransport:
         elif path.endswith('metadata'):
             key = 'second' if 'panoId=second' in req.url else 'first'
             body = json.dumps(dict(panoId=key, imageWidth=13312, imageHeight=6656,
+                lat=52.51844 if key == 'first' else 52.51854, lng=13.42981,
                 tileWidth=512, tileHeight=512, heading=0, tilt=90, roll=0,
                 copyright='Synthetic tiles', reportProblemLink='https://maps.google.com/report',
                 links=[dict(panoId='second', heading=0)])).encode()
@@ -165,6 +169,36 @@ def screenshot(name):
     bpy.ops.screen.screenshot(filepath=str(folder/(name+'.png')))
 
 
+def verify_projection(session, lat, lng, z):
+    a, r = session.frame.available, session.frame.region
+    nav = session.surface.navigation
+    rv = space.region_3d
+    rv.update()
+    view = rv.view_matrix.inverted()
+    projection = TransverseMercator(lat=scene['lat'], lon=scene['lon'])
+    x, y, _ = projection.fromGeographic(lat, lng)
+    m = rv.window_matrix
+    cx, cy = (1-m[0][2])*r.width/2, (1-m[1][2])*r.height/2
+    check('eye at projected metadata location and ground height',
+          (view.translation-Vector((x,y,z))).length < .002)
+    check('optical center and field of view match usable viewport',
+          abs(cx-a.x-a.width/2) < .1 and abs(cy-a.y-a.height/2) < .1 and
+          abs(m[1][1]*r.height*math.tan(nav.fov/2)-a.height) < .1)
+    check('upright look follows navigation',
+          (view.to_3x3().col[2]-Vector(tuple(row[2] for row in nav.matrix()))).length < .0001)
+
+
+def slide(surface, value):
+    slider = surface.controls.slider
+    x = slider.rect.x + slider.rect.width*value
+    y = slider.rect.y + slider.rect.height/2
+    surface.handle(InputEvent('LEFTMOUSE','PRESS',slider.rect.x+slider.rect.width/2,y))
+    surface.handle(InputEvent('MOUSEMOVE','NOTHING',x,y))
+    surface.handle(InputEvent('LEFTMOUSE','RELEASE',x,y))
+    check('shared opacity slider at %s' % value,
+          abs(settings.mapillaryPhotoOpacity-value*100) < .001 and not surface.capturing)
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC', value=value)
@@ -183,6 +217,7 @@ def scenario():
     yield from screenshot('one')
     MemoryTransport.preview = jpeg(512 if args.extension else 128)
     before = len(bpy.data.images), len(scene.objects), scene.camera, bpy.context.view_layer.objects.active
+    ids_before = len(bpy.data.objects), len(bpy.data.cameras)
     if args.extension:
         sys.path.insert(0,str(args.extension.parent))
         ext = addon_utils.enable(args.extension.name, default_set=True)
@@ -227,6 +262,7 @@ def scenario():
         check('session error is specific and safe before location lookup',
               surface.status == 'Session – Invalid API key (HTTP 400)' and
               len(transport.requests) == 1 and surface.controls.retry.visible)
+        check('failed request leaves origin unset', 'lat' not in scene and 'lon' not in scene)
         yield from screenshot('session_error')
         report.pop('last_error', None)
         transport.fail = False
@@ -238,13 +274,35 @@ def scenario():
     check('only visible tiles after fallback', 1 < len(stream.current.textures) < 26*13)
     check('preview and detail levels both resident', (0,0,0) in stream.current.textures
           and max(stream.current.textures)[0]>0 and not stream.current.failed)
-    check('no persistent image or scene changes', before == (len(bpy.data.images),len(scene.objects),
+    check('no linked camera, image or selection changes', before == (len(bpy.data.images),len(scene.objects),
           scene.camera,bpy.context.view_layer.objects.active))
     check('arrow uses provider link',surface.controls.moves['forward']=='second')
     yield from screenshot('panorama')
     check('panorama and credits fit the viewport',surface.can_draw)
     report['initial_tiles'] = len(stream.current.textures)
     check('GPU projection succeeded', not session.error and not session.closed)
+    if args.extension:
+        controls = surface.controls
+        location = bpy.context.window_manager.street_view_location
+        check('initial user coordinates anchor new scene',
+              (scene['lat'],scene['lon']) == (location.latitude,location.longitude))
+        verify_projection(session,52.51844,13.42981,2.)
+        check('slider and attribution do not overlap',
+              controls.slider.visible and controls.slider.get_value() == .3
+              and not controls.toolbar.overlaps(controls.source_box)
+              and not surface.credit_box.overlaps(controls.toolbar)
+              and not surface.credit_box.overlaps(controls.source_box))
+        check('detail coverage masks the preview', stream.current.mask is not None)
+        for value in (0., .5, 1.):
+            slide(surface, value)
+            yield from screenshot('alpha%d' % (value*100))
+        slide(surface, .4)
+        space.lock_camera = True
+        yield from wait(lambda: surface.locked)
+        check('locked view hides arrows but retains opacity', not controls.moves and controls.slider.visible)
+        surface.lock(False)
+    else:
+        check('standalone provider stays opaque', not surface.controls.slider.visible and not session.projection)
     old = set(stream.current.textures)
     surface.navigation.yaw = 2.98
     surface.navigation.pitch = 1.4
@@ -252,6 +310,8 @@ def scenario():
     yield from wait(lambda: set(stream.current.textures)==set(stream.current.rects))
     check('pole and seam update coverage', old!=set(stream.current.textures))
     yield from screenshot('pole')
+    if args.extension:
+        verify_projection(session,52.51844,13.42981,2.)
     surface.navigation.yaw = surface.navigation.pitch = 0.
     surface.refresh()
     for _ in range(9):
@@ -281,6 +341,8 @@ def scenario():
         check(action + ' sidebar preserves view and fits available space',
               pose == (nav.yaw, nav.pitch, nav.fov) and nav.width == session.frame.available.width)
         yield from screenshot('sidebar_open' if visible else 'sidebar_closed')
+        if args.extension:
+            verify_projection(session,52.51844,13.42981,2.)
     transport.fail = True
     surface.move('second')
     yield from wait(lambda:surface.failed)
@@ -292,6 +354,9 @@ def scenario():
     yield from wait(lambda:surface.blend is not None)
     yield from wait(lambda:stream.current.spec.key == 'second')
     check('animated handoff retains heading', abs(surface.navigation.yaw)<.001)
+    if args.extension:
+        verify_projection(session,52.51854,13.42981,2.)
+        check('opacity follows link', abs(surface.controls.slider.get_value()-.4) < .001)
     transport.hold = True
     surface.move('first')
     yield
@@ -301,11 +366,36 @@ def scenario():
     check('cancel ignores late responses',stream.current.spec.key=='second')
     if args.extension:
         check('session uses extension key', 'key=dedicated-fixture' in transport.requests[0].url)
+        from blosm.viewport import session as sessions
+        sessions._before_save()
+        check('save suspends temporary camera', ids_before == (len(bpy.data.objects),len(bpy.data.cameras)))
+        sessions._after_save()
+        verify_projection(session,52.51854,13.42981,2.)
+        session.close('USER')
+        check('exit keeps perspective without temporary IDs', space.region_3d.view_perspective=='PERSP'
+              and ids_before == (len(bpy.data.objects),len(bpy.data.cameras)))
+        # A second launch must honor an existing origin and a hidden terrain.
+        scene['lat'],scene['lon'] = 52.51844,13.42981
+        cube = scene.objects['Cube']
+        settings.terrainObject = cube.name
+        cube.hide_viewport = True
+        yield
+        assert bpy.ops.google_street_view.open() == {'FINISHED'}
+        session = viewport.current()
+        surface = session.surface
+        transport = transports[-1]
+        yield from wait(lambda: surface.failed or session.closed or surface.stream.current)
+        check('existing origin preserved with hidden terrain', not session.closed and not surface.failed
+              and (scene['lat'],scene['lon']) == (52.51844,13.42981))
+        verify_projection(session,52.51844,13.42981,3.)
+        cube.hide_viewport = False
+        settings.terrainObject = ''
         host.googleMapsApiKey = host.cesiumIonAccessToken = own.api_key = ''
         addon_utils.disable(args.extension.name, default_set=True)
     else:
         imagery.unregister_provider(provider.id)
     check('unregister releases session and transport',session.closed and transport.closed and not viewport.current())
+    check('temporary camera IDs removed on unload',ids_before==(len(bpy.data.objects),len(bpy.data.cameras)))
     check('removed selection falls back to Mapillary',settings.imageryProvider=='mapillary' and
           bpy.types.BLOSM_PT_MapillaryViewer.poll(bpy.context))
     check('viewer leaves scene unchanged',before==(len(bpy.data.images),len(scene.objects),

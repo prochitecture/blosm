@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 import bpy
 from bpy.app.handlers import persistent
 
+from ..imagery import opacity, set_opacity
 from ..imagery.camera import private_camera_data
 from ..downloads import Request
 from ..downloads.diagnostics import redact_text
@@ -20,15 +21,6 @@ from .photo_data import photo_url, image_info
 
 MAX_BYTES = 32 * 1024 * 1024
 pending = None
-
-
-def opacity(scene):
-    """Shared photo/panorama opacity as a shader/background fraction."""
-    return scene.blosm.mapillaryPhotoOpacity / 100.
-
-
-def set_opacity(scene, value):
-    scene.blosm.mapillaryPhotoOpacity = max(0., min(100., float(value) * 100.))
 
 
 def sync_opacity(scene):

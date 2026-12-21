@@ -33,6 +33,26 @@ def upload(spec, tile, data):
         image.free()
 
 
+def update_mask(page):
+    """One texel per resident detail tile. Never composite a preview beneath it."""
+    keys = frozenset(key for key in page.textures if key[0])
+    if page.detail_keys == keys:
+        return
+    page.mask = None
+    if keys:
+        # detail() selects a single level. Missing tiles keep their preview.
+        spec = page.spec
+        w, h = spec.levels[next(iter(keys))[0]]
+        page.grid = w/spec.tile_width, h/spec.tile_height
+        cols, rows = (int(np.ceil(n)) for n in page.grid)
+        mask = np.zeros((rows, cols), dtype=np.float32)
+        for _, x, y in keys:
+            mask[y, x] = 1.
+        data = gpu.types.Buffer('FLOAT', mask.size, mask)
+        page.mask = gpu.types.GPUTexture((cols, rows), format='R32F', data=data)
+    page.detail_keys = keys
+
+
 class Projector:
     def __init__(self):
         info = gpu.types.GPUShaderCreateInfo()
@@ -41,8 +61,8 @@ class Projector:
         info.push_constant('VEC4', 'viewport_rect')
         info.push_constant('VEC4', 'tile_rect')
         info.push_constant('VEC4', 'extent')
-        info.push_constant('FLOAT', 'opacity')
         info.sampler(0, 'FLOAT_2D', 'tex')
+        info.sampler(1, 'FLOAT_2D', 'coverage')
         interface = gpu.types.GPUStageInterfaceInfo('blosm_tile_interface')
         interface.smooth('VEC3', 'ray')
         info.vertex_out(interface)
@@ -59,13 +79,17 @@ class Projector:
                 float u = length(ray.xz) < 1.e-8 ? 0.5 :
                     fract(0.5 + atan(ray.x, -ray.z) / 6.28318530718);
                 float v = 0.5 - atan(ray.y, length(ray.xz)) / 3.14159265359;
-                vec2 uv = vec2(u, min(v, 0.99999994)) * extent.xy - extent.zw;
+                vec2 pano = vec2(u, min(v, 0.99999994));
+                vec2 detail_grid = rays[3].xy;
+                if (detail_grid.x > 0.0 &&
+                    texelFetch(coverage, ivec2(pano * detail_grid), 0).r > 0.5) discard;
+                vec2 uv = pano * extent.xy - extent.zw;
                 if (any(lessThan(uv,vec2(0.0))) || any(greaterThanEqual(uv,vec2(1.0)))) discard;
                 vec2 edge = 0.5 / vec2(textureSize(tex,0));
                 // Filter up to the final real texel, never into edge padding.
                 uv = clamp(uv, edge, min(vec2(1.0), extent.xy-extent.zw)-edge);
                 uv.y = 1.0 - uv.y;
-                fragColor = vec4(texture(tex, uv).rgb, opacity);
+                fragColor = vec4(texture(tex, uv).rgb, rays[3].z);
             }
         """)
         self.shader = gpu.shader.create_from_info(info)
@@ -77,14 +101,23 @@ class Projector:
         r, a = frame.region, frame.available
         shader.uniform_float('viewport_rect', ((2*a.x+a.width)/r.width-1,
             (2*a.y+a.height)/r.height-1, a.width/r.width, a.height/r.height))
-        shader.uniform_float('rays', Matrix(page.rays).transposed().to_4x4())
-        shader.uniform_float('opacity', weight)
+        # Only the 3x3 block transforms rays. Pack grid size and alpha into
+        # the unused column to stay within Vulkan's 128-byte push constant limit.
+        rays = Matrix(page.rays).transposed().to_4x4()
+        rays[2][3] = weight
+        previous = None
         spec = page.spec
         for key, rect in page.rects.items():
             texture = page.textures.get(key)
             if texture is None:
                 continue
             z, x, y = key
+            preview = z == 0 and page.mask is not None
+            if preview != previous:
+                rays[0][3], rays[1][3] = page.grid if preview else (0.,0.)
+                shader.uniform_float('rays', rays)
+                shader.uniform_sampler('coverage', page.mask if preview else texture)
+                previous = preview
             w, h = spec.levels[z]
             shader.uniform_float('extent', (w/texture.width, h/texture.height,
                 x*spec.tile_width/texture.width, y*spec.tile_height/texture.height))

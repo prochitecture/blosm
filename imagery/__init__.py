@@ -7,6 +7,15 @@ from .registry import selected as is_selected
 API_VERSION = 1
 
 
+def opacity(scene):
+    """Shared photo/panorama opacity as a shader/background fraction."""
+    return scene.blosm.mapillaryPhotoOpacity / 100.
+
+
+def set_opacity(scene, value):
+    scene.blosm.mapillaryPhotoOpacity = max(0., min(100., float(value) * 100.))
+
+
 def request(url, **options):
     """Create a shared HTTP request without importing the transport in a provider."""
     from ..downloads import Request
@@ -95,7 +104,7 @@ def open_camera(context, provider, obj, *, displayed=False):
 
 
 def open_tiled(context, provider, source):
-    """Start an on-demand, scene-independent panorama with the shared viewport."""
+    """Start an on-demand tiled panorama with the shared viewport."""
     from .. import viewport
     from .tiled import TiledViewer
     if provider not in providers():

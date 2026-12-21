@@ -104,11 +104,35 @@ A session keeps one pending replacement and validates eligibility on handoff.
 ## Multiresolution panoramas
 
 Call `imagery.open_tiled(context, provider, source)` with a fresh source for
-each view. This standalone surface requires Blender's in-memory ImBuf pixel
-access, tested on Blender 5.2 and 5.3. It creates no Blender camera, Image,
-temporary file or persistent cache. Its look is independent of scene geometry.
+each view. This surface requires Blender's in-memory ImBuf pixel access,
+tested on Blender 5.2 and 5.3. Sources are opaque and independent of the scene
+by default. The viewer keeps tiles in memory without persistent image data.
 Press **N** to toggle Blender's sidebar while viewing a tiled panorama. The
 viewer fits the available space and keeps the current panorama open.
+
+### Georeferenced viewing
+
+Set `source.scene_origin = (latitude, longitude)` in degrees to opt into scene
+projection. Provide the actual capture coordinates in the same order in every
+`Panorama(location=(latitude, longitude), ...)`. The source's origin should
+come from the user's search point. Blosm prefers the scene's existing
+`lat` and `lon`. In an unreferenced scene it sets both from the supplied
+origin when the first preview succeeds. A failed search leaves them unset.
+
+The [terrain sampler](placement.py), [local axes](geography.py) and projection
+factory are shared with Mapillary. The eye is 2 m above the selected terrain
+or Z=0 when there is no hit. A temporary unlinked viewport camera keeps the
+optical center inside the usable rectangle even with an overlapping sidebar.
+The render camera is unchanged. The session removes its camera before saving
+and on exit. Following a link blends both positions and images.
+
+The overlay reads the same scene opacity as camera-backed Mapillary imagery
+(30% initially). A small texture tracks resident detail tiles to keep the
+preview from contributing a second layer of opacity. The blended image and
+the Blender view share the same vertical field of view. Lock camera freezes
+navigation while leaving the slider available.
+
+### Source interface
 
 ```python
 class Source:

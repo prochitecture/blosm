@@ -1203,7 +1203,7 @@ class BlosmProperties(bpy.types.PropertyGroup):
 
     mapillaryPhotoOpacity: bpy.props.FloatProperty(
         name = "Photo opacity",
-        description = "Shared opacity for all Mapillary photos and panoramas in this scene",
+        description = "Shared opacity for photos and panoramas in this scene",
         subtype = 'PERCENTAGE', min = 0., max = 100., default = 30.,
         update = _photoOpacityChanged
     )

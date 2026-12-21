@@ -153,7 +153,7 @@ class BrowseControls:
         self.toolbar = Rect(x, y, tw, 34) if self.slider.visible else Rect(0,0,0,0)
         self.slider.rect = Rect(x+5, y+5, tw-10, 24)
 
-        together = w >= 390 or not self.slider.visible
+        together = w >= max(390, tw+8+(credit_width or 0)) or not self.slider.visible
         self.credit.visible = w >= 145 and h >= (86 if together else 128)
         self.credit.label = credit
         cw = min(w, credit_width or (218 if w >= 680 else 180))

@@ -679,6 +679,11 @@ class BlenderApp(BaseApp):
         return numExtensions
     
     def setProjection(self, lat, lon):
+        self.projection = self.createProjection(lat, lon)
+
+    @staticmethod
+    def createProjection(lat, lon):
+        """Create a projection without replacing one used by a running import."""
         import sys
         
         projection = None
@@ -690,7 +695,7 @@ class BlenderApp(BaseApp):
             from ..util.transverse_mercator import TransverseMercator
             # fall back to the Transverse Mercator
             projection = TransverseMercator(lat=lat, lon=lon)
-        self.projection = projection
+        return projection
     
     def setMinAssetsVersion(self, strVersion):
         self.minAssetsVersion = BlenderApp.getAssetsVersionFromString(strVersion)

@@ -46,6 +46,12 @@ class ProviderTests(unittest.TestCase):
 
 
 class PyramidTests(unittest.TestCase):
+    def test_geographic_location(self):
+        for location in ((91, 0), (0, -181), (0, math.nan), (False, 1), ('1', 2), (1,)):
+            with self.assertRaises(ValueError):
+                Panorama('a', ((512,256),), 512,512, location=location)
+        self.assertEqual(Panorama('a', ((512,256),), 512,512, location=(0.,0.)).location, (0.,0.))
+
     def test_links_and_sector_wrap(self):
         p = Panorama('a', ((512,256),), 512,512,
                      links=(('a',0.),('b',math.pi),('c',math.pi-.32),('d',-math.pi/2)))

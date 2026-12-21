@@ -23,6 +23,7 @@ class Panorama:
     copyright: str = ''
     report_url: str = ''
     date: str = ''
+    location: tuple | None = None  # actual capture (latitude, longitude) in degrees
 
     def __post_init__(self):
         if not self.key or not 1 <= len(self.levels) <= 16:
@@ -38,6 +39,8 @@ class Panorama:
             previous = w
         if not all(math.isfinite(v) for v in (self.heading, self.pitch, self.roll)):
             raise ValueError('Invalid panorama orientation')
+        if self.location is not None:
+            validate_location(self.location)
         if len(self.base()) > 8:
             raise ValueError('The coarsest level must fit in eight tiles')
 
@@ -60,6 +63,14 @@ class Panorama:
             if name not in moves or cost < costs[name]:
                 moves[name], bearings[name], costs[name] = key, angle, cost
         return moves, bearings
+
+
+def validate_location(location):
+    if (not isinstance(location, tuple) or len(location) != 2 or
+            not all(type(v) in (float, int) and -limit <= v <= limit
+                    for v, limit in zip(location, (90, 180)))):
+        raise ValueError('Invalid panorama coordinates')
+    return location
 
 
 def level_size(spec, z):

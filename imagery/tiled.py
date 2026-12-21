@@ -1,4 +1,4 @@
-"""Standalone, opaque multi-resolution panorama surface. No Blender scene IDs."""
+"""Tiled panorama surface with optional scene projection and transparency."""
 import math
 from urllib.error import HTTPError
 
@@ -12,9 +12,11 @@ from ..viewport.browse import BrowseControls
 from ..viewport.navigation import PanoramaControls
 from ..viewport.session import Surface
 from ..viewport.ui import ClickDrag, HANDLED, PASS_THROUGH, Rect
+from . import opacity, set_opacity
+from .placement import PanoramaPlacement
 from .pyramid import detail
 from .stream import Stream
-from .tile_draw import Projector, upload
+from .tile_draw import Projector, update_mask, upload
 
 
 def project(page, navigation, frame, *, preview=False):
@@ -45,6 +47,7 @@ class TiledViewer(Surface):
         self.target = self.blend = None
         self.status = ''
         self.locked = self.failed = self.loading = False
+        self.placement = None
 
     @property
     def capturing(self):
@@ -62,10 +65,19 @@ class TiledViewer(Surface):
         super().attach(session)
         if not hasattr(imbuf.types.ImBuf, 'with_buffer'):
             raise RuntimeError('This Blender version lacks in-memory tile pixel access')
-        session.hide_view_controls()
+        origin = getattr(self.source, 'scene_origin', None)
+        if origin is not None:
+            space = session.space
+            if space.lock_object or space.region_3d.lock_rotation or space.local_view:
+                raise RuntimeError('Unlock the viewport and leave Local View before opening a panorama')
+            self.placement = PanoramaPlacement(bpy.context, origin)
+            self.locked = space.lock_camera
+        session.hide_view_controls(manage_camera_lock=self.placement is not None)
         session.painter.prepare_browse_controls()
         self.projector = Projector()
-        self.controls = BrowseControls(self.move, session.request_close, None, None,
+        self.controls = BrowseControls(self.move, session.request_close,
+            lambda: opacity(session.scene),
+            (lambda value: set_opacity(session.scene, value)) if self.placement else None,
             self.credit, self.retry, self.cancel, get_lock=lambda: self.locked, set_lock=self.lock)
         settings = session.scene.blosm
         workers = settings.downloadWorkers if settings.concurrentDownloads else 1
@@ -91,8 +103,10 @@ class TiledViewer(Surface):
 
     def lock(self, value):
         self.locked = value
+        if self.placement:
+            self.session.space.lock_camera = value
         self.cancel_gesture()
-        if value and self.loading:
+        if value and self.loading and self.stream.current:
             self.cancel()
         self.refresh()
 
@@ -108,7 +122,7 @@ class TiledViewer(Surface):
         self.refresh()
 
     def move(self, key):
-        if self.locked or self.blend is not None or (self.loading and key == self.target):
+        if (self.locked and self.stream.current) or self.blend is not None or (self.loading and key == self.target):
             return
         self.cancel_gesture()
         self.loading, self.failed = True, False
@@ -142,12 +156,19 @@ class TiledViewer(Surface):
         # The provider may include credentials in exception text. Never echo it.
 
     def tick(self, budget_seconds):
+        if self.session.projection and not self.session.projection.owns_view():
+            self.session.request_close('VIEW_CHANGED')
+            return .2
+        if self.placement and self.locked != self.session.space.lock_camera:
+            self.lock(self.session.space.lock_camera)
         if self.failed:
             return .2
         try:
             changed = self.stream.step(budget_seconds)
             page = self.stream.incoming
             if page and page.ready and self.blend is None:
+                if self.placement:
+                    self.placement.locate(page)
                 if self.stream.current:
                     self.blend = 0.
                     self.status = ''
@@ -157,6 +178,8 @@ class TiledViewer(Surface):
                     self.navigation.yaw = page.spec.heading
                     self.finish_move()
                 self.refresh()
+                if self.placement:
+                    self.placement.establish_origin()
             elif changed:
                 if self.stream.current and not self.loading:
                     self.status = 'Some details unavailable' if self.stream.current.failed else ''
@@ -179,6 +202,7 @@ class TiledViewer(Surface):
                 self.finish_move()
                 self.refresh()
             else:
+                self.apply_view()
                 self.session.invalidate()
         elif self.navigation.advance(seconds):
             self.refresh()
@@ -193,6 +217,31 @@ class TiledViewer(Surface):
         self.navigation.resize(a.width, a.height)
         self.refresh()
 
+    @property
+    def weight(self):
+        t = self.blend or 0.
+        return t*t*(3.-2.*t)
+
+    def apply_view(self):
+        """Match Blender's frustum to the usable rectangle, including sidebar offsets."""
+        if not self.placement or not self.stream.current:
+            return
+        frame = self.session.frame
+        a = frame.available
+        if min(a.width, a.height) < 1:
+            return
+        page = self.stream.current
+        position, angle = page.position, page.convergence
+        if self.blend is not None:
+            target = self.stream.incoming
+            position = position.lerp(target.position, self.weight)
+            angle += self.weight * math.remainder(target.convergence-angle, math.tau)
+        nav = self.navigation
+        rotation = Matrix.Rotation(angle, 3, 'Z') @ Matrix(nav.matrix())
+        fov = 2*math.atan(math.tan(nav.fov/2)*frame.region.height/a.height)
+        self.session.project_camera(position, rotation.to_quaternion(), fov,
+                                    a.x+a.width/2, a.y+a.height/2)
+
     def refresh(self, *, reproject=True):
         frame = self.session.frame
         if not frame:
@@ -200,20 +249,25 @@ class TiledViewer(Surface):
         page = self.stream.current
         nav = self.navigation
         if page and reproject:
+            self.apply_view()
             project(page, nav, frame)
             if self.blend is not None:
                 project(self.stream.incoming, nav, frame, preview=True)
             self.session.next_poll = 0.
         ready = page is not None
+        if ready and self.placement:
+            update_mask(page)
         enabled = ready and not self.locked and self.blend is None
         moves, bearings = page.spec.directions(nav.yaw) if enabled else ({}, {})
         self.controls.set_moves(moves, '', bearings=bearings,
                                 turn_in_place=self.turn_around if enabled else None)
         report = ready and page.spec.report_url
         a = frame.available
+        compact = self.placement and a.width < 468
+        link = 'Report a problem' if compact else 'Report a problem with this image'
         self.controls.layout(a, ready=ready, enabled=enabled,
-            credit='Report a problem with this image' if report else '',
-            credit_width=252, caption='', status=self.status,
+            credit=link if report else '',
+            credit_width=168 if compact else 252, caption='', status=self.status,
             pending=self.loading or self.failed, failed=self.failed)
         if not report:
             self.controls.credit.visible = False
@@ -225,10 +279,16 @@ class TiledViewer(Surface):
             self.attribution = '   '.join(filter(None, (getattr(self.provider, 'brand', self.provider.name), *credits)))
             blf.size(0, 12*frame.scale)
             width = 24+blf.dimensions(0, self.attribution)[0]/frame.scale
-            stack = report and a.width < width+36+self.controls.source_box.width
-            self.credit_box = Rect(a.x+12, a.y+(51 if stack else 12), width, 28)
-            self.can_draw = (a.width >= width+24 and a.height >= (160 if stack else 115)
-                             and (not report or (self.controls.credit.visible and a.width >= 276)))
+            y = a.y+12
+            x = a.x+12
+            if self.controls.slider.visible:
+                x = a.x+a.width-width-12
+                y += self.controls.toolbar.height+5
+            if report and (self.controls.slider.visible or a.width < width+36+self.controls.source_box.width):
+                y = self.controls.source_box.y+self.controls.source_box.height+4
+            self.credit_box = Rect(x, y, width, 28)
+            self.can_draw = (a.width >= width+24 and a.height >= y-a.y+103
+                             and (not report or (self.controls.credit.visible and a.width >= (192 if compact else 276))))
             self.controls.obstacles.append(self.credit_box)
             self.controls.image = None
             self.controls.fit_ground(a)
@@ -239,7 +299,7 @@ class TiledViewer(Surface):
         # the panorama as the available viewport changes.
         if event.type == 'N' and not (event.ctrl or event.shift or event.alt):
             return PASS_THROUGH
-        # Opaque imagery has no selectable scene behind it.
+        # The tiled viewer owns the look gesture, even with a translucent image.
         if self.drag and event.type in ('MOUSEMOVE', 'LEFTMOUSE'):
             delta = self.drag.move(event.x, event.y)
             if delta and self.navigation.drag(*delta):
@@ -264,17 +324,23 @@ class TiledViewer(Surface):
         return PASS_THROUGH
 
     def draw(self, frame, painter):
+        if self.session.projection and not self.session.projection.owns_view():
+            return
         a, page = frame.available, self.stream.current
-        painter.backdrop((.04,.04,.04,1.))
+        if not self.placement or not page or not self.can_draw:
+            painter.backdrop((.04,.04,.04,1.))
         if page:
             if self.can_draw:
-                self.projector.draw(frame, page)
-                if self.blend is not None:
-                    t = self.blend
-                    self.projector.draw(frame, self.stream.incoming, t*t*(3.-2.*t))
+                alpha = opacity(self.session.scene) if self.placement else 1.
+                # Source-over twice must leave the scene weight at 1-alpha.
+                incoming = self.weight*alpha
+                if alpha > incoming:
+                    self.projector.draw(frame, page, (alpha-incoming)/(1.-incoming))
+                if incoming:
+                    self.projector.draw(frame, self.stream.incoming, incoming)
                 box = self.credit_box
-                painter.rect(box, (0.,0.,0.,.82))
-                painter.text(self.attribution, box.x+10, box.y+9, size=12, color=(1.,1.,1.,1.))
+                painter.panel(box)
+                painter.text(self.attribution, box.x+10, box.y+9, size=12, color=painter.theme.panel.text)
             else:
                 painter.label(a, 'Enlarge the viewport to show the panorama')
         self.controls.draw(painter)
@@ -285,4 +351,5 @@ class TiledViewer(Surface):
             self.stream.close()
         if self.controls:
             self.controls.root.dispose()
+        self.placement = None
         self.source = self.stream = self.projector = None

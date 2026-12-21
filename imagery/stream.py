@@ -12,6 +12,9 @@ class Page:
         self.base = dict.fromkeys(spec.base(), (-1., -1., 1., 1.))
         self.rects = self.base.copy()
         self.rays = None
+        self.position = self.convergence = None
+        self.detail_keys = frozenset()
+        self.mask = None
         self.failed = set()
 
     @property
