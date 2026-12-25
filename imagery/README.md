@@ -114,6 +114,17 @@ execute. The helper validates the coordinates, starts the tiled viewer and
 reports user-facing ValueError and RuntimeError messages. Keep raw HTTP errors
 and secrets out of the source factory.
 
+An extension with an approved map workflow can expose a separate action calling
+`imagery.open_point_map(context, provider, source=source_id, layer=layer_id, center=point)`.
+Implement `allows_map(context, source_id, layer_id)` on the provider. It must
+affirm compatibility with that map and layer for the user's project. The default
+is unavailable. Register the source and optional layer with the [map API](../map_overlay/README.md).
+The host runs the source's `describe(None)` on a deliberate click. A miss or
+failed lookup retains the map. Success reuses the same source, its active
+session and the returned Panorama in the tiled viewer after the map closes.
+No preview tiles are requested during the lookup. Direct entry remains available
+independently. No Google pairing is enabled by this implementation.
+
 ## Camera-backed providers
 
 Subclass `imagery.CameraProvider`. See [Mapillary](../mapillary/provider.py) and

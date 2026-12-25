@@ -32,11 +32,20 @@ Python use remains independent of Blender.
   helper, including its worker threads. `reap()` performs nonblocking cleanup.
   No helper thread runs inside Blender, including in blocking import mode.
 
-The maximum is eight outstanding requests per transport. Blosm currently allows
-only one active import, so this is also its active import's total limit, shared
-by manifest and content requests. Independent future services must coordinate
-limits if they allow multiple simultaneous operations; this is not a global
-provider quota service.
+The maximum is eight outstanding requests per transport. In Blender an exclusive
+[lease](admission.py) precedes socket and helper creation. Interactive imports,
+photos and lazy transports use the default priority. Wrap each direct legacy
+transfer in `with blocking():`. Disposable clients pass `preempt=callback` and
+must close only their own transport on preemption. The [preview queue](preview.py)
+uses at most four requests, 2 MiB each, ordered by explicit actions, visible
+tiles and optional content. Discarding an identity does not release the active
+slot until its reply or whole-helper cancellation. The lease is process-local.
+
+`Request(metadata=True)` preserves the three-item poll tuple and replaces the
+success bytes with `Response(status, headers, body)`. It declines redirects and
+handles HTTP 304 as an empty successful response. Only bounded cache and type
+headers cross the socket. `max_bytes` further limits raw and expanded data for
+one request. `retry=False` disables the helper's automatic retries.
 
 ## Scheduling and memory
 

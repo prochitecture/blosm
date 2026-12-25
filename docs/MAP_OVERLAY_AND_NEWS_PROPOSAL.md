@@ -1,6 +1,8 @@
 # Blosm map overlay and news
 
-Implementation handoff for a separate development chat. The deliverable in this change is a design, three mockups and a working feed example. The native map, search and news UI are still to be implemented.
+The [implementation guide](../map_overlay/README.md) covers the native map,
+search, news, point selection, verification and outstanding deployment decisions.
+The original design and mockups below describe the intended behavior.
 
 ## 1. Start here
 

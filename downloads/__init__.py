@@ -20,6 +20,16 @@ class Request:
     retry_safe: bool = False
     destination: str = ''
     expected_size: int | None = None
+    metadata: bool = False
+    retry: bool = True
+    max_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class Response:
+    status: int
+    headers: dict
+    body: bytes
 
 
 class DownloadError(RuntimeError):

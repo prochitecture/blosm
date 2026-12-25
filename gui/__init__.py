@@ -23,6 +23,7 @@ from bpy.app.handlers import persistent
 from ..app.blender import app
 from ..defs import Keys
 from ..imagery import registry as imagery
+from ..map_overlay.runtime import BLOSM_OT_ApplyMapExtent, target as extent_target
 from ..progressive import blender as progressiveImport
 from ..threed_tiles.attribution import BlosmImportAttribution, get_copyright
 
@@ -187,7 +188,22 @@ class BLOSM_OT_SelectExtent(bpy.types.Operator):
     bl_description = "Select extent for your area of interest on a geographical map"
     bl_options = {'INTERNAL'}
     
-    url = "http://prochitecture.com/blender-osm/extent/"
+    def execute(self, context):
+        from ..map_overlay import open_area
+        try:
+            open_area(context)
+        except RuntimeError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class BLOSM_OT_WebExtent(bpy.types.Operator):
+    bl_idname = "blosm.web_extent"
+    bl_label = "Web"
+    bl_description = "Open the web extent selector in your browser"
+    bl_options = {'INTERNAL'}
+    url = "https://prochitecture.com/blender-osm/extent/"
     
     def invoke(self, context, event):
         bv = bpy.app.version
@@ -398,17 +414,14 @@ class BLOSM_PT_Extent(bpy.types.Panel):
         
         browsing = addon.dataType == 'mapillary'
         provider = imagery.active_provider(addon) if browsing else None
-        file_extent = addon.osmSource == "file" and addon.coordinatesAsFilter
-        if (addon.dataType == "osm" and (addon.osmSource != "file" or file_extent)) or\
-            (addon.dataType == "overlay" and not bpy.data.objects.get(addon.terrainObject)) or\
-            addon.dataType == "terrain" or\
-            addon.dataType == "3d-tiles" or getattr(provider, 'uses_extent', False):
+        if extent_target(addon):
             box = layout.box()
             row = box.row()
             row.alignment = "CENTER"
             row.label(text="Extent:")
             row = box.row(align=True)
             row.operator("blosm.select_extent")
+            row.operator("blosm.web_extent")
             row.operator("blosm.paste_extent")
             row.operator("blosm.extent_from_active")
             
@@ -1417,6 +1430,8 @@ _classes = (
     BlosmDefaultLevelsEntry,
     BLOSM_OT_ReloadAssetPackageList,
     BLOSM_OT_SelectExtent,
+    BLOSM_OT_WebExtent,
+    BLOSM_OT_ApplyMapExtent,
     BLOSM_OT_PasteExtent,
     BLOSM_OT_ExtentFromActive,
     BLOSM_OT_ReplaceMaterials,

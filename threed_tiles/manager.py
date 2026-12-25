@@ -304,7 +304,9 @@ class BaseManager:
         )
         # a hack to avoid CERTIFICATE_VERIFY_FAILED error
         ctx = ssl._create_unverified_context()
-        response = request.urlopen(req, context=ctx).read()
+        from ..downloads.admission import blocking
+        with blocking(), request.urlopen(req, context=ctx) as stream:
+            response = stream.read()
         
         # check for gzip magic number
         if isinstance(response, bytes) and response[:2] == b"\x1f\x8b":

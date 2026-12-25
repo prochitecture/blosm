@@ -1,0 +1,156 @@
+# Native map selection
+
+The Blosm sidebar's **select** button opens a map in that 3D View. **Web**
+keeps the previous selector. Manual fields, paste and extent from the active
+object remain available. A supported import must be selected. The native map
+uses the shared [viewport](../viewport/README.md) from the `mapillary` reference
+at `f30f28dc685f3ec6852e47f979a932c3313039fb`. The [design](../docs/MAP_OVERLAY_AND_NEWS_PROPOSAL.md)
+describes the workflows. [Validation](VALIDATION.md) records the release checks.
+
+## Selecting an area
+
+- Enter a place name and submit with Enter or the magnifier. Use the arrow keys
+  and Enter or click a result. Entering decimal **latitude, longitude** centers
+  the map locally. The rectangle stays where you left it.
+- Wheel zooms around the pointer. The + and − buttons zoom about the map center.
+  Drag with the middle button, or press **Pan** for left-button panning. Choose
+  **Draw** to resume editing. Drag outside the rectangle to redraw, inside to
+  move, or on an edge or corner handle to resize.
+- **Fit** brings the draft back into view. **Use view** draws an inset rectangle
+  in the current view. An invalid starting extent opens a fallback view at
+  40° N, 0° E, zoom 2. Draw a valid rectangle before applying.
+- **Select area** updates the four existing extent fields in one undoable step.
+  The user starts the import separately. An intervening edit or target change
+  prevents publication. Esc first dismisses a gesture, popup or focused editor.
+  Esc again or the map's × cancels. Closing the news panel leaves the map open.
+- Over the canvas, **N** toggles Blender's sidebar when the search field has
+  no text focus. Opening the sidebar recalculates the available rectangle.
+
+Locations are WGS84 decimal degrees, limited to Web Mercator
+(±85.05112878° latitude and ±180° longitude). Zero area and dateline crossings
+are invalid. Both the original draft and its Blender binary32 representation
+must be valid. A provider with `uses_extent` may return an additional error
+string from `validate_extent(bounds)`. Measurements use a sphere of mean
+radius 6,371,008.8 m. Width follows the middle parallel, height the meridian,
+and area equals R² Δlongitude (sin north − sin south), with angles in radians.
+The scale approximates the center latitude.
+
+## Network and privacy
+
+**Development endpoint.** This checkout uses the public
+[Nominatim search service](https://nominatim.org/release-docs/latest/api/Search/)
+on explicit submission, as requested. The [usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+limits **all users of the application together to at most one request per second**.
+No autocomplete, speculative searches, systematic queries or automatic retries
+are permitted on this path. One Blender process spaces submissions and caches
+up to 128 identical results in memory for 24 hours. This cannot enforce a
+combined application limit. Before wider distribution select an appropriately
+hosted Nominatim instance or an aggregate rate-limited service. No server is
+included. Change **Nominatim search** in Blosm preferences to an HTTPS endpoint.
+Avoid personal and confidential searches.
+
+[OSM Standard](https://operations.osmfoundation.org/policies/tiles/) supplies
+visible XYZ raster tiles only. The default HTTPS template is editable in
+**OSM tiles**. The map displays clickable [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+and sends an identifying User-Agent. Panning discloses visible cells to the tile
+provider. Do not run automatic navigation against community infrastructure.
+Import imagery continues to use its separately configured sources.
+
+The shared [download service](../downloads/README.md) admits one network owner.
+A competing import can preempt previews. Visible work is reconciled by
+source, style, endpoint variant, layer, zoom and cell. Explicit lookups have
+priority over tiles and optional news. A cancelled active lookup needs a new
+user action. The default queue has four slots and reserves up to 8 MiB of
+responses. Automatic tile requests allow 512 KiB per Standard tile. Retain at
+most 192 tiles and 48 MiB of RGBA8 map textures. Each tick prepares at most one
+tile or one news image. Decoder scratch space and driver allocations are extra.
+
+User data lives under Blender's configuration directory in `blosm/map`.
+The private SQLite tile cache limits the database to 32,768 pages (normally
+128 MiB), with up to 1,800 entries plus journaling overhead. Expired tiles use
+validators. The fallback lifetime is seven days. The feed cache and read and
+dismiss state are separate. Blender's online-access switch governs all downloads.
+An offline map can use previously cached tiles.
+
+## News and updates
+
+A wide view reserves a left column. A tall view can show one horizontal
+story, with updates first. Compact views open the list from **News**.
+A dot indicates unread content or a pending release. A newly arrived feed
+does not expand over the current map. Use the news control or reopen the
+selector. Scroll the column, drag its scrollbar or drag the contents.
+Only a deliberate link click opens the browser.
+
+The [public feed](https://prochitecture.com/blosm/news/v1/feed.json) supplies
+plain text and embedded images. Blosm validates schema 1 and the mandatory
+release before replacing the local copy. Checks are normally due every 24
+hours on opening, using validators and a feed-only revalidation header.
+The request sends no location, versions, edition, credentials or tracking data.
+Disable all five notice categories in preferences to stop automatic checks.
+**Check for updates** requests an explicit refresh when online. Release comparison
+uses the local manifest and Blender version, including in Base. Dismissals are
+version-specific. Incompatible releases show the required Blender version.
+An asset showcase is editorial content. Package releases are ignored until an
+independent package system supplies identity and compatibility. There is no
+automatic installation or legacy asset check.
+
+The [parser](../viewport_content/model.py) limits the expanded JSON to 2 MiB,
+the editorial list to 40 entries, titles to 120 characters and descriptions
+to 500. Links require HTTPS on approved hosts. Only visible JPEG or PNG images
+are decoded after signature, byte (256 KiB) and pixel (1,000,000) checks.
+Eight textures can be retained. Invalid images fall back to text. The sample
+in the documentation is test input only.
+
+## Add-on API
+
+Use the enabled Blosm package's relative modules on Blender's main thread.
+
+```python
+from . import map_overlay
+
+session = map_overlay.open_area(context)
+
+def receive(context, point):
+    print(point.lat, point.lon)
+
+# From a separate caller, with an optional initial GeoPoint
+session = map_overlay.open_point(context, receive,
+                                 center=map_overlay.GeoPoint(52.52, 13.41))
+```
+
+A point click never changes the area fields. A drag pans. An optional
+`resolve(point)` generator yields shared `downloads.Request` objects and
+receives bytes. Return a result for `receive(context, result)`, or None for a
+miss. A miss or error keeps the map open with Retry. A new click supersedes
+earlier results. The owner closes before calling the receiver.
+
+Register an independent source via `map_overlay.register_source(source)`.
+Inspect `sources()` and remove it with `unregister_source(source.id)`. The
+[Standard adapter](sources.py) shows the required attributes. Use a unique
+lowercase ID, display name, stable credential-free style, XYZ scheme, tile
+size 256, 512 or 1024, minimum and maximum zoom (0 through 24),
+`attribution=(caption, url)`, `cache` flag and supported layer IDs.
+`unavailable(preferences)` returns a reason or an empty string.
+`request(preferences, layer_id, z, x, y)` supplies the fully composed cell.
+Enable `osm_search` only if compatible. Register layers separately with
+`register_layer(layer)` and `unregister_layer(id)`. A layer has an ID and name.
+The empty layer ID requests the base style. Unsupported layers are disabled.
+Providers own credentials, terms and any additional attribution requirements.
+
+Use `geocoding.register_provider(adapter)`, `providers()` and
+`unregister_provider(id)`. Implement `id`, `name`, `attribution`, `autocomplete`,
+`unavailable(preferences, source)`, `request(preferences, text, suggest)` and
+`parse(body)`. Return a short list of `Place(label, point, bounds=None, token='')`.
+A result with a token requires `resolve(preferences, place)` returning a request
+whose parsed result contains the final location. An optional `admit(now)`
+implements a service limit at submission. Opt in to delayed suggestions only
+where allowed. The minimum is three characters and 400 ms of inactivity.
+Switching services retains text and requires a new action.
+
+[Imagery integration](../imagery/README.md) supports a permission-gated
+metadata handoff. No Google map, Places autocomplete or Street View map action
+is enabled. The separate extension owns any project-specific approval and action.
+Review the [Google terms](https://cloud.google.com/maps-platform/terms),
+[tile policies](https://developers.google.com/maps/documentation/tile/policies)
+and [EEA guidance](https://developers.google.com/maps/comms/eea/map-tiles)
+before enabling any pairing. A configured key alone cannot determine eligibility.

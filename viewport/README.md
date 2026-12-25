@@ -1,8 +1,8 @@
 # Native viewport API, version 1
 
 The shared session, drawing, controls and transitions are implemented. The first
-production consumer is the [Mapillary viewer](../mapillary/panorama.py). Map
-selection, feeds and cross-service download admission remain separate work.
+production consumer is the [Mapillary viewer](../mapillary/panorama.py).
+The [native map](../map_overlay/README.md) shares this host, including focus and dismissal.
 See the [framework proposal](../docs/VIEWPORT_FRAMEWORK_PROPOSAL.md) for that plan.
 
 ## Entry points and ownership
@@ -43,6 +43,7 @@ Subclass `viewport.session.Surface`. Its default hooks are no-ops:
 | `draw(frame, painter)` | Draw prepared resources; no decoding, network, IDs or undo writes |
 | `cancel_gesture()` | Release canvas/widget capture on resizing or focus loss |
 | `pointer_leave()` | Clear hover hints when the pointer moves into another editor, sidebar or header without capture |
+| `escape()` | Return `ui.HANDLED` to dismiss nested UI first. Otherwise Esc closes the session. Set `escape_inside_only=True` to leave Esc in the sidebar with Blender |
 | `detach(reason)` | Release owned resources; called once, including failed partial attachment |
 
 Set `requires_object_mode=True` for an adapter that depends on Object Mode.
@@ -94,8 +95,12 @@ the router does not know about maps or cameras.
 `Button`, `Slider`, `Rect`, `InputEvent` and `shell_layout` are Blender-independent
 and tested with ordinary Python. Layout is deliberately small: assign rectangles
 in `layout()`, show/hide optional children at meaningful widths, and use nested
-containers where useful. There is no fixed list of feature modes, HTML renderer,
-text-input implementation or general constraint solver.
+containers where useful. The optional [single-line editor and choices](fields.py)
+use the router's focus and capture. Supply clipboard access, font measurement,
+change, submit and navigation callbacks. `InputEvent.text` carries committed
+Blender Unicode input, and `oskey` covers platform edit shortcuts. Both new
+fields are trailing and optional. [Scroll and lines](cards.py) provide
+clipped lists with drag thresholds and measured, bounded wrapping.
 
 ### Themed controls
 
@@ -121,7 +126,7 @@ For custom surfaces and composite controls, use these methods inside `draw`:
 * `painter.label(rect, text, small=False, center=True, icon=None)` centers
   vertically and truncates long text. A leading icon gives way to the label
   when the pair will not fit. Supported icons are `EXTERNAL`, `CLOSE`, `LEFT`,
-  `RIGHT`, `UP` and `DOWN`. An empty label centers the icon alone.
+  `RIGHT`, `UP`, `DOWN`, `CHECK`, `SEARCH` and `NEWS`. An empty label centers the icon alone.
 * `painter.button(rect, label, state, icon=..., corners=...)` and
   `painter.slider(rect, label, value, state)` paint a widget. A custom widget
   can use `router.state(self)` for the state and implement its own hit shape.
@@ -234,7 +239,11 @@ The host creates `draw.Painter` while a graphics context is available. It provid
 `assets.ImageRef(image)` borrows a Blender image/texture and records its dimensions
 and alpha convention. Construct it during preparation, not during drawing.
 `release()` drops references and never deletes the image, packed data or fake user.
-Transient image allocation/eviction is not provided by this first release.
+[Raster(data, dimensions)](raster.py) owns a display-encoded RGBA8 texture.
+Pass the validated width, height and orientation returned by the image parser.
+Prepare it on the main thread and release it on eviction and teardown. Older
+Blenders without ImBuf pixel access use a private temporary file and an unshared
+image removed before returning. No item survives as a Blender data block.
 
 The painter restores blend/depth/write-mask states. Geometry, fragment-shader
 clipping and bounded text are used instead of altering Blender's scissor-enable
@@ -260,11 +269,8 @@ its slot/undo checkpoint. It never starts a new task from a finish callback.
 Closing cancels only the exact controller owned by the viewer. A queued panorama
 does not allocate a second helper while another Blosm task is active.
 
-The viewport host has no HTTP implementation. A future map/feed service must
-implement the coordinated admission policy in the proposal before running
-independent transports. `Job` owns and closes its transport; raw transports
-cannot be shared among independently cancellable jobs. The current HTTP limits
-are per helper, not global. Do not add one helper per card.
+The host delegates network ownership to [shared downloads](../downloads/README.md).
+The map uses one disposable scheduler. Each import Job owns its own transport.
 
 ## Native camera framing
 

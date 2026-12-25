@@ -41,6 +41,8 @@ class InputEvent:
     shift: bool = False
     ctrl: bool = False
     alt: bool = False
+    text: str = ''
+    oskey: bool = False
 
 
 class ClickDrag:
@@ -83,6 +85,7 @@ def shell_layout(rect):
 
 class Widget:
     focusable = False
+    edits_text = False
     def __init__(self, key, rect=None):
         self.key, self.rect = key, rect or Rect(0,0,0,0)
         self.visible, self.enabled = True, True
@@ -230,6 +233,13 @@ class Router:
             return HANDLED
         self.hover = self.root.hit(event.x,event.y)
         target = self.capture
+        if self.focus is not None and (not self.focus.enabled or self.focus not in self.root.leaves()):
+            self.focus = None
+        if event.type == 'LEFTMOUSE' and event.value == 'PRESS' and not target:
+            self.focus = None
+        if (target is None and self.focus and self.focus.edits_text
+                and 'MOUSE' not in event.type and not event.type.startswith(('TIMER','TRACKPAD','NDOF'))):
+            target = self.focus
         if target is None and event.type in {'RET','SPACE','LEFT_ARROW','RIGHT_ARROW'}:
             target = self.focus
         if target is None: target = self.hover

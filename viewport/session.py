@@ -29,6 +29,8 @@ class Surface:
     def detach(self,reason): pass
     def cancel_gesture(self): pass
     def pointer_leave(self): pass
+    def escape(self): return PASS_THROUGH
+    escape_inside_only = False
 
 
 class Session:
@@ -172,7 +174,7 @@ class Session:
             x = panel.x-r.x
             if x <= 1: left=max(left,x+panel.width)
             else: right=min(right,x)
-        key = (r.width,r.height,left,bottom,right,top,scale)
+        key = (r.width,r.height,left,bottom,right,top,scale,bpy.context.preferences.ui_styles[0].widget.points)
         if key==self._layout_key: return
         self._layout_key = key
         self.layout_revision += 1
@@ -219,14 +221,20 @@ class Session:
             if event.type=='MOUSEMOVE': self.surface.pointer_leave()
             return {'PASS_THROUGH'}
         self.update_layout()
-        if event.type=='ESC' and event.value=='PRESS':
-            self.close('USER')
-            return {'FINISHED'}
         r,s=self.region,self.frame.scale
         e=InputEvent(event.type,event.value,(event.mouse_x-r.x)/s,(event.mouse_y-r.y)/s,
-                     event.shift,event.ctrl,event.alt)
-        # Sidebar/header events stay with Blender, except a captured drag.
+                     event.shift,event.ctrl,event.alt,getattr(event, 'unicode', '') or '',
+                     getattr(event, 'oskey', False))
         inside = self.frame.available.contains(e.x,e.y)
+        if event.type=='ESC' and event.value=='PRESS':
+            if not inside and not captured and getattr(self.surface,'escape_inside_only',False):
+                return {'PASS_THROUGH'}
+            if getattr(self.surface,'escape',lambda:PASS_THROUGH)() == HANDLED:
+                self.invalidate()
+                return {'RUNNING_MODAL'}
+            self.close('USER')
+            return {'FINISHED'}
+        # Sidebar/header events stay with Blender, except a captured drag.
         if not inside and not captured:
             if event.type=='MOUSEMOVE': self.surface.pointer_leave()
             return {'PASS_THROUGH'}

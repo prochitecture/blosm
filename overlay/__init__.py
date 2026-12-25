@@ -281,7 +281,9 @@ class Overlay:
             try:
                 # a hack to avoid CERTIFICATE_VERIFY_FAILED error
                 ctx = ssl._create_unverified_context()
-                tileData = request.urlopen(req, context=ctx).read()
+                from ..downloads.admission import blocking
+                with blocking(), request.urlopen(req, context=ctx) as stream:
+                    tileData = stream.read()
             except:
                 if getattr(sys.exc_info()[1], "code", None) == 404:
                     # The error code 404 means that the tile doesn't exist

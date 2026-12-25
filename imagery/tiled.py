@@ -6,7 +6,8 @@ import bpy
 import imbuf
 from mathutils import Matrix
 
-from ..downloads.transport import DownloadTransport
+from ..downloads.preview import PreviewTransport as DownloadTransport
+from ..downloads.admission import Busy
 from ..viewport.browse import Attribution
 from ..viewport.navigation import PanoramaControls
 from ..viewport.transition import Transition
@@ -122,6 +123,10 @@ class TiledViewer(ImageryViewer):
 
     def fail(self, exc):
         self.stream.cancel()
+        reset = getattr(self.stream.transport,'reset',None)
+        if reset:
+            reset()
+            self.stream.pending.clear()
         self.failed, self.loading = True, False
         self.motion = None
         self.status = 'Could not load panorama'
@@ -167,6 +172,11 @@ class TiledViewer(ImageryViewer):
                 if self.stream.current and not self.loading:
                     self.status = 'Some details unavailable' if self.stream.current.failed else ''
                 self.refresh(reproject=False)
+        except Busy:
+            if self.stream.transport.interrupted:
+                self.fail(Busy())
+                self.refresh()
+            return .2
         except Exception as exc:
             self.fail(exc)
             self.refresh()

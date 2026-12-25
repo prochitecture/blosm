@@ -73,7 +73,8 @@ def widget_shader():
     return gpu.shader.create_from_info(info)
 
 
-_ICONS = {'CLOSE':0, 'EXTERNAL':1, 'LEFT':2, 'RIGHT':3, 'UP':4, 'DOWN':5, 'CHECK':6}
+_ICONS = {'CLOSE':0, 'EXTERNAL':1, 'LEFT':2, 'RIGHT':3, 'UP':4, 'DOWN':5, 'CHECK':6,
+          'SEARCH':7, 'NEWS':8}
 
 
 def icon_shader():
@@ -100,6 +101,16 @@ def icon_shader():
                     segment(q, vec2(-0.74,0.54), vec2(-0.20,0.54)));
             d = min(d, segment(q, vec2(0.12,0.74), vec2(0.74)));
             d = min(d, segment(q, vec2(-0.08), vec2(0.74))) - 0.082;
+        } else if (symbol == 8) {
+            vec2 box = abs(p) - vec2(.76,.64);
+            d = abs(max(box.x,box.y)) - .075;
+            d = min(d, max(abs(p.x+.27)-.22,abs(p.y-.14)-.22));
+            d = min(d, segment(p, vec2(-.49,-.34), vec2(.49,-.34))-.065);
+            d = min(d, segment(p, vec2(.14,.28), vec2(.49,.28))-.065);
+            d = min(d, segment(p, vec2(.14,.0), vec2(.49,.0))-.065);
+        } else if (symbol == 7) {
+            d = min(abs(length(p-vec2(-.18,.18))-.48),
+                    segment(p, vec2(.15,-.15), vec2(.69,-.69))) - .085;
         } else if (symbol == 6) {
             d = min(segment(p, vec2(-0.59,0.02), vec2(-0.16,-0.43)),
                     segment(p, vec2(-0.16,-0.43), vec2(0.62,0.49))) - 0.12;
@@ -216,9 +227,10 @@ class Painter:
         info.fragment_source(DISPLAY_RGB_GLSL+'''
         void main(){
             if(any(lessThan(gl_FragCoord.xy,clip_rect.xy)) || any(greaterThanEqual(gl_FragCoord.xy,clip_rect.zw))) discard;
-            vec4 c=texture(image_texture,uv);
+            vec2 edge = 0.5/vec2(textureSize(image_texture,0));
+            vec4 c=texture(image_texture,clamp(uv,edge,1.0-edge));
             if(premultiplied==1 && c.a>0.00001)c.rgb/=c.a;
-            fragColor=vec4(display_rgb(c.rgb),c.a*opacity);}
+            fragColor=vec4(premultiplied==2 ? c.rgb : display_rgb(c.rgb),c.a*opacity);}
         ''')
         self.image_shader=gpu.shader.create_from_info(info)
         self.image_batch=batch_for_shader(self.image_shader,'TRI_FAN',{'pos':((0,0),(1,0),(1,1),(0,1))})
@@ -474,7 +486,7 @@ class Painter:
             self.image_shader.bind()
             self.image_shader.uniform_float('bounds',(target.x/region.width,target.y/region.height,target.width/region.width,target.height/region.height))
             self.image_shader.uniform_float('opacity',opacity*self._opacity)
-            self.image_shader.uniform_int('premultiplied',int(reference.premultiplied))
+            self.image_shader.uniform_int('premultiplied',2 if getattr(reference,'display_rgb',False) else int(reference.premultiplied))
             self.image_shader.uniform_float('clip_rect',self.pixel_clip())
             self.image_shader.uniform_sampler('image_texture',reference.texture)
             self.image_batch.draw(self.image_shader)

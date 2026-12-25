@@ -1,0 +1,194 @@
+import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from types import SimpleNamespace
+from map_fixture import Transport, Session
+from fixture.downloads import Request, Response
+from fixture.downloads.preview import Queue
+from fixture.viewport.ui import Rect
+from fixture.map_overlay.geo import LIMIT, GeoPoint, GeoBounds, View
+from fixture.map_overlay.sources import Standard
+from fixture.map_overlay.tiles import Tiles
+from fixture.map_overlay.cache import expiry, validators
+from fixture.map_overlay.area import Draft, dimensions
+
+
+class Area(unittest.TestCase):
+    def test_measurements_clear_resize_handles(self):
+        v = View(Rect(15,10,546,285))
+        a,b = v.point(190,60),v.point(375,245)
+        d = Draft(GeoBounds(a.lon,a.lat,b.lon,b.lat))
+        box = d.details(v,57,205)
+        self.assertAlmostEqual(box.y,69)
+        self.assertFalse(any(box.contains(x,y) for x,y in d.geometry(v)[1].values()))
+        self.assertIsNone(d.details(v,57,110))
+
+    def test_invalid(self):
+        for b in (GeoBounds(170,0,-170,10),GeoBounds(-5,9,10,9),GeoBounds(2,0,2,1),
+                  GeoBounds(0,-90,1,1),GeoBounds(0,0,float('nan'),1),GeoBounds(179,0,181,1),
+                  GeoBounds(100,0,100.0000001,1)):
+            self.assertTrue(Draft(b).error())
+
+    def test_drag(self):
+        b = GeoBounds(0,0,1,1)
+        self.assertIn('111.',dimensions(b))
+        d = Draft(b)
+        v = View(Rect(15,10,600,410))
+        v.fit(b)
+        r,handles = d.geometry(v)
+        self.assertEqual(len(handles),8)
+        d.begin(v,*handles['ne'])
+        d.drag(GeoPoint(2,2))
+        self.assertEqual(d.bounds,GeoBounds(0,0,2,2))
+        d.begin(v,*v.screen(GeoPoint(1,1)))
+        d.drag(GeoPoint(2,3))
+        self.assertAlmostEqual(d.bounds.north,3)
+        self.assertAlmostEqual(d.bounds.west,2)
+        d.begin(v,*v.screen(GeoPoint(0,0)))
+        d.drag(GeoPoint(-1,-1))
+        self.assertAlmostEqual(d.bounds.north,0)
+        self.assertAlmostEqual(d.bounds.west,-1)
+        self.assertEqual(d.original,b)
+
+
+class Foundation(unittest.TestCase):
+    def test_preempt_during_lookup_cleanup(self):
+        q = Queue(factory=Transport)
+        done = []
+        def finish(result,error):
+            done.append(error)
+            q.retain('point')
+        q.offer(('point',1),Request('test'),finish,0)
+        q.offer(('tile',1),Request('tile'),finish)
+        q.step()
+        t = q.transport
+        q.preempt()
+        self.assertTrue(t.closed)
+        self.assertEqual(len(done),1)
+        self.assertEqual(list(q.todo),[('tile',1)])
+        q.close()
+
+    def test_source_change_and_stale_reply(self):
+        with TemporaryDirectory() as path:
+            q = Queue(factory=Transport)
+            t = Tiles(Session(),q,Path(path),lambda *_:None)
+            v = View(Rect(0,0,320,240),GeoPoint(0,0),3)
+            source = Standard()
+            t.plan(v,source,'',None)
+            t.prepare(True,1)
+            q.step()
+            old = next(iter(q.active.values())).done
+            source.style = 'new'
+            t.plan(v,source,'',None)
+            old(Response(200,{},b'old'),None)
+            self.assertFalse(t.ready)
+            self.assertFalse(q)
+            t.close()
+
+    def test_roundtrip(self):
+        for z in (0,2,19):
+            v = View(Rect(125,37,600,300),zoom=z)
+            for lat in (-LIMIT,0,45,LIMIT):
+                for lon in (-180,-10,0,180):
+                    p = v.point(*v.screen(GeoPoint(lat,lon)))
+                    self.assertAlmostEqual(p.lon,lon)
+                    self.assertAlmostEqual(p.lat,lat)
+            p = v.point(520,115)
+            v.wheel(520,115,-1 if z else 1)
+            self.assertAlmostEqual(v.point(520,115).lat,p.lat)
+            self.assertAlmostEqual(v.point(520,115).lon,p.lon)
+            v.pan(30,-11)
+            self.assertAlmostEqual(v.point(550,104).lat,p.lat)
+
+    def test_cells(self):
+        v = View(Rect(0,12,512,512),GeoPoint(0,0),1)
+        cells = v.cells()
+        self.assertEqual(len(cells),4)
+        self.assertEqual(cells[(1,0,0)],Rect(0,268,256,256))
+        self.assertEqual(cells[(1,1,1)],Rect(256,12,256,256))
+        v.zoom = 2
+        self.assertEqual(len(v.cells()),4)
+        v.zoom = 19
+        v.rect = Rect(0,0,5000,4000)
+        self.assertEqual(len(v.cells()),192)
+        v.fit(GeoBounds(0,0,.001,.001))
+        self.assertGreater(v.zoom,15)
+
+    def test_queue(self):
+        q = Queue(factory=Transport)
+        seen = []
+        def done(r,e): seen.append(r)
+        for i in range(100):
+            q.offer(('tile',i),Request(str(i)),done)
+        q.offer(('news',), Request('feed'),done,2)
+        q.offer(('lookup',), Request('click'),done,0)
+        self.assertEqual(len(q.todo),50)
+        q.step(True)
+        self.assertIsNone(q.transport)
+        q.step()
+        t = q.transport
+        self.assertEqual(t.requests[0].url,'click')
+        self.assertEqual(len(q.active),4)
+        q.retain('tile')
+        t.results = [(0,'ok',None),(3,'stale',None)]
+        q.step()
+        q.step()
+        self.assertEqual(seen,['ok'])
+        q.preempt()
+        self.assertTrue(t.closed)
+        self.assertTrue(q.todo)
+        q.close()
+        self.assertFalse(q)
+
+    def test_tiles(self):
+        with TemporaryDirectory() as path:
+            q = Queue(factory=Transport)
+            def upload(body,size):
+                return SimpleNamespace(release=lambda:None)
+            v = View(Rect(0,0,256,256), GeoPoint(0,0),0)
+            for cached in (False,True):
+                t = Tiles(Session(),q,Path(path),upload)
+                t.plan(v,Standard(),' ',None)
+                t.prepare(True,1)
+                if cached:
+                    self.assertFalse(q)
+                else:
+                    q.step()
+                    self.assertEqual(q.transport.requests[0].url,'https://tile.openstreetmap.org/0/0/0.png')
+                    q.transport.results.append((0,Response(200,{'ETag':'test'}, b'pixels'),None))
+                    q.step()
+                    t.prepare(True,1)
+                self.assertEqual(len(t.textures),1)
+                self.assertIsNone(q.transport)
+                t.close()
+        self.assertEqual(expiry({'Cache-Control':'max-age=20','Age':'3'},10),27)
+        self.assertIsNone(expiry({'Cache-Control':'no-store'},10))
+        self.assertEqual(validators({'ETag':'one'}),{'If-None-Match':'one'})
+
+    def test_conditional_reuse(self):
+        with TemporaryDirectory() as path:
+            q = Queue(factory=Transport)
+            uploads = []
+            def upload(body, size):
+                uploads.append(body)
+                return SimpleNamespace(release=lambda:None)
+            v = View(Rect(0,0,256,256),GeoPoint(0,0),0)
+            t = Tiles(Session(),q,Path(path),upload)
+            t.plan(v,Standard(),'',None)
+            key = next(iter(t.visible))
+            t.cache.put(key,{'Cache-Control':'max-age=0','ETag':'old'},b'image')
+            t.prepare(True,1)
+            q.step()
+            headers = q.transport.requests[0].headers
+            self.assertEqual(headers['If-None-Match'],'old')
+            self.assertNotIn('Cache-Control',headers)
+            q.transport.results.append((0,Response(304,{'Cache-Control':'max-age=60'},b''),None))
+            q.step()
+            t.prepare(True,1)
+            self.assertEqual(uploads,[b'image'])
+            self.assertTrue(t.cache.get(key)[0])
+            t.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

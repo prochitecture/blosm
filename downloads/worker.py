@@ -202,7 +202,7 @@ class ProviderGate:
                 self.condition.notify_all()
 
 
-def make_opener(deadline, verify_tls):
+def make_opener(deadline, verify_tls, *, redirects=True):
     class HTTPConnection(http.client.HTTPConnection):
         def connect(self):
             deadline.watch_connection(self)
@@ -227,7 +227,13 @@ def make_opener(deadline, verify_tls):
 
     class RedirectHandler(request.HTTPRedirectHandler):
         def redirect_request(self, req, *args):
+            if not redirects:
+                return None
             redirected = super().redirect_request(req, *args)
+            if redirected is not None and urlsplit(req.full_url)[:2] != urlsplit(redirected.full_url)[:2]:
+                for key in list(redirected.headers):
+                    if key.lower() not in ('user-agent', 'accept', 'accept-encoding', 'range'):
+                        redirected.remove_header(key)
             if redirected is not None and req.get_method() == 'HEAD':
                 redirected.method = 'HEAD'
             return redirected
@@ -321,6 +327,18 @@ def auth_failure(job, status, body):
         return False
 
 
+def response_frame(response, body):
+    headers = {}
+    for key in ('ETag','Last-Modified','Cache-Control','Expires','Date','Age','Content-Type','Vary'):
+        value = response.headers.get(key, '')
+        if value and len(value) <= 512 and value.isascii() and value.isprintable():
+            headers[key] = value
+    data = json.dumps([response.code, headers]).encode()
+    if len(data) > 8192:
+        raise Failure('invalid_response', 'Response metadata is too large')
+    return struct.pack('!I', len(data))+data+body
+
+
 def perform(job, max_bytes, gate, deadline, attempts):
     url = job['url']
     parsed = urlsplit(url)
@@ -328,8 +346,14 @@ def perform(job, max_bytes, gate, deadline, attempts):
         raise Failure('invalid_request', 'Downloads require an HTTP or HTTPS URL')
     origin = (parsed.scheme.lower(), parsed.hostname.lower(), parsed.port or (443 if parsed.scheme == 'https' else 80))
     headers = {'User-Agent': 'Blosm', **job['headers']}
-    opener = make_opener(deadline, job['verify_tls'])
+    metadata = job.get('metadata', False)
+    if job.get('max_bytes', 0) > 0:
+        max_bytes = min(max_bytes, job['max_bytes'])
+    opener = (make_opener(deadline, job['verify_tls'], redirects=False) if metadata
+              else make_opener(deadline, job['verify_tls']))
     max_attempts = 3 if job.get('method', 'GET') == 'GET' or job.get('retry_safe', False) else 1
+    if not job.get('retry', True):
+        max_attempts = 1
     for attempt in range(max_attempts):
         gate.acquire(origin, job.get('auth_scope', ''), deadline)
         delay, shared = 0., False
@@ -355,6 +379,9 @@ def perform(job, max_bytes, gate, deadline, attempts):
                 delay = retry_delay(exc, attempt)
             except error.HTTPError as exc:
                 status = exc.code
+                if status == 304 and metadata:
+                    with exc:
+                        return response_frame(exc, b'')
                 delay = retry_delay(exc, attempt)
                 shared = status in (429, 503)
                 if shared:
@@ -371,7 +398,7 @@ def perform(job, max_bytes, gate, deadline, attempts):
                     gate.deny(origin, job['auth_scope'])
                 if status not in (429, 500, 502, 503, 504) or attempt == max_attempts - 1 or denied:
                     raise Failure('http_error', 'HTTP %s%s' % (status, body_error), status=status,
-                                  headers={'Retry-After': exc.headers.get('Retry-After', '')},
+                                  headers={'Retry-After': exc.headers.get('Retry-After', '')[:128]},
                                   body=body, auth_failed=denied)
             except (error.URLError, OSError, http.client.HTTPException) as exc:
                 deadline.check()
@@ -398,14 +425,14 @@ def perform(job, max_bytes, gate, deadline, attempts):
         deadline.check()
         if len(content) > max_bytes:
             raise Failure('response_too_large', 'Decoded response exceeds the %s byte size limit' % max_bytes)
-    return content
+    return response_frame(response, content) if metadata else content
 
 
 def result(job, max_bytes, gate):
     attempts = [0]
     deadline = Deadline(job['timeout'])
     try:
-        return b'B', perform(job, max_bytes, gate, deadline, attempts)
+        return (b'M' if job.get('metadata') else b'B'), perform(job, max_bytes, gate, deadline, attempts)
     except Failure as exc:
         detail = exc.detail
     except Exception as exc:

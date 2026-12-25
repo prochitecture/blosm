@@ -1,0 +1,398 @@
+"""One opaque map in the invoking 3D View. All IO and decoding happens in tick."""
+from math import cos, radians, log10, floor, tau
+
+import bpy
+from ..downloads.preview import Queue
+from ..imagery.image_data import image_info
+from ..progressive.blender import is_busy
+from ..viewport.fields import Choices
+from ..viewport.raster import Raster
+from ..viewport.session import Surface
+from ..viewport_content.panel import News
+from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
+from .area import Draft, RADIUS, dimensions, distance, read, stored, unchanged
+from .geo import View, project, inverse
+from .runtime import preferences, storage, target
+from .sources import maps, layers, unavailable
+from .tiles import Tiles
+from .search import Bar
+
+
+def upload(data, side):
+    info = image_info(data)
+    if info[:2] != (side,side):
+        raise ValueError('Incorrect tile dimensions')
+    return Raster(data,info)
+
+
+class Map(Surface):
+    close_label = 'Cancel map selection'
+    escape_inside_only = True
+    applying = False
+    drag = tiles = queue = None
+    status = ''
+    layer = ''
+    blocked = False
+
+    def __init__(self, *, source='osm', layer='', point=None, provider=None, center=None):
+        if source not in maps.entries:
+            raise ValueError('Map provider unavailable')
+        self.source = maps.entries[source]
+        self.point,self.provider,self.center = point,provider,center
+        self.requires_object_mode = provider is not None
+        self.layer = layer
+        self.view = None
+
+    def attach(self, session):
+        super().attach(session)
+        session.hide_view_controls()
+        settings = session.scene.blosm
+        self.owner = target(settings)
+        if not self.owner and not self.point:
+            raise RuntimeError('Choose an import that uses an extent')
+        self.draft = None if self.point else Draft(read(settings))
+        self.prefs = preferences()
+        self.path = storage()
+        self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1)
+        self.tiles = Tiles(session,self.queue,self.path,upload)
+        if self.point:
+            self.point.attach(session,self.queue)
+        self.root = Container('map')
+        self.router = Router(self.root)
+        def button(key,label,fn,icon=None):
+            b = Button(key,label,fn,icon=icon)
+            self.root.children.append(b)
+            return b
+        self.exit = button('exit','',session.request_close,'CLOSE')
+        self.credit = button('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
+        self.zoom_in = button('plus','+',lambda:self.zoom(1))
+        self.zoom_out = button('minus','−',lambda:self.zoom(-1))
+        self.retry = button('retry','Retry',self.retry_map)
+        self.source_button = button('source','Map',self.source_menu,'DOWN')
+        self.mode = button('mode','Pan',self.toggle)
+        self.fit = button('fit','Fit',self.fit_draft)
+        self.use = button('use','Use view',self.use_view)
+        self.apply = button('apply','Select area',self.commit,'CHECK')
+        self.news = News(self)
+        self.root.children.append(self.news.button)
+        self.menu = Choices('sources', self.choose)
+        self.search = Bar(self)
+        self.root.children.append(self.search)
+        self.root.children.append(self.menu)
+        self.root.children.append(self.news)
+        self.online = bpy.app.online_access
+        self.services = None
+
+    @property
+    def capturing(self):
+        return bool(self.drag or self.router.capture)
+
+    def validation(self):
+        if self.point:
+            return self.point.status
+        settings = self.session.scene.blosm
+        if target(settings) != self.owner:
+            return 'Import target changed. Reopen the map'
+        if not unchanged(settings,self.draft.original):
+            return 'Extent edited elsewhere. Reopen the map'
+        error = self.draft.error()
+        if not error:
+            check = getattr(self.owner[1],'validate_extent',None)
+            if check:
+                try:
+                    error = check(stored(self.draft.bounds))
+                except Exception:
+                    return 'Unsupported area for this provider'
+        return error
+
+    def commit(self):
+        if self.point or self.validation():
+            return
+        self.applying = True
+        try:
+            with self.session.context():
+                bpy.ops.blosm.apply_map_extent()
+        finally:
+            self.applying = False
+
+    def toggle(self):
+        self.draft.mode = self.mode.label
+        self.mode.label = 'Draw' if self.draft.mode == 'Pan' else 'Pan'
+
+    def fit_draft(self):
+        if not self.draft.error():
+            self.view.fit(self.draft.bounds)
+            self.plan()
+
+    def use_view(self):
+        self.draft.use_view(self.view)
+        self.refresh()
+
+    def source_menu(self):
+        self.search.service.clear()
+        self.options = [(s,s.name,unavailable(s,self.prefs)) for s in maps.all()]
+        self.options += [(l,('✓ ' if l.id==self.layer else '')+l.name,
+                          '' if l.id in self.source.layers else 'Unsupported on this map') for l in layers.all()]
+        self.menu.reset([name+(' · '+reason if reason else '') for _,name,reason in self.options],
+                        [i for i,(_,_,reason) in enumerate(self.options) if reason])
+        self.layout_menu()
+
+    def choose(self,i):
+        item = self.options[i][0]
+        self.menu.reset([])
+        self.status = ''
+        if item in maps.all():
+            self.source = item
+        elif item in layers.all():
+            self.layer = '' if self.layer==item.id else item.id
+        self.layout(self.session.frame)
+
+    def layout_menu(self):
+        r = self.view.rect
+        self.menu.layout(Rect(r.x+10,r.y+58,min(310,r.width-20),max(0,r.height-145)))
+
+    def measure(self, text):
+        return self.session.painter.measure(text,self.session.frame.scale,self.font)
+
+    def layout(self, frame):
+        self.font = bpy.context.preferences.ui_styles[0].widget.points+1
+        self.root.rect = frame.available
+        r = self.news.layout(frame.available)
+        self.source = maps.entries.get(self.source.id) or maps.default
+        if self.layer and (self.layer not in layers.entries or self.layer not in self.source.layers):
+            self.status,self.layer = 'Layer unavailable on this map',''
+        self.services = self.identity()
+        if self.view is None:
+            self.view = View(r)
+            self.view.configure(self.source)
+            if self.center and self.center.valid():
+                self.view.center = project(self.center)
+                self.view.zoom = 15
+            elif self.draft and not self.draft.error():
+                self.view.fit(self.draft.bounds)
+        self.view.rect = r
+        self.view.configure(self.source)
+        x,y,w,h = r.x,r.y,r.width,r.height
+        right,top = x+w-10,y+h-10
+        self.credit.label = self.source.attribution[0]
+        cw = self.measure(self.credit.label)+22
+        self.blocked = w < cw+20 or h < 180
+        self.exit.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
+        self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
+        self.credit.visible = not self.blocked
+        self.apply.rect = Rect(right-124,y+(10 if w>cw+165 else 43),124,32)
+        self.mode.rect = Rect(x+10,top-71,62,29)
+        self.fit.rect = Rect(x+75,top-71,50,29)
+        self.use.rect = Rect(x+128,top-71,86,29)
+        self.source_button.rect = Rect(x+218,top-71,75,29)
+        self.zoom_in.rect = Rect(right-32,top-74,32,31)
+        self.zoom_out.rect = Rect(right-32,top-107,32,31)
+        for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
+            b.visible = not self.blocked and h>=220 and w>=285
+        self.apply.visible = not self.blocked and h>=180
+        self.source_button.visible &= w>=360 and (len(maps.all())>1 or bool(layers.all()))
+        if self.point:
+            self.mode.visible = self.fit.visible = self.use.visible = self.apply.visible = False
+            self.source_button.visible &= self.provider is None
+        self.notice = Rect(x+10,top-109,min(365,w-60),30)
+        self.retry.rect = Rect(self.notice.x+self.notice.width-68,self.notice.y+2,66,26)
+        self.search.service.configure(self.source)
+        self.search.layout()
+        self.layout_menu()
+        if self.router.focus not in self.root.leaves():
+            self.router.focus = None
+        self.plan()
+
+    def identity(self):
+        return (maps.all(),layers.all(),getattr(self.prefs,'mapTiles',None),unavailable(self.source,self.prefs))
+
+    def plan(self,delay=0):
+        self.tiles.plan(self.view,self.source,self.layer,self.prefs,delay=delay)
+        if self.blocked or self.services[-1]:
+            self.queue.retain('tile')
+            self.tiles.sent.clear()
+            self.tiles.visible.clear()
+        self.refresh()
+        self.session.next_poll = 0.
+
+    def refresh(self):
+        old = getattr(self,'message',None)
+        self.warning = self.validation()
+        self.apply.enabled = self.draft is not None and not self.warning
+        self.fit.enabled = self.draft is not None and not self.draft.error()
+        failure = next(iter(self.tiles.failed.values()),'')
+        retry = (self.point and self.point.retryable) or (failure and not self.warning)
+        self.retry.visible = bool(retry) and not self.blocked and self.view.rect.height>=260
+        self.message = self.warning or self.status or self.services[-1] or (
+            'Waiting for import…' if self.queue.waiting else failure)
+        if self.draft:
+            top = self.notice.y if self.message or self.view.rect.width<414 else self.mode.rect.y
+            self.details = self.draft.details(self.view,self.apply.rect.y+self.apply.rect.height+5,top-5)
+        else:
+            self.details = None
+        if self.message != old:
+            self.session.invalidate()
+
+    def retry_map(self):
+        if self.point and self.point.retryable:
+            self.point.select(self.point.current)
+            self.refresh()
+            return
+        self.tiles.retry()
+        self.status = ''
+        self.plan()
+
+    def zoom(self,steps,at=None):
+        r = self.view.rect
+        x,y = at or (r.x+r.width/2,r.y+r.height/2)
+        self.view.wheel(x,y,steps)
+        self.plan(.12)
+
+    def tick(self, budget_seconds):
+        if self.provider:
+            from ..imagery import is_selected
+            if not is_selected(bpy.context,self.provider.id) or self.source not in maps.all():
+                self.session.request_close('PROVIDER_CHANGED')
+                return .2
+        if self.point and self.point.handoff(bpy.context):
+            return .2
+        self.search.service.configure(self.source)
+        self.search.service.tick()
+        if self.identity()!=self.services or self.online != bpy.app.online_access:
+            self.menu.reset([])
+            self.tiles.retry()
+            self.online = bpy.app.online_access
+            self.layout(self.session.frame)
+        work = self.tiles.prepare(self.online,budget_seconds)
+        art = self.news.tick(not work)
+        self.queue.step(is_busy())
+        self.refresh()
+        self.preparing = bool(self.tiles.ready) or (work and not self.queue) or art
+        return .01 if self.preparing else .05 if self.queue else .2
+
+    def cancel_gesture(self):
+        self.drag = None
+        self.router.reset_capture()
+
+    def pointer_leave(self):
+        if self.router.hover:
+            self.router.hover = None
+            self.session.invalidate()
+
+    def escape(self):
+        if self.capturing:
+            if self.drag and not self.panning:
+                self.draft.bounds = self.draft.before
+            self.cancel_gesture()
+            self.refresh()
+        elif self.menu.visible:
+            self.menu.reset([])
+        elif self.search.escape():
+            return HANDLED
+        elif self.news.popup:
+            self.news.toggle()
+        else:
+            return PASS_THROUGH
+        return HANDLED
+
+    def handle(self, event):
+        key = event.type
+        if key.startswith('TIMER'):
+            return PASS_THROUGH
+        x,y = event.x,event.y
+        if self.drag:
+            if key=='MOUSEMOVE' or (key==self.drag.press.type and event.value=='RELEASE'):
+                delta = self.drag.move(x,y)
+                if delta:
+                    if self.panning:
+                        self.view.pan(*delta)
+                        self.plan(.12)
+                    else:
+                        self.draft.drag(self.view.point(x,y))
+                        self.refresh()
+                if key!='MOUSEMOVE':
+                    if self.point and key=='LEFTMOUSE' and self.drag.release(x,y) and self.view.rect.contains(x,y):
+                        self.point.select(self.view.point(x,y))
+                        self.refresh()
+                    self.drag = None
+            return HANDLED
+        if key=='LEFTMOUSE' and event.value=='PRESS' and self.exit.contains(x,y) and not self.capturing:
+            return self.router.handle(event)
+        if self.menu.visible and key=='LEFTMOUSE' and event.value=='PRESS' and not self.menu.contains(x,y):
+            self.menu.reset([])
+            return HANDLED
+        if not self.router.capture and self.search.outside(event):
+            return HANDLED
+        if self.news.popup and key=='LEFTMOUSE' and event.value=='PRESS' and not self.news.contains(x,y):
+            self.news.toggle()
+            return HANDLED
+        if self.router.handle(event)==HANDLED:
+            return HANDLED
+        if self.router.capture or ((any(w.contains(x,y) for w in self.root.leaves())
+                                   or self.search.hint and self.search.info.contains(x,y))
+                                   and ('MOUSE' in key or key.startswith('TRACKPAD'))):
+            return HANDLED
+        if self.blocked:
+            return HANDLED if 'MOUSE' in key else PASS_THROUGH
+        if key in ('WHEELUPMOUSE','WHEELDOWNMOUSE'):
+            self.zoom(1 if key=='WHEELUPMOUSE' else -1,(x,y))
+        elif key in ('LEFTMOUSE','MIDDLEMOUSE') and event.value=='PRESS':
+            threshold = bpy.context.preferences.inputs.drag_threshold_mouse/self.session.frame.scale
+            self.drag = ClickDrag(event,threshold)
+            self.panning = key=='MIDDLEMOUSE' or self.point is not None or self.draft.mode=='Pan'
+            if not self.panning:
+                self.draft.begin(self.view,x,y)
+        elif 'MOUSE' not in key and not key.startswith(('TRACKPAD','NDOF')):
+            return PASS_THROUGH
+        return HANDLED
+
+    def draw(self, frame, painter):
+        painter.backdrop((.29,.32,.35,1))
+        r = self.view.rect
+        if self.blocked:
+            painter.label(r,'Enlarge view or press Esc')
+        else:
+            with painter.clip(r):
+                self.tiles.draw(painter)
+                if self.draft:
+                    self.draft.draw(painter,self.view)
+                d = self.details
+                if d:
+                    b = self.draft.bounds
+                    painter.panel(d)
+                    painter.label(Rect(d.x,d.y+24,d.width,24),dimensions(b))
+                    coords = f'{b.south:.5f}, {b.west:.5f}   →   {b.north:.5f}, {b.east:.5f}'
+                    painter.label(Rect(d.x,d.y+2,d.width,22),coords,small=True)
+                if r.width > self.credit.rect.width+320:
+                    self.draw_scale(painter)
+                if self.message and r.height>235:
+                    n = self.notice
+                    painter.panel(n)
+                    painter.label(Rect(n.x,n.y,n.width-(70 if self.retry.visible else 0),n.height),
+                                  self.message,center=False,small=True)
+        self.root.draw(painter,self.router)
+        if self.news.button.visible and (self.router.hover is self.news.button or
+                self.router.keyboard_focus and self.router.focus is self.news.button):
+            b = self.news.button.rect
+            painter.tooltip(Rect(b.x-191,b.y-32,223,28),self.news.hint)
+
+    def draw_scale(self,painter):
+        r = self.credit.rect
+        lat = inverse(*self.view.center).lat
+        m = tau*RADIUS*cos(radians(lat))/self.view.span
+        base = 10**floor(log10(max(1e-8,100*m)))
+        step = max(k*base for k in (1,2,5) if k*base<=100*m)
+        box = Rect(r.x+r.width+6,r.y,112,27)
+        painter.panel(box)
+        painter.label(box,distance(step),small=True)
+        painter.rect(Rect(box.x+6,r.y+3,step/m,2),painter.theme.panel.text)
+
+    def detach(self, reason):
+        if self.point and hasattr(self.point,'queue'):
+            self.point.cancel()
+        if self.queue is not None:
+            self.queue.close()
+        if self.tiles:
+            self.tiles.close()
+        if hasattr(self,'root'):
+            self.root.dispose()

@@ -1,0 +1,121 @@
+# Map overlay and news validation
+
+The reference was `mapillary` at `f30f28dc685f3ec6852e47f979a932c3313039fb`.
+The [proposal](../docs/MAP_OVERLAY_AND_NEWS_PROPOSAL.md) lists the acceptance
+criteria. The [guide](README.md) covers controls, privacy and provider APIs.
+Run names below refer to local evidence under
+`C:/dev/workspace/artifacts/map_news_01a2acde/`.
+
+## Results by stage
+
+The original theme and panorama checks passed before changes
+(`baseline_theme`, `baseline_panorama`). The final standalone run passed
+197 tests (`complete.log`).
+
+| Stage | Checks and observations |
+| --- | --- |
+| 1. Controls | The mock surface exercised committed Unicode text, injected clipboard input, selection, editing shortcuts, keyboard traversal, drag capture and nested Esc. The original theme, photo and panorama tests passed. See `stage1_keys`, `controls_45`, `stage1_photos`, `stage1_panorama` and `final_theme`. |
+| 2. Map and downloads | [Map tests](../tests/test_map.py) cover projection limits, exact tile boundaries, offsets, pointer zoom, cache reuse, source replacement, delayed replies and queue priority. [Transport tests](../tests/test_map_downloads.py) exercise admission before helper startup, preemption, failure cleanup, response headers, 304, redirects and 429. Existing progressive transport and download resilience suites passed. |
+| 3. Area | `stage3` and `review_area` exercise all five extent callers, file filtering, invalid bounds, edits made outside the map, sidebar reflow, private changes, Apply and scene switching. One Blender undo restored all four fields. The camera, cursor, selection, collection and scene origin were unchanged. Drag, resize, redraw and domain errors also have standalone coverage. |
+| 4. Search | `stage4`, `stage4_controls` and [search tests](../tests/test_map_search.py) cover local coordinates, Unicode, bounding box order, explicit submission, repeat queries, throttling, provider replacement, missing credentials and cancellation. The mock provider alone uses delayed suggestions. A loopback result centered the map and preserved the draft. |
+| 5. News | `stage5c`, the layout runs and [news tests](../tests/test_map_news.py) cover the sample feed, disabled channels, offline behavior, dates, dismissal, version severity, compatibility, malformed content, missing cache, conditional refresh and failure recovery. Scrolling stayed in the news panel. Only a deliberate click activated the test link handler. |
+| 6. Point selection | `stage6`, `area45`, `review_area` and [point tests](../tests/test_map_point.py) cover pan versus click, miss, retry, superseded replies, cancellation and reuse of resolved metadata. A fake consumer saw the old surface closed before opening a new one, received one point and left the extent unchanged. |
+| 7. Release | Blender registration passed 44 checks in `activation_final`. Progressive import passed 16 background and 14 UI checks in `progressive` and `progressive_ui`. The imagery regression passed 94 checks in `final_imagery`, using fixtures for external provider calls. Both candidate edition inventories passed activation in `review_inventory`. |
+
+A separate read of the [live feed](https://prochitecture.com/blosm/news/v1/feed.json)
+through the download helper returned HTTP 200, 191,956 bytes and release 2.9.0.
+The server sent a one-year cache lifetime. Revalidation with the ETag returned
+304 with zero body bytes. The daily revalidation directive applies to the feed
+only. Automated map and search checks used synthetic tiles and recorded or
+synthetic responses. No load or automated navigation reached the public OSM
+or Nominatim services.
+
+## Layout and performance
+
+Tests ran in a 1450 × 900 Blender window on Windows with Intel UHD Graphics
+and OpenGL. The layout test changes Blender's UI scale to exercise a column,
+a horizontal story, a compact badge and a high-DPI view. See `wide.png`,
+`tall.png`, `compact.png` and `hidpi.png` in each layout run. The measurement
+panel now moves clear of the resize handles in all four cases.
+
+The times below measure wall time inside the map preparation callback and
+the direct zoom handler. Memory is the Windows peak working set of the
+**whole Blender process**. It includes the factory scene and UI. These runs
+are functional checks on one machine, with variable system load.
+
+| Blender | Run | Checks passed | Tick p95 (ms) | Max tick (ms) | Max zoom (ms) | Peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 4.5.9 LTS | `review45` | 21 | 19.02 | 94.55 | 0.472 | 564.9 |
+| 5.0.1 | `review50` | 21 | 18.26 | 30.78 | 0.203 | 578.7 |
+| 5.1.2 | `review51` | 21 | 16.96 | 32.56 | 0.258 | 588.1 |
+| 5.2.5 LTS | `review52` | 21 | 9.51 | 78.06 | 1.587 | 591.4 |
+| 5.2.5 LTS | `timing52` | 21 | 6.07 | 23.81 | 0.172 | 594.4 |
+| 5.3.0 | `review53` | 21 | 6.04 | 19.14 | 0.215 | 597.6 |
+
+Each run submitted 14 requests during the first open and explicit search,
+then seven during the second open and layout changes. The maximum in flight
+was four. The second map retained 19 textures. Thirty alternating zoom steps
+created no intermediate requests. Save and reopen left no new images or
+objects. Loading closed the session and released the helper.
+
+The framework's 4 ms preparation target is **not consistently met**.
+The map limits preparation to one raster per tick. Main-thread image decoding,
+upload, cache I/O and helper management can still exceed the target. Older
+Blender versions use a temporary image for pixel access. The standalone
+suite ran concurrently with parts of `review52` and `review45`. The
+`timing52` repeat ran separately. In that run the maximum with a queued tile
+ready at entry was 15.40 ms. The timer measures the whole callback, so these
+phases cannot isolate individual operations.
+
+The separate offline area and point test on 5.2.5 recorded a 1.11 ms maximum
+for ordinary local ticks. The callback that closed the map and opened another
+surface took 161.12 ms in `review_area` and 217.96 ms in `area45` on 4.5.9.
+These include synchronous setup by the receiving caller.
+
+## Repeating the checks
+
+From the isolated checkout run the standalone suite with Python 3.11 or newer.
+
+```powershell
+python -B -m unittest discover -s tests -p "test_*.py"
+```
+
+For Blender, use a fresh factory process, a separate user profile and the
+workspace artifact root. Set all five Blender user paths for that process
+only. The workspace instructions describe isolation. Start from the isolated
+checkout named `blosm` and give each run a fresh output folder. Include
+`--factory-startup --disable-autoexec --python-exit-code 1` in every run.
+
+| Script | Blender options | Script arguments following `--` |
+| --- | --- | --- |
+| [Controls](../tests/check_map_controls.py) | `--offline-mode --enable-event-simulate` | `--artifacts DIR` |
+| [Area and point](../tests/check_map.py) | `--offline-mode --enable-event-simulate` | `--artifacts DIR` |
+| [Layouts and cache](../tests/check_map.py) | `--online-mode --enable-event-simulate -p 40 60 1450 900` | `--artifacts DIR --layouts --local` |
+| [Editions](../tests/check_map_editions.py) | `--offline-mode --background` | `--artifacts DIR --profiles PATH_TO_BLOSM_BUILD_PROFILES` |
+
+The layout test uses Python's loopback HTTP fixture and directs all three
+adapters to it. Verify the JSON report's `status` as well as the process exit.
+The test saves and reopens its own copy. A first Blender 4.5 check attempted to
+quit in the old window override on reload. The corrected test exits the override
+before loading and schedules shutdown with a fresh context. Blender 4.5 can
+discard the unused Viewer Node on load, so the test checks for any *new* images
+after reload and checks the exact image count before saving.
+
+## Distribution and coverage limits
+
+- Direct public Nominatim search is the requested interim setting. The
+  [service policy](https://operations.osmfoundation.org/policies/nominatim/)
+  applies one request per second to the application as a whole. A process-local
+  limiter cannot coordinate multiple installations. The endpoint is editable.
+  No proxy or other server component is included in Blosm.
+- The separate build repository's common inventory omits modules from the
+  Mapillary reference as well as the map additions. `review_inventory/editions.json`
+  lists the 71 additions and `review_inventory/common.toml` is the tested candidate.
+  Base and Pro both resolved 2.9.0 from the manifest, reported the expected edition
+  and registered the map operator. The external builder is unchanged. Its path
+  list needs updating before creating a release archive.
+- Google-specific map, coverage and search integrations remain disabled pending
+  permission for the intended pairing. No live Google request was needed.
+- The driver fell back to OpenGL for a Vulkan launch. Vulkan and other GPU
+  backends remain unverified. Unicode tests used committed input events and a
+  test clipboard. Native OS input method composition remains unverified.

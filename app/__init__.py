@@ -69,7 +69,8 @@ class BaseApp:
             }
         )
         ctx = ssl._create_unverified_context()
-        with request.urlopen(req, context=ctx) as u, open(filepath, 'wb') as f:
+        from ..downloads.admission import blocking
+        with blocking(), request.urlopen(req, context=ctx) as u, open(filepath, 'wb') as f:
             f.write(u.read())
         print("Saving the file to %s..." % filepath)
     

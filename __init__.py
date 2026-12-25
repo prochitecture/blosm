@@ -30,7 +30,7 @@ from .app import blender as blenderApp
 # set the minimum version for BLOSM assets
 blenderApp.app.setMinAssetsVersion("2021.05.07")
 # set addon version
-blenderApp.app.version = tuple(int(part) for part in _manifest["version"].split('.'))
+blenderApp.app.version = tuple(int(part) for part in _manifest["version"].split('-')[0].split('+')[0].split('.'))
 blenderApp.app.isPro = os.path.isdir(os.path.join(os.path.dirname(os.path.realpath(__file__)), "realistic"))
 
 from .renderer import Renderer
@@ -39,6 +39,9 @@ from . import gui, ape
 from .defs import Keys
 from .progressive import blender as progressiveImport
 from .downloads.access import OnlineAccessError
+from .map_overlay.sources import TILES
+from .geocoding import ENDPOINT
+from .viewport_content import runtime as news
 
 # Visibility analysis can be omitted from an add-on distribution.
 _visibility = None
@@ -48,6 +51,15 @@ if os.path.isfile(os.path.join(os.path.dirname(__file__), "visibility", "__init_
 
 class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     bl_idname = __package__
+    mapTiles: bpy.props.StringProperty(name="OSM tiles",default=TILES)
+    mapSearch: bpy.props.StringProperty(name="Nominatim search", default=ENDPOINT,
+        description="HTTPS search endpoint. Public Nominatim permits only one request per second across all users")
+    mapGeocoder: bpy.props.StringProperty(default='nominatim', options={'HIDDEN'})
+    newsMajor: bpy.props.BoolProperty(name="Major releases", default=True)
+    newsMinor: bpy.props.BoolProperty(name="Minor releases", default=True)
+    newsPatch: bpy.props.BoolProperty(name="Patch releases", default=True)
+    newsStories: bpy.props.BoolProperty(name="Tutorials, showcases and announcements", default=True)
+    newsPromotions: bpy.props.BoolProperty(name="Promotions and featured assets", default=True)
     
     screenType: bpy.props.EnumProperty(
         name = "Screen type for addon preferences",
@@ -130,6 +142,20 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
         else:
             layout.label(text="Data directory for downloaded files:")
             layout.prop(self, "dataDir")
+            layout.prop(self, "mapTiles")
+            layout.prop(self, "mapSearch")
+            layout.label(text="Place names go to the search provider. Avoid confidential queries.")
+            updates = layout.box()
+            updates.label(text="Map news and update notices")
+            row = updates.row()
+            for kind in ('Major','Minor','Patch'):
+                row.prop(self,'news'+kind)
+            updates.prop(self,"newsStories")
+            updates.prop(self,"newsPromotions")
+            updates.label(text="Disable all five to stop automatic checks.")
+            updates.operator("blosm.check_news")
+            if news.status():
+                updates.label(text=news.status())
             
             if blenderApp.app.isPro:
                 layout.label(text="Directory with assets (building_materials.blend, vegetation.blend):")
@@ -730,6 +756,7 @@ class BLOSM_OT_ControlOverlay(bpy.types.Operator):
 
 _classes = (
     BlosmPreferences,
+    news.BLOSM_OT_CheckNews,
     BLOSM_OT_GetArcgisToken,
     BLOSM_OT_GetMapboxToken,
     BLOSM_OT_GetGoogleMapsApiKey,
@@ -773,6 +800,7 @@ def register():
             pass
 
 def unregister():
+    news.stop()
     from . import viewport
     viewport.unregister()
     from .imagery import photos

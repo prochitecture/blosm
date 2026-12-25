@@ -6,8 +6,9 @@ ordinary photos, panoramas and immediate steps between them, 11 December 2026.
 The [first animated version](../mapillary/Navigation.md#animated-steps)
 added eased travel and two-image blending on 16 December 2026.
 See the [version 1 API and handoff](../viewport/README.md) for actual signatures,
-supported behavior and limits. Map selection, feeds, coordinated service
-admission and depth-aware transitions remain future work.
+supported behavior and limits. [Map selection and news](../map_overlay/README.md)
+now use the shared [admission service](../downloads/README.md). Depth-aware
+transitions remain future work.
 
 This document is the design and handoff reference for two work streams:
 

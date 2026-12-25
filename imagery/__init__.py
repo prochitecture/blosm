@@ -1,6 +1,6 @@
 """Public interface for independent image providers. See README.md."""
 from .neighbors import Capture
-from .sidebar import draw_placement_settings, draw_point_settings, can_open_point, open_point
+from .sidebar import draw_placement_settings, draw_point_settings, can_open_point, open_point, open_point_map
 from .pyramid import Panorama
 from .registry import (active_provider, providers, register_provider, unregister_provider)
 from .registry import selected as is_selected

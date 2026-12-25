@@ -17,7 +17,8 @@ import subprocess
 import sys
 from time import monotonic
 from urllib.error import HTTPError
-from . import Request, DownloadError, STALLED_WORKER_EXIT_CODE
+from . import Request, Response, DownloadError, STALLED_WORKER_EXIT_CODE
+from .admission import Lease
 from .diagnostics import redact_url
 from .access import require_online_access
 
@@ -51,7 +52,7 @@ def python_executable():
 
 
 class DownloadTransport:
-    def __init__(self, max_requests=4, max_bytes=MAX_BYTES, max_buffer_bytes=None):
+    def __init__(self, max_requests=4, max_bytes=MAX_BYTES, max_buffer_bytes=None, *, preempt=None):
         require_online_access()
         if not 1 <= max_requests <= 8 or not 1 <= max_bytes <= MAX_BYTES:
             raise ValueError('Invalid download limits')
@@ -62,7 +63,7 @@ class DownloadTransport:
         if not self.max_requests:
             raise ValueError('Download memory budget must fit at least one response')
         self.max_bytes = max_bytes
-        self.listener = socket.socket()
+        self.listener = None
         self.connection = None
         self.process = None
         self.token = secrets.token_hex(16).encode('ascii')
@@ -74,7 +75,11 @@ class DownloadTransport:
         self.last_poll = monotonic()
         self.silent_poll_seconds = 0.
         self.disconnected = None
+        # Standalone library users can run independent transports. In Blender all
+        # existing import/photo constructors participate without adapter changes.
+        self.lease = Lease(preempt) if 'bpy' in sys.modules or preempt is not None else None
         try:
+            self.listener = socket.socket()
             self.listener.bind(('127.0.0.1', 0))
             self.listener.listen(1)
             self.listener.setblocking(False)
@@ -144,7 +149,7 @@ class DownloadTransport:
         while monotonic() < deadline:
             if self.authenticated and len(self.incoming) >= 17:
                 kind, identity, size = struct.unpack('!cQQ', self.incoming[:17])
-                if size > max(self.max_bytes, 524288):
+                if size > max(self.max_bytes + 8196, 524288):
                     raise RuntimeError('Download exceeds the response size limit')
                 if len(self.incoming) >= size + 17:
                     break
@@ -187,9 +192,9 @@ class DownloadTransport:
             del self.incoming[:17]
             self.silent_poll_seconds = 0.
             return None
-        if kind not in (b'B', b'E') or identity not in self.pending:
+        if kind not in (b'B', b'E', b'M') or identity not in self.pending:
             raise RuntimeError('Invalid response from the download helper')
-        if size > (self.max_bytes if kind == b'B' else 524288):
+        if size > {b'B': self.max_bytes, b'M': self.max_bytes+8196, b'E': 524288}[kind]:
             raise RuntimeError('Download exceeds the response size limit')
         if len(self.incoming) < size + 17:
             return self._idle()
@@ -198,6 +203,12 @@ class DownloadTransport:
         url = self.pending.pop(identity)
         if kind == b'B':
             return identity, content, None
+        if kind == b'M':
+            n, = struct.unpack_from('!I', content)
+            if n > 8192 or len(content)-4-n > self.max_bytes:
+                raise RuntimeError('Invalid response metadata')
+            status, headers = json.loads(content[4:4+n])
+            return identity, Response(status, headers, content[4+n:]), None
         detail = json.loads(content)
         if 'status' in detail:
             failure = HTTPError(redact_url(url), detail['status'], str(DownloadError(detail)),
@@ -222,6 +233,8 @@ class DownloadTransport:
             raise
 
     def close(self):
+        if self.lease:
+            self.lease.release()
         _live.discard(self)
         for connection in (self.connection, self.listener):
             if connection is not None:
