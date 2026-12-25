@@ -1,4 +1,5 @@
 """One opaque map in the invoking 3D View. All IO and decoding happens in tick."""
+from copy import copy
 from math import cos, radians, log10, floor, tau
 
 import bpy
@@ -11,7 +12,7 @@ from ..viewport.session import Surface
 from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, RADIUS, dimensions, distance, footer, read, stored, unchanged
-from .geo import View, project, inverse
+from .geo import View, Zoom, project, inverse
 from .runtime import preferences, storage, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
@@ -42,6 +43,20 @@ class Map(Surface):
         self.requires_object_mode = provider is not None
         self.layer = layer
         self.view = None
+        self.motion = None
+
+    @property
+    def display(self):
+        return self.motion.display if self.motion else self.view
+
+    @property
+    def animating(self):
+        return bool(self.zooming or (self.tiles and self.tiles.fades))
+
+    @property
+    def zooming(self):
+        # A new selection must stay under the pointer until it is released.
+        return self.motion is not None and (not self.drag or self.tiles.panning)
 
     def attach(self, session):
         super().attach(session)
@@ -121,8 +136,9 @@ class Map(Surface):
 
     def fit_draft(self):
         if not self.draft.error():
+            start = copy(self.display)
             self.fit_bounds()
-            self.plan()
+            self.move_from(start)
 
     def fit_bounds(self):
         if self.footer:
@@ -131,7 +147,7 @@ class Map(Surface):
             self.view.fit(self.draft.bounds)
 
     def use_view(self):
-        self.draft.use_view(self.view)
+        self.draft.use_view(self.display)
         self.refresh()
 
     def source_menu(self):
@@ -166,7 +182,7 @@ class Map(Surface):
         self.source = maps.entries.get(self.source.id) or maps.default
         if self.layer and (self.layer not in layers.entries or self.layer not in self.source.layers):
             self.status,self.layer = 'Layer unavailable on this map',''
-        self.services = self.identity()
+        services = self.identity()
         self.credit.label = self.source.attribution[0]
         cw = self.measure(self.credit.label)+22
         # A floating news list uses the full width above the area controls.
@@ -183,6 +199,9 @@ class Map(Surface):
                 self.view.zoom = 15
             elif self.draft and not self.draft.error():
                 self.fit_bounds()
+        if self.motion and (self.view.rect!=canvas or services!=self.services):
+            self.motion = None
+        self.services = services
         self.view.rect = canvas
         self.view.configure(self.source)
         x,y,w,h = r.x,r.y,r.width,r.height
@@ -221,16 +240,20 @@ class Map(Surface):
         self.plan()
 
     def identity(self):
-        return (maps.all(),layers.all(),getattr(self.prefs,'mapTiles',None),unavailable(self.source,self.prefs))
+        return (self.source,self.layer,maps.all(),layers.all(),getattr(self.prefs,'mapTiles',None),
+                unavailable(self.source,self.prefs))
 
-    def plan(self,delay=0):
-        self.tiles.plan(self.view,self.source,self.layer,self.prefs,delay=delay)
+    def plan(self, *, panning=False):
+        self.tiles.plan(self.view,self.source,self.layer,self.prefs,panning=panning)
         if self.blocked or self.services[-1]:
             self.queue.retain('tile')
             self.tiles.sent.clear()
+            self.tiles.ready.clear()
             self.tiles.visible.clear()
+        self.tiles.compose(self.display,self.motion)
         self.refresh()
-        self.session.next_poll = 0.
+        if not panning:
+            self.session.next_poll = 0.
 
     def refresh(self):
         old = getattr(self,'message',None)
@@ -257,8 +280,35 @@ class Map(Surface):
     def zoom(self,steps,at=None):
         r = self.view.rect
         x,y = at or (r.x+r.width/2,r.y+r.height/2)
-        self.view.wheel(x,y,steps)
-        self.plan(.12)
+        level = min(self.view.maximum,max(self.view.minimum,self.view.zoom+steps))
+        if level==self.view.zoom:
+            return
+        start = self.display
+        self.view = copy(start)
+        self.view.zoom_at(x,y,level)
+        self.move_from(start,wheel=True)
+
+    def move_from(self,start,*,wheel=False):
+        # A local Fit or search can share the wheel transition. Jump directly
+        # when moving to a distant city, where no resident imagery overlaps.
+        end = self.view
+        nearby = (abs(start.zoom-end.zoom)<=3 and
+                  max(abs(a-b) for a,b in zip(start.center,end.center)) *
+                  min(start.span,end.span) <= max(end.rect.width,end.rect.height))
+        changed = start.zoom!=end.zoom or start.center!=end.center
+        was_animating = self.animating
+        self.motion = Zoom(start,end) if changed and (wheel or nearby) else None
+        self.plan()
+        if self.motion and not was_animating:
+            self.session.request_animation()
+
+    def animate(self,seconds):
+        if self.zooming and self.motion.advance(seconds):
+            self.motion = None
+            self.session.next_poll = 0.
+        self.tiles.advance(seconds)
+        self.tiles.compose(self.display,self.motion)
+        self.session.invalidate()
 
     def tick(self, budget_seconds):
         if self.provider:
@@ -275,15 +325,26 @@ class Map(Surface):
             self.tiles.retry()
             self.online = bpy.app.online_access
             self.layout(self.session.frame)
-        work = self.tiles.prepare(self.online,budget_seconds)
-        art = self.news.tick(not work)
+        # Never submit the intermediate grids of a wheel burst.
+        work = not self.motion and self.tiles.prepare(self.online,budget_seconds)
+        if work and self.tiles.fades:
+            self.tiles.compose(self.display,self.motion)
+        art = self.news.tick(not work and not self.motion)
         self.queue.step(is_busy())
         self.refresh()
         self.preparing = bool(self.tiles.ready) or (work and not self.queue) or art
-        return .01 if self.preparing else .05 if self.queue else .2
+        return .01 if self.preparing else .05 if self.queue or self.tiles.panning else .2
+
+    def end_drag(self):
+        self.drag = None
+        if self.tiles.panning or self.motion:
+            self.tiles.panning = False
+            self.session.next_poll = 0.
+            self.session.request_animation()
 
     def cancel_gesture(self):
-        self.drag = None
+        if self.drag:
+            self.end_drag()
         self.router.reset_capture()
 
     def pointer_leave(self):
@@ -317,18 +378,21 @@ class Map(Surface):
                 delta = self.drag.move(x,y)
                 if delta:
                     if self.panning:
-                        self.view.pan(*delta)
-                        self.plan(.12)
+                        (self.motion or self.view).pan(*delta)
+                        if not self.tiles.panning:
+                            self.session.next_poll = 0.
+                            self.session.request_animation()
+                        self.plan(panning=True)
                     else:
                         if self.footer:
                             y = max(y,self.view.rect.y+8)
-                        self.draft.drag(self.view.point(x,y))
+                        self.draft.drag(self.display.point(x,y))
                         self.refresh()
                 if key!='MOUSEMOVE':
                     if self.point and key=='LEFTMOUSE' and self.drag.release(x,y) and self.view.rect.contains(x,y):
-                        self.point.select(self.view.point(x,y))
+                        self.point.select(self.display.point(x,y))
                         self.refresh()
-                    self.drag = None
+                    self.end_drag()
             return HANDLED
         if key=='LEFTMOUSE' and event.value=='PRESS' and self.exit.contains(x,y) and not self.capturing:
             return self.router.handle(event)
@@ -355,7 +419,7 @@ class Map(Surface):
             self.drag = ClickDrag(event,threshold)
             self.panning = key=='MIDDLEMOUSE' or self.point is not None or self.draft.mode=='Pan'
             if not self.panning:
-                self.draft.begin(self.view,x,y)
+                self.draft.begin(self.display,x,y)
         elif 'MOUSE' not in key and not key.startswith(('TRACKPAD','NDOF')):
             return PASS_THROUGH
         return HANDLED
@@ -369,7 +433,7 @@ class Map(Surface):
             with painter.clip(r):
                 self.tiles.draw(painter)
                 if self.draft:
-                    self.draft.draw(painter,self.view)
+                    self.draft.draw(painter,self.display)
                 if self.message and (self.footer or r.height>235):
                     n = self.notice
                     painter.panel(n)
@@ -395,8 +459,8 @@ class Map(Surface):
 
     def draw_scale(self,painter):
         box = self.scale_box
-        lat = inverse(*self.view.center).lat
-        m = tau*RADIUS*cos(radians(lat))/self.view.span
+        lat = inverse(*self.display.center).lat
+        m = tau*RADIUS*cos(radians(lat))/self.display.span
         base = 10**floor(log10(max(1e-8,100*m)))
         step = max(k*base for k in (1,2,5) if k*base<=100*m)
         painter.panel(box)

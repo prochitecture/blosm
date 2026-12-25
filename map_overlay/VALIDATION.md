@@ -46,6 +46,36 @@ preserve the center and zoom, which can put part of the selection beyond
 the canvas. See `fit.png` for the same high-DPI view after **Fit** brings
 the handles back into the available space.
 
+## Smooth zoom and tile loading
+
+The follow-up started from `mapillary` at `12b14032`. The standalone suite
+passed 207 tests (`motion_full.log`). The [motion tests](../tests/test_map_motion.py)
+exercise pointer anchoring through reversals, moving the anchor during a pan,
+adjacent tile edges, delayed and partial replies, reusing parent and child
+tiles, eviction during a fade and switching sources. A no-store response
+cannot supply a fallback after leaving the visible grid.
+
+The Blender layout scenario uses the actual viewport timer. It withholds
+new tile preparation until after a wheel zoom, samples the center and edges
+for coverage, then resumes delivery. It checks partial opacity, requests
+during an uninterrupted pan, a cached reverse zoom, an unchanged draft,
+idle cleanup and a burst of 30 alternating zoom steps without extra requests.
+The offline area and point scenario passed 22 checks in `motion_area`,
+including one-step undo.
+
+| Blender (OpenGL) | Run | Passed | Intermediate zoom frames | Max animation update (ms) | Max preparation tick (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4.5.9 LTS | `motion_check45` | 42 | 9 | 0.37 | 22.55 |
+| 5.2.5 LTS | `motion_check52` | 42 | 10 | 0.82 | 54.63 |
+
+Both runs measured less than 0.001 logical pixel of anchor drift and two
+new tile requests during the drag. The animation timing covers projection
+and draw list updates only. Preparation can still stall a frame, particularly
+while the helper is active. The separate `waiting.png` and `loaded.png`
+captures show the same projection before and after the synthetic tiles arrive.
+The capture reads the viewport's packed display bytes directly to avoid
+incorrect colors and striping seen with float image conversion in Blender 4.5.
+
 ## Layout and performance
 
 Tests ran in a 1450 × 900 Blender window on Windows with Intel UHD Graphics

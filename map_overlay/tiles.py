@@ -5,39 +5,43 @@ from hashlib import sha256
 from time import monotonic
 from urllib.parse import urlsplit
 from ..downloads.preview import message
-from .cache import Cache, validators
+from .cache import Cache, expiry, validators
 from .sources import TILES
 
 
 class Tiles:
+    fade_seconds = .18
+    pan_interval = .10
+
     def __init__(self, session, queue, path, upload):
         self.session, self.queue, self.upload = session, queue, upload
         self.cache = Cache(path)
         self.textures = OrderedDict()
         self.visible, self.failed = {}, {}
         self.sent, self.ready = set(), {}
-        self.after = 0
+        self.fades = {}
+        self.transient = set()
+        self.frame = []
+        self.panning = False
+        self.next_batch = 0.
 
-    def plan(self, view, source, layer, prefs, *, delay=0):
+    def plan(self, view, source, layer, prefs, *, panning=False):
         previous = getattr(self,'source',None)
         self.source, self.prefs = source, prefs
-        self.after = monotonic()+delay
+        self.panning = panning
         # A change in the configured Standard server is also a style change.
         variant = ''
         if source.id=='osm' and not source.unavailable(prefs):
             server = urlsplit(getattr(prefs,'mapTiles',TILES))
             variant = sha256((server.netloc+server.path).encode()).hexdigest()[:16]
         if previous is not None and (previous.size != source.size or not previous.cache and previous is not source):
-            for ref in self.textures.values():
-                ref.release()
-            self.textures.clear()
+            self.release_all()
         self.capacity = min(192,(48<<20)//(4*source.size**2))
-        prefix = ('tile',source.id,source.style,variant,layer)
-        self.visible = {(*prefix,*cell):r for cell,r in view.cells(self.capacity).items()}
-        if not source.cache:
-            for key in list(self.textures):
-                if key not in self.visible:
-                    self.textures.pop(key).release()
+        self.prefix = ('tile',source.id,source.style,variant,layer)
+        self.level = view.zoom
+        self.visible = {(*self.prefix,*cell):r for cell,r in view.cells(self.capacity).items()}
+        for key in self.transient.difference(self.visible):
+            self.release(key)
         self.queue.retain('tile', self.visible)
         self.sent.intersection_update(self.visible)
         for items in (self.failed,self.ready):
@@ -49,9 +53,19 @@ class Tiles:
                 self.textures.move_to_end(key)
         self.evict()
 
+    def release(self, key):
+        self.fades.pop(key,None)
+        self.transient.discard(key)
+        self.textures.pop(key).release()
+
+    def release_all(self):
+        for key in list(self.textures):
+            self.release(key)
+        self.frame.clear()
+
     def evict(self):
         while len(self.textures)>self.capacity:
-            self.textures.popitem(last=False)[1].release()
+            self.release(next(iter(self.textures)))
 
     def retry(self):
         self.failed.clear()
@@ -76,8 +90,9 @@ class Tiles:
                 headers = {**cached, **headers}
             self.decode(key,body,headers)
             return True
-        if monotonic()<self.after:
-            return False
+        # A continuous drag can last for seconds. Throttle batches from their
+        # start, never postpone a visible request on every mouse move.
+        waiting = self.panning and monotonic()<self.next_batch
         for key in self.visible:
             if key in self.textures or key in self.failed or key in self.sent:
                 continue
@@ -91,11 +106,14 @@ class Tiles:
                 if not online:
                     self.failed[key] = 'Offline in Blender'
                     continue
+                if waiting:
+                    return False
                 request = self.source.request(self.prefs,*key[4:])
                 request = replace(request, headers={**request.headers,**validators(headers)})
                 ticket = self.session.ticket(key)
                 if self.queue.offer(key,request,lambda r,e,t=ticket,k=key:self.complete(t,k,r,e)):
                     self.sent.add(key)
+                    self.next_batch = monotonic()+self.pan_interval
             except Exception:
                 self.failed[key] = 'Check map settings'
         return bool(self.sent)
@@ -103,6 +121,9 @@ class Tiles:
     def decode(self, key, body, headers):
         try:
             self.textures[key] = self.upload(body,self.source.size)
+            self.fades[key] = 0.
+            if not self.source.cache or (headers is not None and expiry(headers,0) is None):
+                self.transient.add(key)
             self.evict()
             if headers is not None and self.source.cache:
                 self.cache.put(key, headers, body)
@@ -112,15 +133,75 @@ class Tiles:
             self.failed[key] = 'Invalid map image'
         self.session.invalidate()
 
+    def advance(self, seconds):
+        for key,alpha in list(self.fades.items()):
+            alpha += seconds/self.fade_seconds
+            if alpha>=1:
+                del self.fades[key]
+            else:
+                self.fades[key] = alpha
+
+    def compose(self, view, motion=None):
+        """Build a bounded draw list from resident textures only. No fallback IO."""
+        self.frame.clear()
+        if not self.visible:
+            return
+        if not motion and not self.fades and self.textures.keys() >= self.visible.keys():
+            self.frame.extend((k,r,1.) for k,r in self.visible.items())
+            return
+
+        # Reproject only matching, resident imagery.
+        grid = {}
+        for key in self.textures:
+            if key[:-3]!=self.prefix:
+                continue
+            z,x,y = key[-3:]
+            if abs(z-view.zoom)>8:
+                continue
+            rect = view.tile_rect(z,x,y)
+            if not rect.overlaps(view.rect):
+                continue
+            grid[z,x,y] = key,rect
+
+        # Blend by displayed scale, independent of the direction or destination
+        # of a wheel burst. Each child covers part of exactly one ancestor.
+        # Where no ancestor is available, the child is the only coverage.
+        lowest = min((z for z,_,_ in grid),default=0)
+        backing = {}
+        for z,x,y in sorted(grid):
+            key,rect = grid[z,x,y]
+            opacity = self.fades.get(key,1.)
+            if z>view.zoom:
+                for parent in range(z-1,lowest-1,-1):
+                    d = z-parent
+                    ancestor = grid.get((parent,x>>d,y>>d))
+                    if ancestor:
+                        # For a gap of several levels switch at the midpoint,
+                        # with no lingering translucent labels at integer zoom.
+                        opacity *= min(1.,max(0.,view.zoom-(parent+z)//2))
+                        if ancestor[0] in self.fades and opacity<1:
+                            # Zooming out: keep the finer image *behind* an
+                            # incoming parent too. Reversing mid-fade must
+                            # never expose the backdrop between the two.
+                            backing.setdefault(ancestor[0],[]).append((key,rect,self.fades.get(key,1.)))
+                        break
+            # Keep even a zero-opacity new tile as a slot for its backing.
+            if opacity or key in self.fades:
+                self.frame.append((key,rect,opacity))
+        if backing:
+            layers = self.frame
+            self.frame = []
+            for item in layers:
+                self.frame.extend(backing.get(item[0],()))
+                self.frame.append(item)
+
     def draw(self, painter):
-        for key, rect in self.visible.items():
+        for key,rect,opacity in self.frame:
             ref = self.textures.get(key)
-            if ref:
-                painter.image(ref,rect,fit='stretch')
+            if ref and opacity:
+                painter.image(ref,rect,fit='stretch',opacity=opacity)
 
     def close(self):
         self.cache.close()
-        for ref in self.textures.values():
-            ref.release()
-        self.textures.clear()
+        self.release_all()
         self.ready.clear()

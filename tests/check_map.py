@@ -60,9 +60,15 @@ def timed(self,budget):
 surface.Map.tick = timed
 
 
-def tile():
+def png(width,height,rows):
     def chunk(name, data):
         return struct.pack('>I',len(data))+name+data+struct.pack('>I',zlib.crc32(name+data)&0xffffffff)
+    data = b''.join(b'\0'+row for row in rows)
+    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,2,0,0,0))+
+            chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b''))
+
+
+def tile():
     def color(x,y):
         if 160<x<206 and abs(y-78)<28:
             return (180,213,167)
@@ -71,9 +77,7 @@ def tile():
         if x%64<6 or y%64<5:
             return (255,252,238)
         return (231,228,219)
-    data = b''.join(b'\0'+b''.join(bytes(color(x,y)) for x in range(256)) for y in range(256))
-    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',256,256,8,2,0,0,0))+
-            chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b''))
+    return png(256,256,(b''.join(bytes(color(x,y)) for x in range(256)) for y in range(256)))
 
 
 def setup_local():
@@ -108,7 +112,8 @@ def settle(s):
         assert not s.closed,(s.error,report)
         if m.tiles.failed and args.local:
             raise AssertionError(str(m.tiles.failed))
-        if not m.queue and not m.tiles.ready and not m.preparing and (not args.local or m.tiles.textures):
+        if (not m.queue and not m.tiles.ready and not m.preparing and not m.animating
+                and (not args.local or m.tiles.textures.keys()>=m.tiles.visible.keys())):
             yield
             yield
             return
@@ -124,26 +129,78 @@ def screenshot(name):
         if bpy.context.region != region or captured:
             return
         x,y,w,h = gpu.state.viewport_get()
-        buffer = gpu.state.active_framebuffer_get().read_color(x,y,w,h,4,0,'FLOAT')
-        captured.append((w,h,np.array(buffer,dtype=np.float32).reshape(-1)))
+        buffer = gpu.state.active_framebuffer_get().read_color(x,y,w,h,4,0,'UBYTE')
+        # Read tightly packed display bytes, independent of Blender version.
+        buffer.dimensions = w*h*4
+        captured.append(np.frombuffer(buffer,dtype=np.uint8).reshape(h,w,4).copy())
     handler = bpy.types.SpaceView3D.draw_handler_add(capture,(),'WINDOW','POST_PIXEL')
     try:
         area.tag_redraw()
         bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
     finally:
         bpy.types.SpaceView3D.draw_handler_remove(handler,'WINDOW')
-    w,h,pixels = captured[0]
-    assert np.ptp(pixels[::4])>.1, 'Blank Blender viewport: '+name
-    path = folder/(name+'.png')
-    # POST_PIXEL has already encoded the viewport in display space.
-    image = bpy.data.images.new('Map test capture',w,h)
-    try:
-        image.pixels.foreach_set(pixels)
-        image.file_format = 'PNG'
-        image.filepath_raw = str(path)
-        image.save()
-    finally:
-        bpy.data.images.remove(image)
+    pixels = captured[0]
+    h,w,_ = pixels.shape
+    assert np.ptp(pixels[:,:,0])>25, 'Blank Blender viewport: '+name
+    (folder/(name+'.png')).write_bytes(png(w,h,(row[:,:3].tobytes() for row in pixels[::-1])))
+
+
+def motion_checks(s):
+    """Exercise the actual session timer and hold local tiles back during zoom."""
+    m = s.surface
+    r = m.view.rect
+    x,y = r.x+r.width*.56,r.y+r.height*.46
+    old = m.view.zoom
+    location = m.view.point(x,y)
+    original = m.draft.bounds
+    animate,prepare = m.animate,m.tiles.prepare
+    samples,alphas,drift = [],[],[]
+    def observe(seconds):
+        then = time.perf_counter()
+        animate(seconds)
+        if old<m.display.zoom<old+1:
+            samples.append((m.display.zoom,1000*(time.perf_counter()-then)))
+            u,v = m.display.screen(location)
+            drift.append(max(abs(u-x),abs(v-y)))
+        alphas.extend(a for _,_,a in m.tiles.frame if 0<a<1)
+    m.animate = observe
+    m.tiles.prepare = lambda *_:False
+    sent = m.queue.submissions
+    dispatch(s,'WHEELUPMOUSE','PRESS',x,y)
+    check('zoom starts on displayed grid',m.display.zoom==old and m.view.zoom==old+1)
+    for _ in range(8):
+        yield
+        if not m.motion:
+            break
+    check('anchored zoom frames',not m.motion and len(samples)>=2 and max(drift)<1e-5)
+    report.update(zoom_frames=len(samples),zoom_frame_max_ms=max(t for _,t in samples),
+                  anchor_drift_px=max(drift))
+    check('old tiles cover delayed zoom',m.queue.submissions==sent and all(
+        any(k[-3]==old and a==1 and rect.contains(u,v) for k,rect,a in m.tiles.frame)
+        for u in (r.x+1,x,r.x+r.width-1) for v in (r.y+1,y,r.y+r.height-1)))
+    screenshot('waiting')
+    m.tiles.prepare = prepare
+    s.next_poll = 0.
+    yield from settle(s)
+    check('zoom tiles faded in',alphas and all(k[-3]==old+1 and a==1 for k,_,a in m.tiles.frame))
+    screenshot('loaded')
+    sent = m.queue.submissions
+    alphas.clear()
+    dispatch(s,'MIDDLEMOUSE','PRESS',x,y)
+    for i in range(1,9):
+        dispatch(s,'MOUSEMOVE','NOTHING',x+i*36,y)
+        yield
+    check('pan loads before release',m.drag and m.queue.submissions>sent)
+    yield from settle(s)
+    check('pan fades visible tiles',alphas and m.tiles.textures.keys()>=m.tiles.visible.keys())
+    dispatch(s,'MIDDLEMOUSE','RELEASE',x+288,y)
+    report['pan_requests'] = m.queue.submissions-sent
+    dispatch(s,'WHEELDOWNMOUSE','PRESS',x,y)
+    check('zoom out keeps imagery',any(k[-3]==old+1 and a==1 for k,_,a in m.tiles.frame))
+    yield from settle(s)
+    check('motion leaves draft and returns idle',m.draft.bounds==original and not m.animating
+          and not m.queue.transport)
+    m.animate = animate
 
 
 def layouts():
@@ -246,6 +303,13 @@ def layouts():
           and not any(w.contains(x,y) for w in m.root.leaves())
           for x,y in m.draft.geometry(m.view)[1].values()))
     screenshot('fit')
+    if args.local:
+        bpy.context.preferences.view.ui_scale = .9
+        yield
+        yield
+        m.fit_draft()
+        yield from settle(s)
+        yield from motion_checks(s)
     bpy.ops.wm.save_as_mainfile(filepath=str(folder/'open.blend'),copy=True)
     check('unchanged scene after save',state()==before)
     report.update(submissions=m.queue.submissions,peak=m.queue.peak,tiles=len(m.tiles.textures))

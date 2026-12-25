@@ -1,4 +1,5 @@
 """Search composition. This component shares the surface router and task queue."""
+from copy import copy
 import bpy
 from ..geocoding import Search
 from ..viewport.ui import Button, Container, Rect
@@ -69,6 +70,7 @@ class Bar(Container):
             self.service.select(self.rows[index])
 
     def center(self, result):
+        start = copy(self.host.display)
         view = self.host.view
         if result.bounds:
             view.fit(result.bounds)
@@ -76,7 +78,7 @@ class Bar(Container):
             view.center = project(result.point)
             view.zoom = min(view.maximum,max(view.minimum,15))
         self.host.router.focus = None
-        self.host.plan()
+        self.host.move_from(start)
         self.host.session.invalidate()
 
     def open_credit(self):

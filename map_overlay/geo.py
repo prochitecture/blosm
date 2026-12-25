@@ -1,4 +1,5 @@
 """WGS84 degrees, normalized Web Mercator and bottom-left logical UI pixels."""
+from copy import copy
 from dataclasses import dataclass
 from math import asinh, atan, ceil, degrees, floor, isfinite, log2, pi, radians, sinh, tan
 
@@ -61,7 +62,8 @@ class View:
 
     @property
     def span(self):
-        return self.size*(1<<self.zoom)
+        # A display frame can have fractional zoom. Request grids stay integral.
+        return self.size*2.**self.zoom
 
     def offset(self, x, y):
         r = self.rect
@@ -81,10 +83,21 @@ class View:
         self.center = unit(self.center[0]-dx/self.span), unit(self.center[1]+dy/self.span)
 
     def wheel(self, x, y, steps):
+        self.zoom_at(x,y,self.zoom+steps)
+
+    def zoom_at(self, x, y, level):
         dx,dy = self.offset(x,y)
-        self.zoom = min(self.maximum,max(self.minimum,self.zoom+steps))
+        self.zoom = min(self.maximum,max(self.minimum,level))
         a,b = self.offset(x,y)
         self.center = unit(self.center[0]+dx-a), unit(self.center[1]+dy-b)
+
+    def tile_rect(self, z, x, y):
+        """Project one resident XYZ cell at the current display scale."""
+        n = 1<<z
+        s = self.span/n
+        r = self.rect
+        return Rect(r.x+r.width*.5+(x-self.center[0]*n)*s,
+                    r.y+r.height*.5+(self.center[1]*n-y-1)*s,s,s)
 
     def fit(self, bounds, *, top=85, bottom=85):
         if bounds.error():
@@ -109,3 +122,35 @@ class View:
         cells = [(x,y) for x in visible(cx,r.width) for y in visible(cy,r.height)]
         cells.sort(key=lambda t:(t[0]+.5-cx)**2+(t[1]+.5-cy)**2)
         return {(self.zoom,x,y):Rect(ox+x*s,oy-(y+1)*s,s,s) for x,y in cells[:limit]}
+
+
+class Zoom:
+    """Interpolate a display view without producing intermediate request grids."""
+    duration = .21
+
+    def __init__(self, start, target):
+        self.start = copy(start)
+        self.display = copy(start)
+        self.target = target
+        self.elapsed = 0.
+
+    def advance(self, seconds):
+        self.elapsed += seconds
+        t = min(1., self.elapsed/self.duration)
+        weight = 1-(1-t)**3
+        a,b = self.start,self.target
+        if t==1:
+            self.display = copy(b)
+            return True
+        delta = b.zoom-a.zoom
+        self.display.zoom = a.zoom+delta*weight
+        # Center tracks inverse scale, so the location under the wheel stays
+        # fixed throughout the move, even when retargeted mid-animation.
+        k = (1-2**(-delta*weight))/(1-2**(-delta)) if abs(delta)>1e-8 else weight
+        self.display.center = tuple(x+(y-x)*k for x,y in zip(a.center,b.center))
+        return False
+
+    def pan(self, dx, dy):
+        # Translate the zoom anchor by the same screen distance at every scale.
+        for view in (self.start,self.target,self.display):
+            view.pan(dx,dy)

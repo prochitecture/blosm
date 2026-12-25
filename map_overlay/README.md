@@ -38,6 +38,25 @@ radius 6,371,008.8 m. Width follows the middle parallel, height the meridian,
 and area equals R² Δlongitude (sin north − sin south), with angles in radians.
 The scale approximates the center latitude.
 
+## Zoom and tile loading
+
+The wheel, + and − ease into the next level over about 210 ms. A second
+wheel step starts from the frame on screen, even on a reversal. The selection,
+scale and mouse coordinates follow that same projection. Local **Fit** and
+search changes can animate too. Distant destinations open directly.
+
+The map uses the shared viewport animation timer. It requests only the final
+integer zoom grid after a wheel burst. During a drag it checks newly visible
+cells and admits new network batches at most once per 100 ms. Releasing the
+button removes that throttle. Compatible tiles already in GPU memory can
+cover missing detail at other levels while new tiles fade in over about
+180 ms. No extra requests are made for these temporary backgrounds. Areas
+with no usable coverage show the neutral background until data arrives.
+
+The design draws on [Leaflet's grid layer](https://github.com/Leaflet/Leaflet/blob/v1.9.4/src/layer/tile/GridLayer.js)
+and [pointer zoom](https://github.com/Leaflet/Leaflet/blob/v1.9.4/src/map/Map.js).
+Blosm handles the projection and blending in its native viewport.
+
 ## Network and privacy
 
 **Development endpoint.** This checkout uses the public
