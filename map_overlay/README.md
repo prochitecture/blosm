@@ -16,6 +16,9 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   Drag with the middle button, or press **Pan** for left-button panning. Choose
   **Draw** to resume editing. Drag outside the rectangle to redraw, inside to
   move, or on an edge or corner handle to resize.
+- The measurements and coordinates stay in a fixed footer below the map.
+  Gestures starting on the readout leave the map and selection unchanged.
+  In very small views the readout is hidden to preserve drawing space.
 - **Fit** brings the draft back into view. **Use view** draws an inset rectangle
   in the current view. An invalid starting extent opens a fallback view at
   40° N, 0° E, zoom 2. Draw a valid rectangle before applying.

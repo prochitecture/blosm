@@ -10,18 +10,35 @@ from fixture.map_overlay.geo import LIMIT, GeoPoint, GeoBounds, View
 from fixture.map_overlay.sources import Standard
 from fixture.map_overlay.tiles import Tiles
 from fixture.map_overlay.cache import expiry, validators
-from fixture.map_overlay.area import Draft, dimensions
+from fixture.map_overlay.area import Draft, dimensions, footer
 
 
 class Area(unittest.TestCase):
-    def test_measurements_clear_resize_handles(self):
-        v = View(Rect(15,10,546,285))
-        a,b = v.point(190,60),v.point(375,245)
-        d = Draft(GeoBounds(a.lon,a.lat,b.lon,b.lat))
-        box = d.details(v,57,205)
-        self.assertAlmostEqual(box.y,69)
-        self.assertFalse(any(box.contains(x,y) for x,y in d.geometry(v)[1].values()))
-        self.assertIsNone(d.details(v,57,110))
+    def test_measurements_outside_canvas(self):
+        for width in (374,450,546,640,720,1056):
+            for cw in (90,196,209):
+                r = Rect(15,10,width,285)
+                f = footer(r,cw)
+                self.assertEqual(f.canvas.y+f.canvas.height,295)
+                self.assertEqual(f.canvas.y,f.bar.y+f.bar.height)
+                boxes = [f.details,f.apply,f.credit]+([f.scale] if f.scale else [])
+                for i,b in enumerate(boxes):
+                    self.assertFalse(f.canvas.overlaps(b))
+                    self.assertTrue(f.bar.contains(b.x,b.y))
+                    self.assertLessEqual(b.x+b.width,r.x+r.width)
+                    self.assertFalse(any(b.overlaps(c) for c in boxes[:i]),f)
+        self.assertIsNone(footer(Rect(0,0,350,400),196))
+        self.assertIsNone(footer(Rect(0,0,600,250),196))
+
+    def test_fit_with_footer(self):
+        r = footer(Rect(15,10,546,285),196).canvas
+        v = View(r)
+        d = Draft(GeoBounds(-74.04344,40.73054,-73.95211,40.76210))
+        v.fit(d.bounds,top=92,bottom=18)
+        rect,_ = d.geometry(v)
+        self.assertGreaterEqual(rect.y,r.y+18)
+        self.assertLessEqual(rect.y+rect.height,r.y+r.height-92)
+        self.assertGreater(rect.height,50)
 
     def test_invalid(self):
         for b in (GeoBounds(170,0,-170,10),GeoBounds(-5,9,10,9),GeoBounds(2,0,2,1),

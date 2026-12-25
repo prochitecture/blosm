@@ -1,5 +1,5 @@
 """Private draft and measurements. No dependency on a scene or importer."""
-from dataclasses import astuple
+from dataclasses import astuple, dataclass
 from math import cos, radians, sin, isnan
 from struct import pack, unpack
 
@@ -36,6 +36,45 @@ def dimensions(b):
     return f'≈ {distance(width)} × {distance(height)}  ·  {size}'
 
 
+@dataclass(frozen=True)
+class Footer:
+    canvas: Rect
+    bar: Rect
+    details: Rect
+    credit: Rect
+    apply: Rect
+    scale: Rect | None
+
+
+def footer(r, credit_width):
+    """Reserve a stable strip outside the projection, even for an invalid draft."""
+    x,y,w,h = r.x,r.y,r.width,r.height
+    credit_width = max(112,credit_width)
+    if w < max(374,credit_width+165) or h < 280:
+        return None
+    right = x+w-10
+    scale = None
+    if w >= credit_width+354+124+40:
+        height = 60
+        details = Rect(x+10,y+5,354,50)
+        apply = Rect(right-124,y+14,124,32)
+        credit = Rect(apply.x-10-credit_width,y+29,credit_width,27)
+        scale = Rect(credit.x+(credit.width-112)/2,y+2,112,27)
+    elif w >= max(124,credit_width)+330:
+        height = 72
+        credit = Rect(right-credit_width,y+40,credit_width,27)
+        apply = Rect(right-124,y+5,124,32)
+        details = Rect(x+10,y+11,min(354,min(credit.x,apply.x)-x-20),50)
+    else:
+        height = 90
+        details = Rect(x+10,y+39,w-20,50)
+        credit = Rect(x+10,y+7,credit_width,27)
+        apply = Rect(right-124,y+5,124,32)
+        if apply.x >= credit.x+credit.width+124:
+            scale = Rect(credit.x+credit.width+6,credit.y,112,27)
+    return Footer(Rect(x,y+height,w,h-height),Rect(x,y,w,height),details,credit,apply,scale)
+
+
 class Draft:
     def __init__(self, original):
         self.original = self.bounds = original
@@ -54,19 +93,6 @@ class Draft:
         handles = {end+side:(i,j) for side,i in (('w',x),('',(x+u)/2),('e',u))
                    for end,j in (('s',y),('',(y+v)/2),('n',v)) if side or end}
         return Rect(x,y,u-x,v-y),handles
-
-    def details(self, view, bottom, top):
-        """Find the lowest free band for measurements, clear of the grab handles."""
-        r = view.rect
-        if r.width < 374 or r.height < 280 or self.error():
-            return None
-        x,width,height = r.x+10,354,50
-        _,handles = self.geometry(view)
-        for y in sorted({j for i,j in handles.values() if x-9 < i < x+width+9}):
-            if bottom-9 < y < bottom+height+9:
-                bottom = y+9
-        if bottom+height <= top:
-            return Rect(x,bottom,width,height)
 
     def begin(self, view, x, y):
         self.before = self.bounds

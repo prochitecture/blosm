@@ -115,6 +115,37 @@ def settle(s):
     raise AssertionError('Did not settle')
 
 
+def screenshot(name):
+    # Hidden Windows desktops can have a blank front buffer. Capture the
+    # actual viewport immediately after the map's POST_PIXEL draw handler.
+    import numpy as np
+    captured = []
+    def capture():
+        if bpy.context.region != region or captured:
+            return
+        x,y,w,h = gpu.state.viewport_get()
+        buffer = gpu.state.active_framebuffer_get().read_color(x,y,w,h,4,0,'FLOAT')
+        captured.append((w,h,np.array(buffer,dtype=np.float32).reshape(-1)))
+    handler = bpy.types.SpaceView3D.draw_handler_add(capture,(),'WINDOW','POST_PIXEL')
+    try:
+        area.tag_redraw()
+        bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
+    finally:
+        bpy.types.SpaceView3D.draw_handler_remove(handler,'WINDOW')
+    w,h,pixels = captured[0]
+    assert np.ptp(pixels[::4])>.1, 'Blank Blender viewport: '+name
+    path = folder/(name+'.png')
+    # POST_PIXEL has already encoded the viewport in display space.
+    image = bpy.data.images.new('Map test capture',w,h)
+    try:
+        image.pixels.foreach_set(pixels)
+        image.file_format = 'PNG'
+        image.filepath_raw = str(path)
+        image.save()
+    finally:
+        bpy.data.images.remove(image)
+
+
 def layouts():
     before = state()
     initial_images = set(bpy.data.images.keys())
@@ -148,9 +179,28 @@ def layouts():
         yield from settle(s)
         panel = m.news
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
-        check('measurements clear of handles '+name, m.details and not any(
-            m.details.contains(x,y) for x,y in m.draft.geometry(m.view)[1].values()))
-        bpy.ops.screen.screenshot(filepath=str(folder/(name+'.png')))
+        bar = m.footer
+        check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
+        d = bar.details
+        original = m.draft.bounds,m.view.center,m.view.zoom
+        dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)
+        dispatch(s,'LEFTMOUSE','PRESS',d.x+10,d.y+10)
+        dispatch(s,'MOUSEMOVE','NOTHING',d.x+80,d.y+90)
+        dispatch(s,'LEFTMOUSE','RELEASE',d.x+80,d.y+90)
+        check('footer ignores gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
+        screenshot(name)
+        r = m.view.rect
+        dispatch(s,'LEFTMOUSE','PRESS',r.x+42,r.y+95)
+        dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y+5)
+        check('stable while dragging '+name,m.footer==bar and m.draft.bounds!=original[0]
+              and m.draft.geometry(m.view)[0].y>=r.y+4.99)
+        if name=='wide':
+            s.invalidate()
+            yield
+            screenshot('drag')
+        m.escape()
+        s.invalidate()
+        check('cancel restores draft '+name,m.draft.bounds==original[0])
         if panel.visible:
             check('visible art '+name,any(panel.images.values()))
             r = panel.rect
@@ -160,7 +210,7 @@ def layouts():
     check('layouts',len(set(row[1] for row in report['layouts']))==3)
     panel.toggle()
     yield
-    check('temporary list',panel.popup)
+    check('temporary list',panel.popup and not panel.rect.overlaps(m.footer.bar))
     links = []
     original = panel.activate
     panel.activate = links.append
@@ -190,6 +240,12 @@ def layouts():
     yield from settle(s)
     report.update(wheel_max_ms=max(inputs),wheel_count=len(inputs))
     check('no intermediate requests',m.queue.submissions==sent)
+    m.fit_draft()
+    yield from settle(s)
+    check('fit clears controls after resize',all(m.view.rect.contains(x,y)
+          and not any(w.contains(x,y) for w in m.root.leaves())
+          for x,y in m.draft.geometry(m.view)[1].values()))
+    screenshot('fit')
     bpy.ops.wm.save_as_mainfile(filepath=str(folder/'open.blend'),copy=True)
     check('unchanged scene after save',state()==before)
     report.update(submissions=m.queue.submissions,peak=m.queue.peak,tiles=len(m.tiles.textures))

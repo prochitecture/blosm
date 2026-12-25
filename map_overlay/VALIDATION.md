@@ -9,7 +9,7 @@ Run names below refer to local evidence under
 ## Results by stage
 
 The original theme and panorama checks passed before changes
-(`baseline_theme`, `baseline_panorama`). The final standalone run passed
+(`baseline_theme`, `baseline_panorama`). The initial implementation passed
 197 tests (`complete.log`).
 
 | Stage | Checks and observations |
@@ -30,13 +30,29 @@ only. Automated map and search checks used synthetic tiles and recorded or
 synthetic responses. No load or automated navigation reached the public OSM
 or Nominatim services.
 
+## Fixed measurement footer
+
+The follow-up suite passed 198 standalone tests (`footer_verified.log`).
+Blender 4.5.9 and 5.2.5 passed 34 checks each (`footer45_final` and
+`footer52_final`). Across all four layouts, pointer gestures on the readout
+left the bounds and zoom untouched. Dragging into the footer stopped the
+drawn edge above it. Esc restored the previous bounds. The popup stayed
+clear of the footer. The hidden test window occasionally returned a blank
+desktop capture. These checks read the drawn viewport directly and reject
+blank captures.
+
+See `drag.png` for a drag at the lower edge. Large changes in UI scale
+preserve the center and zoom, which can put part of the selection beyond
+the canvas. See `fit.png` for the same high-DPI view after **Fit** brings
+the handles back into the available space.
+
 ## Layout and performance
 
 Tests ran in a 1450 × 900 Blender window on Windows with Intel UHD Graphics
 and OpenGL. The layout test changes Blender's UI scale to exercise a column,
 a horizontal story, a compact badge and a high-DPI view. See `wide.png`,
-`tall.png`, `compact.png` and `hidpi.png` in each layout run. The measurement
-panel now moves clear of the resize handles in all four cases.
+`tall.png`, `compact.png` and `hidpi.png` in each layout run. The timing table
+below predates the fixed measurement footer.
 
 The times below measure wall time inside the map preparation callback and
 the direct zoom handler. Memory is the Windows peak working set of the

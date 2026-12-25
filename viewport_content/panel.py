@@ -64,7 +64,7 @@ class News(Scroll):
             self.collapsed = not self.collapsed
         self.host.layout(self.host.session.frame)
 
-    def layout(self,r):
+    def layout(self,r,footer_height=0):
         self.style,size = placement(r,self.host.font)
         self.visible = False
         self.button.visible = False
@@ -86,7 +86,8 @@ class News(Scroll):
         if self.popup:
             canvas = r
             w = min(r.width-28,338)
-            self.rect = Rect(r.x+r.width-w-12,r.y+60,w,r.height-117)
+            bottom = max(60,footer_height+4)
+            self.rect = Rect(r.x+r.width-w-12,r.y+bottom,w,r.height-bottom-57)
             self.visible = True
         self.horizontal = self.style=='strip' and not self.popup
         if self.popup or not self.visible or self.horizontal:

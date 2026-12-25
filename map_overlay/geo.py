@@ -86,15 +86,16 @@ class View:
         a,b = self.offset(x,y)
         self.center = unit(self.center[0]+dx-a), unit(self.center[1]+dy-b)
 
-    def fit(self, bounds):
+    def fit(self, bounds, *, top=85, bottom=85):
         if bounds.error():
             raise ValueError(bounds.error())
         x,y = project(GeoPoint(bounds.north,bounds.west))
         a,b = project(GeoPoint(bounds.south,bounds.east))
-        self.center = (x+a)*.5, (y+b)*.5
         scale = min(max(1,self.rect.width-112)/max(1e-14,a-x),
-                    max(1,self.rect.height-170)/max(1e-14,b-y))
+                    max(1,self.rect.height-top-bottom)/max(1e-14,b-y))
         self.zoom = min(self.maximum,max(self.minimum, floor(log2(scale/self.size))))
+        # Tile Y grows south. A taller toolbar shifts the fitted area down.
+        self.center = (x+a)*.5, unit((y+b)*.5-(top-bottom)*.5/self.span)
 
     def cells(self, limit=192):
         r,n,s = self.rect,1<<self.zoom,self.size

@@ -10,7 +10,7 @@ from ..viewport.raster import Raster
 from ..viewport.session import Surface
 from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
-from .area import Draft, RADIUS, dimensions, distance, read, stored, unchanged
+from .area import Draft, RADIUS, dimensions, distance, footer, read, stored, unchanged
 from .geo import View, project, inverse
 from .runtime import preferences, storage, target
 from .sources import maps, layers, unavailable
@@ -121,8 +121,14 @@ class Map(Surface):
 
     def fit_draft(self):
         if not self.draft.error():
-            self.view.fit(self.draft.bounds)
+            self.fit_bounds()
             self.plan()
+
+    def fit_bounds(self):
+        if self.footer:
+            self.view.fit(self.draft.bounds,top=92,bottom=18)
+        else:
+            self.view.fit(self.draft.bounds)
 
     def use_view(self):
         self.draft.use_view(self.view)
@@ -157,30 +163,41 @@ class Map(Surface):
     def layout(self, frame):
         self.font = bpy.context.preferences.ui_styles[0].widget.points+1
         self.root.rect = frame.available
-        r = self.news.layout(frame.available)
         self.source = maps.entries.get(self.source.id) or maps.default
         if self.layer and (self.layer not in layers.entries or self.layer not in self.source.layers):
             self.status,self.layer = 'Layer unavailable on this map',''
         self.services = self.identity()
+        self.credit.label = self.source.attribution[0]
+        cw = self.measure(self.credit.label)+22
+        # A floating news list uses the full width above the area controls.
+        self.footer = footer(frame.available,cw) if self.draft else None
+        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0)
+        if self.draft and r != frame.available:
+            self.footer = footer(r,cw)
+        canvas = self.footer.canvas if self.footer else r
         if self.view is None:
-            self.view = View(r)
+            self.view = View(canvas)
             self.view.configure(self.source)
             if self.center and self.center.valid():
                 self.view.center = project(self.center)
                 self.view.zoom = 15
             elif self.draft and not self.draft.error():
-                self.view.fit(self.draft.bounds)
-        self.view.rect = r
+                self.fit_bounds()
+        self.view.rect = canvas
         self.view.configure(self.source)
         x,y,w,h = r.x,r.y,r.width,r.height
         right,top = x+w-10,y+h-10
-        self.credit.label = self.source.attribution[0]
-        cw = self.measure(self.credit.label)+22
         self.blocked = w < cw+20 or h < 180
         self.exit.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
-        self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
+        if self.footer:
+            self.credit.rect = self.footer.credit
+            self.apply.rect = self.footer.apply
+            self.scale_box = self.footer.scale
+        else:
+            self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
+            self.apply.rect = Rect(right-124,y+(10 if w>cw+165 else 43),124,32)
+            self.scale_box = Rect(x+16+cw,y+10,112,27) if w>cw+320 else None
         self.credit.visible = not self.blocked
-        self.apply.rect = Rect(right-124,y+(10 if w>cw+165 else 43),124,32)
         self.mode.rect = Rect(x+10,top-71,62,29)
         self.fit.rect = Rect(x+75,top-71,50,29)
         self.use.rect = Rect(x+128,top-71,86,29)
@@ -222,14 +239,9 @@ class Map(Surface):
         self.fit.enabled = self.draft is not None and not self.draft.error()
         failure = next(iter(self.tiles.failed.values()),'')
         retry = (self.point and self.point.retryable) or (failure and not self.warning)
-        self.retry.visible = bool(retry) and not self.blocked and self.view.rect.height>=260
+        self.retry.visible = bool(retry) and not self.blocked and self.root.rect.height>=260
         self.message = self.warning or self.status or self.services[-1] or (
             'Waiting for import…' if self.queue.waiting else failure)
-        if self.draft:
-            top = self.notice.y if self.message or self.view.rect.width<414 else self.mode.rect.y
-            self.details = self.draft.details(self.view,self.apply.rect.y+self.apply.rect.height+5,top-5)
-        else:
-            self.details = None
         if self.message != old:
             self.session.invalidate()
 
@@ -308,6 +320,8 @@ class Map(Surface):
                         self.view.pan(*delta)
                         self.plan(.12)
                     else:
+                        if self.footer:
+                            y = max(y,self.view.rect.y+8)
                         self.draft.drag(self.view.point(x,y))
                         self.refresh()
                 if key!='MOUSEMOVE':
@@ -332,7 +346,7 @@ class Map(Surface):
                                    or self.search.hint and self.search.info.contains(x,y))
                                    and ('MOUSE' in key or key.startswith('TRACKPAD'))):
             return HANDLED
-        if self.blocked:
+        if self.blocked or not self.view.rect.contains(x,y):
             return HANDLED if 'MOUSE' in key else PASS_THROUGH
         if key in ('WHEELUPMOUSE','WHEELDOWNMOUSE'):
             self.zoom(1 if key=='WHEELUPMOUSE' else -1,(x,y))
@@ -356,20 +370,23 @@ class Map(Surface):
                 self.tiles.draw(painter)
                 if self.draft:
                     self.draft.draw(painter,self.view)
-                d = self.details
-                if d:
-                    b = self.draft.bounds
-                    painter.panel(d)
-                    painter.label(Rect(d.x,d.y+24,d.width,24),dimensions(b))
-                    coords = f'{b.south:.5f}, {b.west:.5f}   →   {b.north:.5f}, {b.east:.5f}'
-                    painter.label(Rect(d.x,d.y+2,d.width,22),coords,small=True)
-                if r.width > self.credit.rect.width+320:
-                    self.draw_scale(painter)
-                if self.message and r.height>235:
+                if self.message and (self.footer or r.height>235):
                     n = self.notice
                     painter.panel(n)
                     painter.label(Rect(n.x,n.y,n.width-(70 if self.retry.visible else 0),n.height),
                                   self.message,center=False,small=True)
+            if self.footer:
+                painter.rect(self.footer.bar,(*painter.theme.panel.background[:3],1))
+                d = self.footer.details
+                if not self.draft.error():
+                    b = self.draft.bounds
+                    painter.label(Rect(d.x,d.y+24,d.width,24),dimensions(b))
+                    coords = f'{b.south:.5f}, {b.west:.5f}   →   {b.north:.5f}, {b.east:.5f}'
+                    painter.label(Rect(d.x,d.y+2,d.width,22),coords,small=True)
+                else:
+                    painter.label(d,'Draw an area on the map')
+            if self.scale_box:
+                self.draw_scale(painter)
         self.root.draw(painter,self.router)
         if self.news.button.visible and (self.router.hover is self.news.button or
                 self.router.keyboard_focus and self.router.focus is self.news.button):
@@ -377,15 +394,14 @@ class Map(Surface):
             painter.tooltip(Rect(b.x-191,b.y-32,223,28),self.news.hint)
 
     def draw_scale(self,painter):
-        r = self.credit.rect
+        box = self.scale_box
         lat = inverse(*self.view.center).lat
         m = tau*RADIUS*cos(radians(lat))/self.view.span
         base = 10**floor(log10(max(1e-8,100*m)))
         step = max(k*base for k in (1,2,5) if k*base<=100*m)
-        box = Rect(r.x+r.width+6,r.y,112,27)
         painter.panel(box)
         painter.label(box,distance(step),small=True)
-        painter.rect(Rect(box.x+6,r.y+3,step/m,2),painter.theme.panel.text)
+        painter.rect(Rect(box.x+6,box.y+3,step/m,2),painter.theme.panel.text)
 
     def detach(self, reason):
         if self.point and hasattr(self.point,'queue'):
