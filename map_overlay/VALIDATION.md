@@ -88,6 +88,43 @@ in `color_before52`. With the shader correction, all five colors matched
 exactly on Blender 4.5.9 and 5.2.5 using OpenGL. Both `color_fixed45` and
 `color_fixed52` passed all 43 map checks.
 
+## Navigation latency
+
+Run [check_map.py](../tests/check_map.py) with `--local --latency` in a fresh
+artifact directory. After the initial view settles, the test pans three times
+by 256 logical pixels and zooms in twice. It then reopens the map and repeats
+the route from disk. The loopback server supplies a synthetic PNG. The test
+records the first draw with positive opacity for a new tile (`first_ms`) and
+the first draw with every new tile fully opaque (`full_ms`). Both start at
+input dispatch. These timings exclude the initial map load and monitor scanout.
+
+The baseline at `28fdf18b` started a new helper after each settled gesture.
+During the three pans, completing its local handshake took 1.53–1.74 s on
+Blender 5.2.5. The updated map reuses the process between gestures, starts
+loading during zoom and can upload the first reply in the same update.
+The [download tests](../tests/test_map_downloads.py) exercise admission
+between batches, idle expiry and switching offline. The [motion tests](../tests/test_map_motion.py)
+cover stale replies on retargeting and center-first uploads.
+
+Median times in milliseconds for previously uncached tiles on Windows
+with Intel UHD Graphics and OpenGL, using `nav_base45`, `nav_final45`,
+`nav_base52` and `nav_final52`.
+
+| Blender | Gesture | First before | First after | Full before | Full after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4.5.9 | Pan | 1,042 | 487 | 1,271 | 704 |
+| 4.5.9 | Zoom | 1,457 | 340 | 2,624 | 859 |
+| 5.2.5 | Pan | 1,873 | 78 | 2,095 | 288 |
+| 5.2.5 | Zoom | 2,416 | 196 | 3,058 | 601 |
+
+Each route used 29 tile requests and the disk replay used zero. These small
+samples isolate local delays. Real requests add network and server latency.
+In the final 4.5 run, pan uploads finished in 59–68 ms, but the first draw
+took 334–606 ms. Draw timing varied between runs even with cached data.
+The standalone suite passed 210 tests (`nav_full.log`). Both
+`nav_final_layout45` and `nav_final_layout52` passed 43 checks, including
+zoom reversal, dragging, color fidelity and cleanup on file reload.
+
 ## Layout and performance
 
 Tests ran in a 1450 × 900 Blender window on Windows with Intel UHD Graphics

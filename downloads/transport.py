@@ -77,6 +77,7 @@ class DownloadTransport:
         self.disconnected = None
         # Standalone library users can run independent transports. In Blender all
         # existing import/photo constructors participate without adapter changes.
+        self.preempt = preempt
         self.lease = Lease(preempt) if 'bpy' in sys.modules or preempt is not None else None
         try:
             self.listener = socket.socket()
@@ -94,6 +95,13 @@ class DownloadTransport:
             self.close()
             raise
 
+    def park(self):
+        """Release preview admission only after all submitted work has returned."""
+        if self.pending or self.outgoing or self.preempt is None or not self.lease:
+            raise RuntimeError('Only a drained preview transport can park')
+        self.lease.release()
+        self.lease = None
+
     def submit(self, request):
         self._check_online_access()
         if self.process is None:
@@ -110,10 +118,27 @@ class DownloadTransport:
         data = json.dumps(dict(asdict(request), id=identity)).encode('utf-8')
         if len(data) > 65536:
             raise ValueError('Download request is too long')
+        if self.preempt is not None and self.lease is None:
+            self.lease = Lease(self.preempt)
+            self.last_poll = monotonic()
+            self.silent_poll_seconds = 0.
         self.next_id += 1
         self.pending[identity] = request.url
         self.outgoing.extend(struct.pack('!I', len(data)) + data)
+        if self.authenticated and self.preempt is not None:
+            # A ready preview helper can start before the next viewport poll.
+            self._flush()
         return identity
+
+    def _flush(self):
+        if self.outgoing:
+            try:
+                sent = self.connection.send(self.outgoing)
+                del self.outgoing[:sent]
+            except BlockingIOError:
+                pass
+            except ConnectionError:
+                self.disconnected = monotonic()
 
     def poll(self):
         self._check_online_access()
@@ -135,7 +160,11 @@ class DownloadTransport:
             return None
         # Count only time spent polling responsively. Long glTF imports, modal
         # tools or debugger pauses in Blender must not expire valid replies.
-        self.silent_poll_seconds += min(now - self.last_poll, .25)
+        if self.pending:
+            self.silent_poll_seconds += min(now - self.last_poll, .25)
+        else:
+            # The worker sleeps without heartbeats between jobs.
+            self.silent_poll_seconds = 0.
         self.last_poll = now
         if self.connection is None:
             try:
@@ -176,15 +205,9 @@ class DownloadTransport:
                 self.listener = None
         if not self.authenticated:
             return self._idle()
-        if self.outgoing:
-            try:
-                sent = self.connection.send(self.outgoing)
-                del self.outgoing[:sent]
-            except BlockingIOError:
-                pass
-            except ConnectionError:
-                self.disconnected = monotonic()
-                return None
+        self._flush()
+        if self.disconnected is not None:
+            return None
         if len(self.incoming) < 17:
             return self._idle()
         kind, identity, size = struct.unpack('!cQQ', self.incoming[:17])

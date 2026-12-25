@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 from time import monotonic
 
 from .admission import Busy
-from .access import OnlineAccessError
+from .access import OnlineAccessError, require_online_access
 from .transport import DownloadTransport, reap
 
 
@@ -74,11 +74,15 @@ class Work:
 
 class Queue:
     """Identity prefix groups obsolete work. A discarded reply still occupies its slot."""
-    def __init__(self, workers=4, factory=DownloadTransport):
+    def __init__(self, workers=4, factory=DownloadTransport, *, keep_alive=0.):
         self.workers = max(1, min(4, workers))
         self.factory = factory
         self.todo, self.active = {}, {}
         self.transport = None
+        self.keep_alive = keep_alive
+        self.parked = None
+        self.expires = 0.
+        self.drain_until = 0.
         self.waiting = self.closed = False
         self.submissions = self.peak = 0
 
@@ -94,7 +98,7 @@ class Queue:
                               done, priority, start)
         return True
 
-    def retain(self, group, keep=()):
+    def retain(self, group, keep=(), *, grace=0.):
         for key in list(self.todo):
             if key[0] == group and key not in keep:
                 del self.todo[key]
@@ -102,9 +106,21 @@ class Queue:
             if w.key[0] == group and w.key not in keep:
                 w.done = None
         if self.active and not any(w.done for w in self.active.values()):
-            self.release()
+            # A second gesture can obsolete the whole batch just before the
+            # replies arrive. Let those replies free their slots briefly so
+            # we can reuse the process. Never extend the wait on each move.
+            if (grace and keep and self.keep_alive and self.transport.authenticated
+                    and all(w.key[0]==group for w in self.active.values())):
+                if not self.drain_until:
+                    self.drain_until = monotonic()+grace
+            else:
+                self.release()
 
     def release(self):
+        self.drain_until = 0.
+        if self.parked:
+            self.parked.close()
+            self.parked = None
         if self.transport:
             self.transport.close()
         self.transport = None
@@ -127,33 +143,57 @@ class Queue:
         self.todo.clear()
         self.release()
 
-    def step(self, busy=False):
+    def step(self, busy=False, *, until=0.):
         reap()
+        if self.parked:
+            try:
+                require_online_access()
+                if busy or monotonic()>=self.expires or self.parked.process.poll() is not None:
+                    self.release()
+            except OnlineAccessError:
+                self.release()
         self.waiting = busy and bool(self)
         if busy:
             if self.transport:
                 self.preempt()
             return
         try:
-            if self.active:
+            # Collect a burst of already available tile replies within the
+            # caller's time budget. Texture uploads stay on separate turns.
+            while self.active:
                 reply = self.transport.poll()
-                if reply:
-                    identity, response, error = reply
-                    w = self.active.pop(identity)
-                    if w.done:
-                        w.done(response, error)
+                if not reply:
+                    break
+                identity, response, error = reply
+                w = self.active.pop(identity)
+                if w.done:
+                    w.done(response, error)
+                if w.key[0]!='tile' or monotonic()>=until:
+                    break
+            if self.drain_until and self.active and monotonic()>=self.drain_until:
+                self.release()
             while self.todo and len(self.active) < self.workers:
                 eligible = sorted(self.todo.values(), key=lambda w:w.priority)
                 w = next((w for w in eligible if not w.start or w.start(monotonic())), None)
                 if not w:
                     break
-                if not self.transport:
+                if not self.transport and not self.parked:
                     self.transport = self.factory(max_requests=self.workers, max_bytes=2<<20,
                                                   max_buffer_bytes=8<<20, preempt=self.preempt)
-                identity = self.transport.submit(w.request)
+                # submit reacquires admission and can raise Busy. Keep the
+                # original idle deadline until a request actually starts.
+                identity = (self.transport or self.parked).submit(w.request)
+                if self.parked:
+                    self.transport,self.parked = self.parked,None
                 self.active[identity] = self.todo.pop(w.key)
+                self.drain_until = 0.
                 self.submissions += 1
                 self.peak = max(self.peak,len(self.active))
+            if not self.active and self.transport and self.keep_alive:
+                self.drain_until = 0.
+                self.transport.park()
+                self.parked,self.transport = self.transport,None
+                self.expires = monotonic()+self.keep_alive
         except Busy:
             self.waiting = True
         except Exception as error:
@@ -163,5 +203,5 @@ class Queue:
             for w in failed:
                 if w.done:
                     w.done(None,error)
-        if not self.active:
+        if not self.active and self.transport:
             self.release()

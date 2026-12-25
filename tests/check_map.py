@@ -30,7 +30,10 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--artifacts',type=Path,required=True)
 parser.add_argument('--layouts',action='store_true')
 parser.add_argument('--local',action='store_true')
+parser.add_argument('--latency',action='store_true')
 args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+if args.latency and not args.local:
+    parser.error('--latency requires --local')
 folder = args.artifacts
 folder.mkdir(parents=True,exist_ok=True)
 bpy.context.preferences.filepaths.temporary_directory = str(folder)
@@ -231,6 +234,72 @@ def motion_checks(s):
     m.animate = animate
 
 
+def latency():
+    """Time input through the first and last actual draws of new tile data."""
+    data = news.current()
+    data.feed = parse((root/'docs/map_overlay/feed.example.json').read_bytes())
+    report['navigation'] = []
+    for mode in ('cold','disk'):
+        s = api.open_area(bpy.context)
+        m = s.surface
+        yield from settle(s)
+        helper = m.queue.parked
+        r = m.view.rect
+        x,y = r.x+r.width*.5,r.y+r.height*.5
+        draw,complete,step,decode = m.tiles.draw,m.tiles.complete,m.queue.step,m.tiles.decode
+
+        def elapsed():
+            return round((time.perf_counter()-origin)*1000,1)
+
+        def observe_draw(painter):
+            draw(painter)
+            visible = {k:a for k,_,a in m.tiles.frame if k in added and a>0}
+            if visible:
+                sample.setdefault('first_ms',elapsed())
+                if len(visible)==len(added) and min(visible.values())==1:
+                    sample.setdefault('full_ms',elapsed())
+
+        def observe_complete(*args):
+            sample.setdefault('reply_ms',elapsed())
+            complete(*args)
+
+        def observe_decode(*args):
+            decode(*args)
+            sample.setdefault('upload_ms',elapsed())
+
+        def observe_step(*args,**kwargs):
+            step(*args,**kwargs)
+            if m.queue.submissions>sent:
+                sample.setdefault('submit_ms',elapsed())
+                if m.queue.transport and m.queue.transport.authenticated:
+                    sample.setdefault('connected_ms',elapsed())
+
+        m.tiles.draw,m.tiles.complete,m.queue.step = observe_draw,observe_complete,observe_step
+        m.tiles.decode = observe_decode
+        for action in ('pan','pan','pan','zoom','zoom'):
+            sample = dict(mode=mode,action=action)
+            sent = m.queue.submissions
+            before = set(m.tiles.textures)
+            origin = time.perf_counter()
+            if action=='pan':
+                dispatch(s,'MIDDLEMOUSE','PRESS',x-128,y)
+                dispatch(s,'MOUSEMOVE','NOTHING',x+128,y)
+                dispatch(s,'MIDDLEMOUSE','RELEASE',x+128,y)
+            else:
+                dispatch(s,'WHEELUPMOUSE','PRESS',x,y)
+            added = m.tiles.visible.keys()-before
+            sample['tiles'] = len(added)
+            report['navigation'].append(sample)
+            yield from settle(s)
+            sample['requests'] = m.queue.submissions-sent
+            check(mode+' '+action+' visible','full_ms' in sample and
+                  sample['requests']==(len(added) if mode=='cold' else 0))
+        if mode=='cold':
+            check('same helper between gestures',helper and m.queue.parked is helper and not helper.lease)
+        s.request_close()
+        check('closed idle helper',not _live)
+
+
 def layouts():
     before = state()
     initial_images = set(bpy.data.images.keys())
@@ -380,6 +449,9 @@ def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
     yield
+    if args.latency:
+        yield from latency()
+        return
     if args.layouts:
         yield from layouts()
         return

@@ -45,10 +45,12 @@ wheel step starts from the frame on screen, even on a reversal. The selection,
 scale and mouse coordinates follow that same projection. Local **Fit** and
 search changes can animate too. Distant destinations open directly.
 
-The map uses the shared viewport animation timer. It requests only the final
-integer zoom grid after a wheel burst. During a drag it checks newly visible
-cells and admits new network batches at most once per 100 ms. Releasing the
-button removes that throttle. Compatible tiles already in GPU memory can
+The map uses the shared viewport animation timer. It waits about 80 ms for
+rapid wheel steps to settle, then starts loading the visible destination
+grid while the zoom finishes. Each wheel step resets that delay. During a
+drag it checks newly visible cells and admits new network batches at most
+once per 100 ms. Releasing the button removes that throttle.
+Compatible tiles already in GPU memory can
 cover missing detail at other levels while new tiles fade in over about
 180 ms. No extra requests are made for these temporary backgrounds. Areas
 with no usable coverage show the neutral background until data arrives.
@@ -86,6 +88,12 @@ user action. The default queue has four slots and reserves up to 8 MiB of
 responses. Automatic tile requests allow 512 KiB per Standard tile. Retain at
 most 192 tiles and 48 MiB of RGBA8 map textures. Each tick prepares at most one
 tile or one news image. Decoder scratch space and driver allocations are extra.
+
+The map keeps its download process asleep for up to 30 seconds between
+batches. It releases network ownership immediately when the batch finishes
+and reacquires it before the next request. Closing the map also closes the
+process. The first uncached view after opening or a long pause still pays
+the process startup cost. No offscreen tiles are requested to keep it ready.
 
 User data lives under Blender's configuration directory in `blosm/map`.
 The private SQLite tile cache limits the database to 32,768 pages (normally

@@ -203,6 +203,50 @@ class Rendering(unittest.TestCase):
         self.assertTrue(self.tiles.panning)
         self.assertFalse(self.tiles.fades)
 
+    def test_retarget_reuses_fast_replies_but_cancels_stalled_batch(self):
+        self.q.keep_alive = 30
+        self.tiles.prepare(True,1)
+        self.q.step()
+        transport = self.q.transport
+        transport.authenticated = True
+        self.v.zoom = 1
+        self.plan()
+        self.tiles.prepare(True,1)
+        transport.results = [(0,Response(200,{},b'obsolete'),None)]
+        self.q.step()
+        self.assertIs(self.q.transport,transport)
+        self.assertFalse(self.tiles.ready)
+        self.assertEqual(len(self.q.active),4)
+        with patch('fixture.downloads.preview.monotonic') as clock:
+            clock.return_value = 10
+            self.v.zoom = 2
+            self.plan()
+            clock.return_value = 10.3
+            self.plan()
+            self.tiles.prepare(True,1)
+            self.q.step()
+        self.assertTrue(transport.closed)
+        self.assertEqual(len(self.q.active),4)
+        self.assertIsNot(self.q.transport,transport)
+
+    def test_batch_prioritizes_center_and_uploads_one_per_turn(self):
+        self.v.zoom = 5
+        self.v.pan(40,40)
+        self.plan()
+        t = self.tiles
+        t.prepare(True,1)
+        self.q.step()
+        keys = list(t.visible)
+        self.assertEqual(len(keys),4)
+        # Return the farthest tile first. Only the center should upload.
+        self.q.transport.results = [(i,Response(200,{},b'image'),None) for i in (2,1,0,3)]
+        self.q.step(until=float('inf'))
+        self.assertFalse(self.q)
+        self.assertEqual(len(t.ready),4)
+        t.prepare(True,1)
+        self.assertEqual(list(t.textures),keys[:1])
+        self.assertEqual(len(t.ready),3)
+
     def test_eviction_during_fade(self):
         self.v.zoom = 2
         self.plan()

@@ -37,12 +37,14 @@ class Tiles:
         if previous is not None and (previous.size != source.size or not previous.cache and previous is not source):
             self.release_all()
         self.capacity = min(192,(48<<20)//(4*source.size**2))
-        self.prefix = ('tile',source.id,source.style,variant,layer)
+        prefix = ('tile',source.id,source.style,variant,layer)
+        same_grid = prefix==getattr(self,'prefix',None)
+        self.prefix = prefix
         self.level = view.zoom
         self.visible = {(*self.prefix,*cell):r for cell,r in view.cells(self.capacity).items()}
         for key in self.transient.difference(self.visible):
             self.release(key)
-        self.queue.retain('tile', self.visible)
+        self.queue.retain('tile', self.visible, grace=.25 if same_grid else 0.)
         self.sent.intersection_update(self.visible)
         for items in (self.failed,self.ready):
             for key in list(items):
@@ -76,14 +78,16 @@ class Tiles:
             return
         if error:
             self.failed[key] = message(error)
+            self.session.invalidate()
         else:
             self.ready[key] = response
-        self.session.invalidate()
 
     def prepare(self, online, budget):
         until = monotonic()+budget
         if self.ready:
-            key,response = self.ready.popitem()
+            # The visible grid is ordered from the center out, even after a pan.
+            key = next(k for k in self.visible if k in self.ready)
+            response = self.ready.pop(key)
             headers,body = response.headers,response.body
             if response.status == 304:
                 _,cached,body = self.cache.get(key)
@@ -121,6 +125,8 @@ class Tiles:
     def decode(self, key, body, headers):
         try:
             self.textures[key] = self.upload(body,self.source.size)
+            # The first nonzero fade frame requests its own redraw. Drawing
+            # at zero opacity can delay that frame on a busy 3D View.
             self.fades[key] = 0.
             if not self.source.cache or (headers is not None and expiry(headers,0) is None):
                 self.transient.add(key)
@@ -131,7 +137,7 @@ class Tiles:
             if self.source.cache:
                 self.cache.remove(key)
             self.failed[key] = 'Invalid map image'
-        self.session.invalidate()
+            self.session.invalidate()
 
     def advance(self, seconds):
         for key,alpha in list(self.fades.items()):

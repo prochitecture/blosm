@@ -202,6 +202,19 @@ class ProviderGate:
                 self.condition.notify_all()
 
 
+_preview_lock = threading.Lock()
+_preview_context = None
+
+
+def preview_context():
+    """Load system roots once per helper. Only verified previews use this context."""
+    global _preview_context
+    with _preview_lock:
+        if _preview_context is None:
+            _preview_context = ssl.create_default_context()
+        return _preview_context
+
+
 def make_opener(deadline, verify_tls, *, redirects=True):
     class HTTPConnection(http.client.HTTPConnection):
         def connect(self):
@@ -238,7 +251,10 @@ def make_opener(deadline, verify_tls, *, redirects=True):
                 redirected.method = 'HEAD'
             return redirected
 
-    ctx = ssl.create_default_context() if verify_tls else ssl._create_unverified_context()
+    if verify_tls and not redirects:
+        ctx = preview_context()
+    else:
+        ctx = ssl.create_default_context() if verify_tls else ssl._create_unverified_context()
     return request.build_opener(HTTPHandler(), HTTPSHandler(context=ctx), RedirectHandler())
 
 
@@ -470,14 +486,19 @@ def main():
             pending = {}
             heartbeat = time.monotonic()
             while True:
-                if select.select([connection], [], [], .005)[0]:
+                # A drained preview may stay parked between gestures. Sleep
+                # until the next job or EOF without spinning or queuing heartbeats.
+                if select.select([connection], [], [], .005 if pending else None)[0]:
                     size, = struct.unpack('!I', read_exact(connection, 4))
                     if size > 65536 or len(pending) >= workers:
                         raise ValueError('Invalid helper request')
                     job = json.loads(read_exact(connection, size))
+                    if not pending:
+                        heartbeat = time.monotonic() + 1.
                     future = pool.submit(result, job, max_bytes, gate)
                     supervisor.watch(future, job['timeout'])
                     pending[future] = job['id']
+                    del job
                 for future in list(pending):
                     if future.done():
                         identity = pending.pop(future)
@@ -485,7 +506,7 @@ def main():
                         connection.sendall(struct.pack('!cQQ', kind, identity, len(content)))
                         connection.sendall(content)
                         del content, future
-                if time.monotonic() >= heartbeat:
+                if pending and time.monotonic() >= heartbeat:
                     connection.sendall(struct.pack('!cQQ', b'H', 0, 0))
                     heartbeat = time.monotonic() + 1.
     finally:

@@ -1,6 +1,7 @@
 """One opaque map in the invoking 3D View. All IO and decoding happens in tick."""
 from copy import copy
 from math import cos, radians, log10, floor, tau
+from time import monotonic
 
 import bpy
 from ..downloads.preview import Queue
@@ -27,6 +28,7 @@ def upload(data, side):
 
 
 class Map(Surface):
+    zoom_delay = .08
     close_label = 'Cancel map selection'
     escape_inside_only = True
     applying = False
@@ -68,7 +70,7 @@ class Map(Surface):
         self.draft = None if self.point else Draft(read(settings))
         self.prefs = preferences()
         self.path = storage()
-        self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1)
+        self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
         self.tiles = Tiles(session,self.queue,self.path,upload)
         if self.point:
             self.point.attach(session,self.queue)
@@ -303,9 +305,12 @@ class Map(Surface):
             self.session.request_animation()
 
     def animate(self,seconds):
-        if self.zooming and self.motion.advance(seconds):
-            self.motion = None
-            self.session.next_poll = 0.
+        if self.zooming:
+            elapsed = self.motion.elapsed
+            if self.motion.advance(seconds):
+                self.motion = None
+            if not self.motion or elapsed < self.zoom_delay <= self.motion.elapsed:
+                self.session.next_poll = 0.
         self.tiles.advance(seconds)
         self.tiles.compose(self.display,self.motion)
         self.session.invalidate()
@@ -325,12 +330,23 @@ class Map(Surface):
             self.tiles.retry()
             self.online = bpy.app.online_access
             self.layout(self.session.frame)
-        # Never submit the intermediate grids of a wheel burst.
-        work = not self.motion and self.tiles.prepare(self.online,budget_seconds)
+        until = monotonic()+budget_seconds
+        # Poll in-flight work first so a ready image can reach the GPU this
+        # turn. Keep a single upload budget across disk hits and live replies.
+        busy = is_busy()
+        polled = bool(self.queue.active)
+        if polled:
+            self.queue.step(busy,until=until)
+        # Coalesce rapid wheel steps, then overlap the destination grid with
+        # the remaining animation. Never request the interpolated display grid.
+        stable = not self.motion or (self.zooming and self.motion.elapsed>=self.zoom_delay)
+        remaining = until-monotonic()
+        work = stable and (remaining<=0 or self.tiles.prepare(self.online,remaining))
         if work and self.tiles.fades:
             self.tiles.compose(self.display,self.motion)
         art = self.news.tick(not work and not self.motion)
-        self.queue.step(is_busy())
+        if not polled or (self.queue.todo and not self.queue.active):
+            self.queue.step(busy)
         self.refresh()
         self.preparing = bool(self.tiles.ready) or (work and not self.queue) or art
         return .01 if self.preparing else .05 if self.queue or self.tiles.panning else .2

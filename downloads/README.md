@@ -41,6 +41,20 @@ uses at most four requests, 2 MiB each, ordered by explicit actions, visible
 tiles and optional content. Discarding an identity does not release the active
 slot until its reply or whole-helper cancellation. The lease is process-local.
 
+The map opts into `Queue(keep_alive=30.)`. After the last reply the queue
+parks the drained helper without a network lease. It sleeps on its local
+socket until another submission acquires a lease. Closing, going offline,
+an import taking priority or idle expiry retires the helper. Queues without
+this option still close it immediately. Metadata requests with verified TLS
+share the helper's read-only default trust context. HTTP connections and
+per-request deadlines are independent.
+
+When navigation replaces a whole tile batch on the same source, the map
+allows up to 250 ms for obsolete replies to free slots before cancelling a
+fully stalled batch. Discarded replies cannot update the map. The queue can
+collect several available tile replies within a tick's time budget. The map
+uploads one tile per tick, prioritizing those nearest the current center.
+
 `Request(metadata=True)` preserves the three-item poll tuple and replaces the
 success bytes with `Response(status, headers, body)`. It declines redirects and
 handles HTTP 304 as an empty successful response. Only bounded cache and type
