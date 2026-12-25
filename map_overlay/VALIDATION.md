@@ -76,6 +76,18 @@ captures show the same projection before and after the synthetic tiles arrive.
 The capture reads the viewport's packed display bytes directly to avoid
 incorrect colors and striping seen with float image conversion in Blender 4.5.
 
+## Map tile colors
+
+The [map test](../tests/check_map.py) with `--layouts --local` compares five
+colors in a synthetic PNG with unobscured pixels in the wide viewport after
+the tiles finish fading in. The `tile_rgb` field in `map.json` records each
+source and viewport pair. The test allows one byte value of rounding per channel.
+
+Before the fix, Blender 5.2 displayed RGB (168, 206, 227) as (212, 232, 242)
+in `color_before52`. With the shader correction, all five colors matched
+exactly on Blender 4.5.9 and 5.2.5 using OpenGL. Both `color_fixed45` and
+`color_fixed52` passed all 43 map checks.
+
 ## Layout and performance
 
 Tests ran in a 1450 × 900 Blender window on Windows with Intel UHD Graphics

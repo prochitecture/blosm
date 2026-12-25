@@ -15,10 +15,10 @@ vec3 display_rgb(vec3 c) {
 }
 '''
 
-# Theme colors are display values. Built-in UNIFORM_COLOR and BLF already
-# handle that convention. Our custom POST_PIXEL shaders write linear RGB.
-_WIDGET_RGB = '''
-vec3 widget_rgb(vec3 c) {
+# Theme colors and RGBA8 rasters are already sRGB. Custom POST_PIXEL shaders
+# must supply linear RGB because the viewport encodes its output for display.
+_LINEAR_RGB_GLSL = '''
+vec3 linear_rgb(vec3 c) {
     c = clamp(c, 0.0, 1.0);
     return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
@@ -50,7 +50,7 @@ def widget_shader():
     for key in ('metrics', 'radii', 'background', 'outline', 'item_color'):
         info.push_constant('VEC4', key)
     info.push_constant('VEC2', 'shading')
-    info.fragment_source(_WIDGET_RGB + '''
+    info.fragment_source(_LINEAR_RGB_GLSL + '''
     void main() {
         if (any(lessThan(gl_FragCoord.xy, clip_rect.xy)) ||
             any(greaterThanEqual(gl_FragCoord.xy, clip_rect.zw))) discard;
@@ -67,7 +67,7 @@ def widget_shader():
         face.rgb += vec3(mix(shading.x, shading.y, uv.y));
         float stroke = metrics.z > 0.0 ? clamp(0.5 + d + metrics.z, 0.0, 1.0) : 0.0;
         fragColor = mix(face, outline, stroke);
-        fragColor.rgb = widget_rgb(fragColor.rgb);
+        fragColor.rgb = linear_rgb(fragColor.rgb);
         fragColor.a *= coverage;
     }''')
     return gpu.shader.create_from_info(info)
@@ -82,7 +82,7 @@ def icon_shader():
     info = _quad('blosm_icon')
     info.push_constant('VEC4', 'ink')
     info.push_constant('INT', 'symbol')
-    info.fragment_source(_WIDGET_RGB + '''
+    info.fragment_source(_LINEAR_RGB_GLSL + '''
     float segment(vec2 p, vec2 a, vec2 b) {
         vec2 v = b - a;
         return length(p - a - v * clamp(dot(p - a, v) / dot(v, v), 0.0, 1.0));
@@ -119,7 +119,7 @@ def icon_shader():
             if (symbol == 2 || symbol == 5) p.y = -p.y;
             d = segment(vec2(abs(p.x), p.y), vec2(0.0,0.32), vec2(0.59,-0.27)) - 0.11;
         }
-        fragColor = vec4(widget_rgb(ink.rgb), ink.a);
+        fragColor = vec4(linear_rgb(ink.rgb), ink.a);
         fragColor.a *= clamp(0.5 - d / fwidth(p.x), 0.0, 1.0);
     }''')
     return gpu.shader.create_from_info(info)
@@ -216,7 +216,7 @@ class Painter:
         info.vertex_in(0,'VEC2','pos')
         info.push_constant('VEC4','bounds')
         info.push_constant('FLOAT','opacity')
-        info.push_constant('INT','premultiplied')
+        info.push_constant('INT','image_mode')
         info.push_constant('VEC4','clip_rect')
         info.sampler(0,'FLOAT_2D','image_texture')
         interface=gpu.types.GPUStageInterfaceInfo('blosm_image_interface')
@@ -224,13 +224,13 @@ class Painter:
         info.vertex_out(interface)
         info.fragment_out(0,'VEC4','fragColor')
         info.vertex_source('void main(){uv=pos;gl_Position=vec4((bounds.xy+pos*bounds.zw)*2.0-1.0,0.0,1.0);}')
-        info.fragment_source(DISPLAY_RGB_GLSL+'''
+        info.fragment_source(DISPLAY_RGB_GLSL + _LINEAR_RGB_GLSL + '''
         void main(){
             if(any(lessThan(gl_FragCoord.xy,clip_rect.xy)) || any(greaterThanEqual(gl_FragCoord.xy,clip_rect.zw))) discard;
             vec2 edge = 0.5/vec2(textureSize(image_texture,0));
             vec4 c=texture(image_texture,clamp(uv,edge,1.0-edge));
-            if(premultiplied==1 && c.a>0.00001)c.rgb/=c.a;
-            fragColor=vec4(premultiplied==2 ? c.rgb : display_rgb(c.rgb),c.a*opacity);}
+            if(image_mode==1 && c.a>0.00001)c.rgb/=c.a;
+            fragColor=vec4(image_mode==2 ? linear_rgb(c.rgb) : display_rgb(c.rgb),c.a*opacity);}
         ''')
         self.image_shader=gpu.shader.create_from_info(info)
         self.image_batch=batch_for_shader(self.image_shader,'TRI_FAN',{'pos':((0,0),(1,0),(1,1),(0,1))})
@@ -486,7 +486,10 @@ class Painter:
             self.image_shader.bind()
             self.image_shader.uniform_float('bounds',(target.x/region.width,target.y/region.height,target.width/region.width,target.height/region.height))
             self.image_shader.uniform_float('opacity',opacity*self._opacity)
-            self.image_shader.uniform_int('premultiplied',2 if getattr(reference,'display_rgb',False) else int(reference.premultiplied))
+            # Borrowed Blender images use straight (0) or premultiplied (1)
+            # alpha. Raster (2) holds the original, display-encoded bytes.
+            mode = 2 if getattr(reference,'display_rgb',False) else int(reference.premultiplied)
+            self.image_shader.uniform_int('image_mode',mode)
             self.image_shader.uniform_float('clip_rect',self.pixel_clip())
             self.image_shader.uniform_sampler('image_texture',reference.texture)
             self.image_batch.draw(self.image_shader)

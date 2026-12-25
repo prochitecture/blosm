@@ -70,6 +70,8 @@ def png(width,height,rows):
 
 def tile():
     def color(x,y):
+        if 94<x<115 and 135<y<150:
+            return (8,64,128)
         if 160<x<206 and abs(y-78)<28:
             return (180,213,167)
         if abs(x-y-72)<8:
@@ -143,6 +145,32 @@ def screenshot(name):
     h,w,_ = pixels.shape
     assert np.ptp(pixels[:,:,0])>25, 'Blank Blender viewport: '+name
     (folder/(name+'.png')).write_bytes(png(w,h,(row[:,:3].tobytes() for row in pixels[::-1])))
+    return pixels
+
+
+def check_tile_colors(m,pixels):
+    """Compare settled, unobscured tile interiors to the fixture's sRGB bytes."""
+    scale = m.session.frame.scale
+    canvas = m.view.rect
+    selection,_ = m.draft.geometry(m.display)
+    colors = []
+    probes = ((104,142,(8,64,128)), (180,80,(180,213,167)), (103,31,(168,206,227)),
+              (83,85,(231,228,219)), (66,25,(255,252,238)))
+    for u,v,source in probes:
+        for _,r,alpha in m.tiles.frame:
+            # PNG rows count down from the top. Framebuffer rows count up.
+            x = r.x+(u+.5)*r.width/256
+            y = r.y+(255.5-v)*r.height/256
+            if (alpha!=1 or not canvas.contains(x,y) or
+                    y>canvas.y+canvas.height-130 or y<canvas.y+5 or
+                    selection.x-10<x<selection.x+selection.width+10):
+                continue
+            sample = pixels[int(y*scale),int(x*scale),:3].tolist()
+            colors.append((source,sample))
+            break
+    report['tile_rgb'] = colors
+    check('source and viewport sRGB agree',len(colors)==len(probes) and all(
+        abs(a-b)<=1 for source,sample in colors for a,b in zip(source,sample)))
 
 
 def motion_checks(s):
@@ -245,7 +273,9 @@ def layouts():
         dispatch(s,'MOUSEMOVE','NOTHING',d.x+80,d.y+90)
         dispatch(s,'LEFTMOUSE','RELEASE',d.x+80,d.y+90)
         check('footer ignores gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
-        screenshot(name)
+        pixels = screenshot(name)
+        if args.local and name=='wide':
+            check_tile_colors(m,pixels)
         r = m.view.rect
         dispatch(s,'LEFTMOUSE','PRESS',r.x+42,r.y+95)
         dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y+5)

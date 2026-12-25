@@ -240,6 +240,9 @@ The host creates `draw.Painter` while a graphics context is available. It provid
 and alpha convention. Construct it during preparation, not during drawing.
 `release()` drops references and never deletes the image, packed data or fake user.
 [Raster(data, dimensions)](raster.py) owns a display-encoded RGBA8 texture.
+The [image shader](draw.py) decodes its sRGB samples to linear RGB before the
+viewport encodes them for display. This preserves the source colors of map
+tiles and news thumbnails. The conversion leaves alpha unchanged.
 Pass the validated width, height and orientation returned by the image parser.
 Prepare it on the main thread and release it on eviction and teardown. Older
 Blenders without ImBuf pixel access use a private temporary file and an unshared
