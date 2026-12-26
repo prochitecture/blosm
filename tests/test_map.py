@@ -9,7 +9,7 @@ from fixture.viewport.ui import Rect
 from fixture.map_overlay.geo import LIMIT, GeoPoint, GeoBounds, View
 from fixture.map_overlay.sources import Standard
 from fixture.map_overlay.tiles import Tiles
-from fixture.map_overlay.cache import expiry, validators
+from fixture.map_overlay.cache import Cache, expiry, validators
 from fixture.map_overlay.area import Draft, dimensions, footer
 
 
@@ -88,7 +88,7 @@ class Foundation(unittest.TestCase):
     def test_source_change_and_stale_reply(self):
         with TemporaryDirectory() as path:
             q = Queue(factory=Transport)
-            t = Tiles(Session(),q,Path(path),lambda *_:None)
+            t = Tiles(Session(),q,Cache(Path(path)),lambda *_:None)
             v = View(Rect(0,0,320,240),GeoPoint(0,0),3)
             source = Standard()
             t.plan(v,source,'',None)
@@ -164,7 +164,7 @@ class Foundation(unittest.TestCase):
                 return SimpleNamespace(release=lambda:None)
             v = View(Rect(0,0,256,256), GeoPoint(0,0),0)
             for cached in (False,True):
-                t = Tiles(Session(),q,Path(path),upload)
+                t = Tiles(Session(),q,Cache(Path(path)),upload)
                 t.plan(v,Standard(),' ',None)
                 t.prepare(True,1)
                 if cached:
@@ -190,7 +190,7 @@ class Foundation(unittest.TestCase):
                 uploads.append(body)
                 return SimpleNamespace(release=lambda:None)
             v = View(Rect(0,0,256,256),GeoPoint(0,0),0)
-            t = Tiles(Session(),q,Path(path),upload)
+            t = Tiles(Session(),q,Cache(Path(path)),upload)
             t.plan(v,Standard(),'',None)
             key = next(iter(t.visible))
             t.cache.put(key,{'Cache-Control':'max-age=0','ETag':'old'},b'image')

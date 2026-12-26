@@ -14,7 +14,7 @@ from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, RADIUS, dimensions, distance, footer, read, stored, unchanged
 from .geo import View, Zoom, project, inverse
-from .runtime import preferences, storage, target
+from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
 from .search import Bar
@@ -69,9 +69,8 @@ class Map(Surface):
             raise RuntimeError('Choose an import that uses an extent')
         self.draft = None if self.point else Draft(read(settings))
         self.prefs = preferences()
-        self.path = storage()
         self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
-        self.tiles = Tiles(session,self.queue,self.path,upload)
+        self.tiles = Tiles(session,self.queue,tile_cache(self.prefs),upload)
         if self.point:
             self.point.attach(session,self.queue)
         self.root = Container('map')

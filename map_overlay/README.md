@@ -95,11 +95,18 @@ and reacquires it before the next request. Closing the map also closes the
 process. The first uncached view after opening or a long pause still pays
 the process startup cost. No offscreen tiles are requested to keep it ready.
 
-User data lives under Blender's configuration directory in `blosm/map`.
+When the map opens, Blosm uses `<dataDir>/map/tiles.sqlite3` in the data
+directory selected in Blosm preferences. Blender versions using the same
+directory share the tile cache. If the directory is unset or unavailable,
+or the database cannot be opened for writing, Blosm falls back to
+`blosm/map/tiles.sqlite3` under Blender's configuration directory.
+Existing databases stay in place when you change the data directory.
+News, read status and dismissals stay in the configuration directory.
+
 The private SQLite tile cache limits the database to 32,768 pages (normally
 128 MiB), with up to 1,800 entries plus journaling overhead. Expired tiles use
-validators. The fallback lifetime is seven days. The feed cache and read and
-dismiss state are separate. Blender's online-access switch governs all downloads.
+validators. The fallback lifetime is seven days. Blender's online-access
+switch governs all downloads.
 An offline map can use previously cached tiles.
 
 ## News and updates

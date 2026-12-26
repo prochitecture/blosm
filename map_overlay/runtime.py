@@ -5,6 +5,7 @@ import bpy
 from .. import viewport
 from ..imagery import active_provider
 from .area import stored
+from .cache import Cache
 
 
 def preferences():
@@ -17,6 +18,21 @@ def storage():
     if not path:
         return Path(bpy.app.tempdir)/'blosm-map'
     return Path(path)
+
+
+def tile_cache(prefs):
+    """Prefer the existing Blosm data directory, independently of news storage."""
+    directory = getattr(prefs,'dataDir','').strip()
+    if directory:
+        try:
+            root = Path(bpy.path.abspath(directory))
+            if root.is_absolute() and root.is_dir():
+                cache = Cache(root/'map')
+                if cache.db is not None:
+                    return cache
+        except (OSError,ValueError,RuntimeError):
+            pass
+    return Cache(storage())
 
 
 def target(settings):

@@ -1,5 +1,6 @@
 """Isolated UI test. All raster traffic is synthetic. Use --enable-event-simulate."""
 import argparse
+from types import SimpleNamespace
 import importlib
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ api = addon.map_overlay
 surface = importlib.import_module(root.name+'.map_overlay.surface')
 from blosm.map_overlay.area import read
 from blosm.map_overlay.runtime import target
+from blosm.map_overlay import runtime
 from blosm.viewport.ui import InputEvent
 from blosm.viewport_content import runtime as news
 from blosm.viewport_content.model import parse
@@ -106,8 +108,27 @@ def setup_local():
     feed.URL = url+'feed.json'
     Standard.request = lambda self,*args:Request(url+'tile.png')
     Nominatim.request = lambda self,*args:Request(url+'search',retry=False)
-    surface.storage = lambda:folder/'local'
-    news.storage = surface.storage
+    runtime.storage = lambda:folder/'local'
+    news.storage = runtime.storage
+    data = folder/'Blosm data'
+    data.mkdir(exist_ok=True)
+    surface.preferences = lambda:SimpleNamespace(dataDir=str(data))
+
+
+def check_storage():
+    fallback = runtime.storage()/'tiles.sqlite3'
+    missing = folder/'missing'
+    blocked = folder/'blocked'
+    blocked.mkdir(exist_ok=True)
+    (blocked/'map').touch()
+    for label,path in (('unset',''),('missing',str(missing)),('blocked',str(blocked))):
+        cache = runtime.tile_cache(SimpleNamespace(dataDir=path))
+        try:
+            actual = cache.db.execute('PRAGMA database_list').fetchone()[2]
+            check('fallback '+label,Path(actual)==fallback)
+        finally:
+            cache.close()
+    check('missing data root left alone',not missing.exists())
 
 
 def settle(s):
@@ -310,6 +331,10 @@ def layouts():
         first = time.perf_counter()
         yield from settle(s)
         report['initial_seconds'] = time.perf_counter()-first
+        check('tiles in data directory',(folder/'Blosm data/map/tiles.sqlite3').is_file())
+        check('news stays in config',(runtime.storage()/'news-v1.cache').is_file()
+              and not (runtime.storage()/'tiles.sqlite3').exists())
+        check_storage()
         check('fresh feed stays compact until click or reopen',data.feed and not s.surface.news.visible)
         m = s.surface
         m.search.input.set('Berlin')

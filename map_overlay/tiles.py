@@ -5,7 +5,7 @@ from hashlib import sha256
 from time import monotonic
 from urllib.parse import urlsplit
 from ..downloads.preview import message
-from .cache import Cache, expiry, validators
+from .cache import expiry, validators
 from .sources import TILES
 
 
@@ -13,9 +13,9 @@ class Tiles:
     fade_seconds = .18
     pan_interval = .10
 
-    def __init__(self, session, queue, path, upload):
+    def __init__(self, session, queue, cache, upload):
         self.session, self.queue, self.upload = session, queue, upload
-        self.cache = Cache(path)
+        self.cache = cache
         self.textures = OrderedDict()
         self.visible, self.failed = {}, {}
         self.sent, self.ready = set(), {}

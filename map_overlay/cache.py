@@ -40,6 +40,10 @@ class Cache:
             db.execute('PRAGMA wal_autocheckpoint=512')
             db.execute('PRAGMA synchronous=NORMAL')
             db.execute('CREATE TABLE IF NOT EXISTS tiles (key TEXT PRIMARY KEY, expires REAL, headers TEXT, body BLOB)')
+            # SQLite can open an existing database read-only. Verify write
+            # access without modifying any cached tiles before choosing it.
+            with db:
+                db.execute('DELETE FROM tiles WHERE 0')
             self.db = db
         except (sqlite3.Error,OSError):
             if db is not None:

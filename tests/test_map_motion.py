@@ -13,6 +13,7 @@ from fixture.map_overlay.geo import GeoPoint, View, Zoom
 from fixture.map_overlay.area import Draft
 from fixture.map_overlay.sources import Standard
 from fixture.map_overlay.tiles import Tiles
+from fixture.map_overlay.cache import Cache
 from fixture.viewport.ui import Rect
 
 
@@ -68,7 +69,7 @@ class Rendering(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.q = Queue(factory=Transport)
         self.addCleanup(self.q.close)
-        self.tiles = Tiles(Session(),self.q,Path(directory.name),
+        self.tiles = Tiles(Session(),self.q,Cache(Path(directory.name)),
                            lambda *_:SimpleNamespace(release=lambda:None))
         self.addCleanup(self.tiles.close)
         self.source = Standard()
