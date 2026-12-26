@@ -1,0 +1,148 @@
+"""Session-scoped Google 2D maps for the area picker. No persistent imagery."""
+import json
+from time import time
+from urllib.parse import urlencode
+
+from ..downloads import Request
+from ..downloads.preview import message
+from .geo import inverse
+
+BASE = 'https://tile.googleapis.com'
+STYLES = ('Roadmap','Satellite','Hybrid')
+
+
+def api_key(prefs):
+    return getattr(prefs,'googleMapsApiKey','').strip()
+
+
+def bounds(z,x0,y0,x1,y1):
+    n = 1<<z
+    nw,se = inverse(x0/n,y0/n),inverse((x1+1)/n,(y1+1)/n)
+    return dict(north=nw.lat,south=se.lat,west=max(-179.99999999,nw.lon),
+                east=min(179.99999999,se.lon))
+
+
+class Google:
+    scheme, size, minimum, maximum = 'xyz',256,0,22
+    layers, cache, osm_search = (),False,False
+    attribution = ('Google Maps','https://www.google.com/help/terms_maps/')
+
+    def __init__(self, style, key):
+        self.style = style.lower()
+        self.id,self.name = 'google_'+self.style,'Google '+style
+        self.key = key
+        self.confirmed = False
+        self.token,self.expiry = '',0
+        self.pending = self.target = self.coverage = None
+        self.error = self.credit = ''
+        self.regions = []
+
+    def unavailable(self,prefs):
+        return '' if self.key and self.key==api_key(prefs) else 'Check Google Maps key'
+
+    def stop(self,queue):
+        self.pending = None
+        queue.retain('google')
+        self.coverage = self.target = None
+        self.error = self.credit = ''
+
+    def retry(self):
+        self.error = self.token = ''
+        self.coverage = None
+
+    def plan(self,visible):
+        if not visible:
+            self.target = None
+            return
+        z,x,y = zip(*(key[-3:] for key in visible))
+        target = (z[0],min(x),min(y),max(x),max(y))
+        if target!=self.target and self.error=='No imagery here. Zoom out':
+            self.error = ''
+        self.target = target
+
+    def session_request(self):
+        options = dict(mapType='roadmap' if self.style=='roadmap' else 'satellite',
+                       language='en-US',region='US')
+        if self.style=='hybrid':
+            options.update(layerTypes=['layerRoadmap'],overlay=False)
+        return Request(BASE+'/v1/createSession?'+urlencode(dict(key=self.key)),
+                       {'Content-Type':'application/json'},method='POST',body=json.dumps(options),
+                       timeout=15.,max_bytes=16384,retry=False)
+
+    def get(self,path,**query):
+        return Request(BASE+path+'?'+urlencode(dict(session=self.token,key=self.key,**query)),
+                       timeout=15.,max_bytes=512<<10)
+
+    def request(self,prefs,layer,z,x,y):
+        return self.get(f'/v1/2dtiles/{z}/{x}/{y}')
+
+    def accept_session(self,data):
+        token,expiry = data['session'],int(data['expiry'])
+        if (not isinstance(token,str) or not token or len(token)>4096 or expiry<=time()+30
+                or data['tileWidth']!=256 or data['tileHeight']!=256):
+            raise ValueError()
+        self.token,self.expiry = token,expiry
+
+    def accept_viewport(self,data,target):
+        text = data['copyright']
+        if (not isinstance(text,str) or not text.strip() or len(text)>1024
+                or not text.replace('\xa0',' ').isprintable() or self.key in text or self.token in text):
+            raise ValueError()
+        rects = data.get('maxZoomRects',[])
+        if not isinstance(rects,list) or len(rects)>4096:
+            raise ValueError()
+        regions = []
+        for r in rects:
+            if r['maxZoom']>=target[0]:
+                regions.append(tuple(float(r[k]) for k in ('west','south','east','north')))
+        if rects and not regions:
+            self.error = 'No imagery here. Zoom out'
+            return
+        self.coverage,self.credit,self.regions = target,text,regions
+
+    def covers(self,z,x,y):
+        if not self.regions:
+            return True
+        b = bounds(z,x,y,x,y)
+        return any(w<b['east'] and e>b['west'] and s<b['north'] and n>b['south']
+                   for w,s,e,n in self.regions)
+
+    def prepare(self,queue,session,online):
+        """One metadata request at a time, before admitting visible tiles."""
+        if not self.confirmed or not online or not self.target or self.pending or self.error:
+            return False
+        if self.expiry<=time()+30:
+            self.retry()
+        if self.coverage==self.target:
+            return True
+        target = self.target if self.token else None
+        if target:
+            request = self.get('/tile/v1/viewport',zoom=target[0],**bounds(*target))
+        else:
+            request = self.session_request()
+        key = ('google',self.id,target)
+        ticket = session.ticket(key)
+
+        def done(response,error):
+            if self.pending is not done or not session.accepts(ticket):
+                return
+            self.pending = None
+            if target and target!=self.target:
+                return
+            if error:
+                self.error = ('Google denied this map or key' if getattr(error,'code',0) in (401,403)
+                              else message(error))
+            else:
+                try:
+                    data = json.loads(response.body)
+                    if target:
+                        self.accept_viewport(data,target)
+                    else:
+                        self.accept_session(data)
+                except (KeyError,ValueError,TypeError,OverflowError,RecursionError):
+                    self.error = 'Invalid Google Maps reply'
+            session.invalidate()
+
+        if queue.offer(key,request,done):
+            self.pending = done
+        return False

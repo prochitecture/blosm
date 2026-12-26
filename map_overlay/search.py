@@ -93,6 +93,7 @@ class Bar(Container):
             return
         p = self.service.provider
         self.provider.label = p.name if p else 'Coordinates'
+        self.input.placeholder = 'Place or lat, lon' if p else 'Latitude, longitude'
         dropdown = len(self.service.identity[2])>1
         self.provider.icon = 'DOWN' if dropdown else None
         self.provider.enabled = True

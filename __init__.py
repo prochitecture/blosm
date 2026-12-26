@@ -95,8 +95,8 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     )
     
     googleMapsApiKey: bpy.props.StringProperty(
-        name = "Google 3D Tiles key",
-        description = "A string token (API Key) to access 3D Tiles by Google"
+        name = "Google Maps API key",
+        description = "Google Map Tiles API key for 3D Tiles and optional 2D area selection"
     )
 
     mapillaryAccessToken: bpy.props.StringProperty(

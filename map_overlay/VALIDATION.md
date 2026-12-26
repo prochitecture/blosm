@@ -6,6 +6,25 @@ criteria. The [guide](README.md) covers controls, privacy and provider APIs.
 Run names below refer to local evidence under
 `C:/dev/workspace/artifacts/map_news_01a2acde/`.
 
+## Google 2D area maps
+
+The [protocol tests](../tests/test_map_google.py) inspect session creation
+for all three styles, encoded URLs, token renewal, viewport metadata,
+missing attribution, zoom limits, cancellation, offline access and denial.
+The standalone suite passed 215 tests (`google_full.log`).
+
+The [Blender test](../tests/check_map.py) uses `--local --layouts` with
+synthetic tiles and local session and copyright responses. It opens the
+menu by pointer, confirms each style, checks credit placement and zoom
+transitions, inspects SQLite for unwanted entries, and removes the key to
+verify that OSM and place search return with the same selection.
+Blender 5.3.0 and 4.5.9 passed 64 checks each (`google_final53` and
+`google_verified45`). The 5.3 offline run passed 22 checks
+(`google_verified_area`).
+The captures `map_menu.png` and `roadmap_fixture.png` show the interface
+with test imagery. These checks do not contact Google, verify a real key,
+or establish project eligibility.
+
 ## Results by stage
 
 The original theme and panorama checks passed before changes

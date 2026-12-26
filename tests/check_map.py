@@ -100,6 +100,9 @@ def setup_local():
     directory = folder/'http'
     directory.mkdir(exist_ok=True)
     (directory/'tile.png').write_bytes(tile())
+    (directory/'session').write_text(json.dumps(dict(session='local-session',expiry=int(time.time())+600,
+                                                     tileWidth=256,tileHeight=256)))
+    (directory/'viewport').write_text(json.dumps(dict(copyright='Map data © Test provider')))
     (directory/'feed.json').write_bytes((root/'docs/map_overlay/feed.example.json').read_bytes())
     (directory/'search').write_bytes(b'[{"display_name":"Berlin","lat":"52.52","lon":"13.41"}]')
     server = subprocess.Popen([python_executable(),'-I','-B','-m','http.server',str(port),'--bind','127.0.0.1'],
@@ -107,6 +110,8 @@ def setup_local():
     url = 'http://127.0.0.1:%s/'%port
     feed.URL = url+'feed.json'
     Standard.request = lambda self,*args:Request(url+'tile.png')
+    surface.Google.session_request = lambda self:Request(url+'session')
+    surface.Google.get = lambda self,path,**query:Request(url+('viewport' if path.endswith('/viewport') else 'tile.png'))
     Nominatim.request = lambda self,*args:Request(url+'search',retry=False)
     runtime.storage = lambda:folder/'local'
     news.storage = runtime.storage
@@ -321,6 +326,49 @@ def latency():
         check('closed idle helper',not _live)
 
 
+def google_maps(s):
+    m = s.surface
+    old = m.draft.bounds
+    check('no key hides map menu',not m.source_button.visible)
+    m.prefs.googleMapsApiKey = 'local-key'
+    s.next_poll = 0.
+    yield from settle(s)
+    check('key enables menu with OSM default',m.source_button.visible and m.source.id=='osm')
+    def press(rect,row=None):
+        x = rect.x+rect.width/2
+        y = rect.y+rect.height/2 if row is None else rect.y+rect.height-(row+.5)*m.menu.row
+        for value in ('PRESS','RELEASE'):
+            dispatch(s,'LEFTMOUSE',value,x,y)
+    for i,style in enumerate(('Roadmap','Satellite','Hybrid'),1):
+        press(m.source_button.rect)
+        check('menu offers '+style,m.menu.visible and m.menu.labels[i]=='Google '+style)
+        if i==1:
+            screenshot('map_menu')
+        sent = m.queue.submissions
+        press(m.menu.rect,i)
+        check('confirmation before '+style,m.confirm and sent==m.queue.submissions)
+        press(m.menu.rect,2)
+        yield from settle(s)
+        check('display '+style,m.source.name=='Google '+style and m.source.credit=='Map data © Test provider'
+              and m.copyright and not m.search.service.provider and m.tiles.frame
+              and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
+        if i==1:
+            screenshot('roadmap_fixture')
+            old_zoom = m.view.zoom
+            m.zoom(1)
+            check('Google zoom starts with visible tiles',any(k[-3]==old_zoom for k,r,a in m.tiles.frame))
+            yield from settle(s)
+            check('Google releases outgoing tiles',m.tiles.transient==m.tiles.visible.keys()
+                  and all(k[-3]==old_zoom+1 for k in m.tiles.transient))
+    check('Google tiles never written',not m.tiles.cache.db.execute(
+          "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
+    m.prefs.googleMapsApiKey = ''
+    s.next_poll = 0.
+    yield from settle(s)
+    check('key removal restores OSM',m.source.id=='osm' and not m.google and not m.tiles.transient
+          and m.draft.bounds==old and m.search.service.provider)
+
+
 def layouts():
     before = state()
     initial_images = set(bpy.data.images.keys())
@@ -434,6 +482,7 @@ def layouts():
         m.fit_draft()
         yield from settle(s)
         yield from motion_checks(s)
+        yield from google_maps(s)
     bpy.ops.wm.save_as_mainfile(filepath=str(folder/'open.blend'),copy=True)
     check('unchanged scene after save',state()==before)
     report.update(submissions=m.queue.submissions,peak=m.queue.peak,tiles=len(m.tiles.textures))

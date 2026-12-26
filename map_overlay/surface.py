@@ -14,6 +14,7 @@ from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, RADIUS, dimensions, distance, footer, read, stored, unchanged
 from .geo import View, Zoom, project, inverse
+from .google import Google, STYLES, api_key
 from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
@@ -69,6 +70,8 @@ class Map(Surface):
             raise RuntimeError('Choose an import that uses an extent')
         self.draft = None if self.point else Draft(read(settings))
         self.prefs = preferences()
+        self.google = ()
+        self.confirm = None
         self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
         self.tiles = Tiles(session,self.queue,tile_cache(self.prefs),upload)
         if self.point:
@@ -153,7 +156,9 @@ class Map(Surface):
 
     def source_menu(self):
         self.search.service.clear()
-        self.options = [(s,s.name,unavailable(s,self.prefs)) for s in maps.all()]
+        self.confirm = None
+        self.options = [(s,('✓ ' if s is self.source else '')+s.name,unavailable(s,self.prefs))
+                        for s in maps.all()+self.google]
         self.options += [(l,('✓ ' if l.id==self.layer else '')+l.name,
                           '' if l.id in self.source.layers else 'Unsupported on this map') for l in layers.all()]
         self.menu.reset([name+(' · '+reason if reason else '') for _,name,reason in self.options],
@@ -161,10 +166,23 @@ class Map(Surface):
         self.layout_menu()
 
     def choose(self,i):
-        item = self.options[i][0]
+        if self.confirm:
+            item,self.confirm = self.confirm,None
+            self.menu.reset([])
+            if i!=2 or item not in self.google or item.unavailable(self.prefs):
+                return
+            item.confirmed = True
+        else:
+            item = self.options[i][0]
+            if item in self.google and not item.confirmed:
+                self.confirm = item
+                self.menu.reset(['Confirm your project permits using',item.name+' for this area selection.',
+                                 'Confirm and open','Cancel'],[0,1])
+                self.layout_menu()
+                return
         self.menu.reset([])
         self.status = ''
-        if item in maps.all():
+        if item in maps.all()+self.google:
             self.source = item
         elif item in layers.all():
             self.layer = '' if self.layer==item.id else item.id
@@ -172,7 +190,8 @@ class Map(Surface):
 
     def layout_menu(self):
         r = self.view.rect
-        self.menu.layout(Rect(r.x+10,r.y+58,min(310,r.width-20),max(0,r.height-145)))
+        self.menu.layout(Rect(r.x+10,r.y+4,min(345,r.width-20),max(0,r.height-91)),
+                         row=30 if r.height>=211 else 22)
 
     def measure(self, text):
         return self.session.painter.measure(text,self.session.frame.scale,self.font)
@@ -180,7 +199,12 @@ class Map(Surface):
     def layout(self, frame):
         self.font = bpy.context.preferences.ui_styles[0].widget.points+1
         self.root.rect = frame.available
-        self.source = maps.entries.get(self.source.id) or maps.default
+        key = '' if self.point else api_key(self.prefs)
+        if key!=(self.google[0].key if self.google else ''):
+            self.google = tuple(Google(style,key) for style in STYLES) if key else ()
+            self.menu.reset([])
+        if self.source not in self.google:
+            self.source = maps.entries.get(self.source.id) or maps.default
         if self.layer and (self.layer not in layers.entries or self.layer not in self.source.layers):
             self.status,self.layer = 'Layer unavailable on this map',''
         services = self.identity()
@@ -192,6 +216,10 @@ class Map(Surface):
         if self.draft and r != frame.available:
             self.footer = footer(r,cw)
         canvas = self.footer.canvas if self.footer else r
+        self.copyright = None
+        if isinstance(self.source,Google) and self.footer and canvas.height>=224:
+            self.copyright = Rect(canvas.x,canvas.y,canvas.width,44)
+            canvas = Rect(canvas.x,canvas.y+44,canvas.width,canvas.height-44)
         if self.view is None:
             self.view = View(canvas)
             self.view.configure(self.source)
@@ -221,13 +249,14 @@ class Map(Surface):
         self.mode.rect = Rect(x+10,top-71,62,29)
         self.fit.rect = Rect(x+75,top-71,50,29)
         self.use.rect = Rect(x+128,top-71,86,29)
-        self.source_button.rect = Rect(x+218,top-71,75,29)
+        self.source_button.label = self.source.name if self.source in self.google and w>=445 else 'Map'
+        self.source_button.rect = Rect(x+218,top-71,158 if self.source_button.label!='Map' else 75,29)
         self.zoom_in.rect = Rect(right-32,top-74,32,31)
         self.zoom_out.rect = Rect(right-32,top-107,32,31)
         for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
         self.apply.visible = not self.blocked and h>=180
-        self.source_button.visible &= w>=360 and (len(maps.all())>1 or bool(layers.all()))
+        self.source_button.visible &= w>=360 and bool(self.google or len(maps.all())>1 or layers.all())
         if self.point:
             self.mode.visible = self.fit.visible = self.use.visible = self.apply.visible = False
             self.source_button.visible &= self.provider is None
@@ -241,11 +270,12 @@ class Map(Surface):
         self.plan()
 
     def identity(self):
-        return (self.source,self.layer,maps.all(),layers.all(),getattr(self.prefs,'mapTiles',None),
+        key_changed = not self.point and api_key(self.prefs)!=(self.google[0].key if self.google else '')
+        return (self.source,self.layer,maps.all(),layers.all(),getattr(self.prefs,'mapTiles',None),key_changed,
                 unavailable(self.source,self.prefs))
 
     def plan(self, *, panning=False):
-        self.tiles.plan(self.view,self.source,self.layer,self.prefs,panning=panning)
+        self.tiles.plan(self.view,self.source,self.layer,self.prefs,panning=panning,motion=self.motion)
         if self.blocked or self.services[-1]:
             self.queue.retain('tile')
             self.tiles.sent.clear()
@@ -262,10 +292,17 @@ class Map(Surface):
         self.apply.enabled = self.draft is not None and not self.warning
         self.fit.enabled = self.draft is not None and not self.draft.error()
         failure = next(iter(self.tiles.failed.values()),'')
+        if isinstance(self.source,Google):
+            failure = self.source.error or failure
         retry = (self.point and self.point.retryable) or (failure and not self.warning)
         self.retry.visible = bool(retry) and not self.blocked and self.root.rect.height>=260
         self.message = self.warning or self.status or self.services[-1] or (
             'Waiting for import…' if self.queue.waiting else failure)
+        if isinstance(self.source,Google) and not self.message:
+            if not self.online:
+                self.message = 'Offline in Blender'
+            elif self.source.pending:
+                self.message = 'Loading '+self.source.name+'…'
         if self.message != old:
             self.session.invalidate()
 
@@ -326,6 +363,8 @@ class Map(Surface):
         self.search.service.tick()
         if self.identity()!=self.services or self.online != bpy.app.online_access:
             self.menu.reset([])
+            if isinstance(self.source,Google):
+                self.source.stop(self.queue)
             self.tiles.retry()
             self.online = bpy.app.online_access
             self.layout(self.session.frame)
@@ -340,14 +379,15 @@ class Map(Surface):
         # the remaining animation. Never request the interpolated display grid.
         stable = not self.motion or (self.zooming and self.motion.elapsed>=self.zoom_delay)
         remaining = until-monotonic()
-        work = stable and (remaining<=0 or self.tiles.prepare(self.online,remaining))
+        drawable = not isinstance(self.source,Google) or self.copyright is not None
+        work = stable and drawable and (remaining<=0 or self.tiles.prepare(self.online,remaining))
         if work and self.tiles.fades:
             self.tiles.compose(self.display,self.motion)
         art = self.news.tick(not work and not self.motion)
         if not polled or (self.queue.todo and not self.queue.active):
             self.queue.step(busy)
         self.refresh()
-        self.preparing = bool(self.tiles.ready) or (work and not self.queue) or art
+        self.preparing = (work and (bool(self.tiles.ready) or not self.queue)) or art
         return .01 if self.preparing else .05 if self.queue or self.tiles.panning else .2
 
     def end_drag(self):
@@ -439,14 +479,45 @@ class Map(Surface):
             return PASS_THROUGH
         return HANDLED
 
+    def draw_google_credit(self,painter):
+        # Never show imagery under truncated, absent or obscured attribution.
+        if self.news.popup:
+            return False
+        bar = self.copyright
+        if not bar:
+            painter.label(self.view.rect,'Enlarge view for Google Maps')
+            return False
+        text = self.source.credit
+        if not text:
+            return False
+        outgoing = self.tiles.transition_credit
+        if outgoing and outgoing!=text:
+            text = outgoing+' · '+text
+        width = bar.width-20
+        lines = [text]
+        if len(text)>512 or self.measure(text)>width:
+            split = text.rfind(' ',0,len(text)//2+1)
+            if split>0:
+                lines = [text[:split],text[split+1:]]
+            if any(len(line)>512 or self.measure(line)>width for line in lines):
+                painter.label(bar,'Enlarge view for attribution')
+                return False
+        painter.panel(bar)
+        height = bar.height/len(lines)
+        for i,line in enumerate(lines):
+            painter.label(Rect(bar.x,bar.y+bar.height-(i+1)*height,bar.width,height),line,small=True)
+        return True
+
     def draw(self, frame, painter):
         painter.backdrop((.29,.32,.35,1))
         r = self.view.rect
         if self.blocked:
             painter.label(r,'Enlarge view or press Esc')
         else:
+            show = not isinstance(self.source,Google) or self.draw_google_credit(painter)
             with painter.clip(r):
-                self.tiles.draw(painter)
+                if show:
+                    self.tiles.draw(painter)
                 if self.draft:
                     self.draft.draw(painter,self.display)
                 if self.message and (self.footer or r.height>235):

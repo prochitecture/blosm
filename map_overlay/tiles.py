@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from ..downloads.preview import message
 from .cache import expiry, validators
 from .sources import TILES
+from .google import Google
 
 
 class Tiles:
@@ -21,12 +22,15 @@ class Tiles:
         self.sent, self.ready = set(), {}
         self.fades = {}
         self.transient = set()
+        self.transition_credit = ''
         self.frame = []
         self.panning = False
         self.next_batch = 0.
 
-    def plan(self, view, source, layer, prefs, *, panning=False):
+    def plan(self, view, source, layer, prefs, *, panning=False, motion=None):
         previous = getattr(self,'source',None)
+        if isinstance(previous,Google) and previous is not source:
+            previous.stop(self.queue)
         self.source, self.prefs = source, prefs
         self.panning = panning
         # A change in the configured Standard server is also a style change.
@@ -42,8 +46,17 @@ class Tiles:
         self.prefix = prefix
         self.level = view.zoom
         self.visible = {(*self.prefix,*cell):r for cell,r in view.cells(self.capacity).items()}
-        for key in self.transient.difference(self.visible):
-            self.release(key)
+        if isinstance(source,Google):
+            source.plan(self.visible)
+        # Keep the outgoing image only while it is on screen during an
+        # animated scale change. It must not become a reusable zoom cache.
+        if motion and isinstance(source,Google) and same_grid:
+            if not self.transition_credit:
+                self.transition_credit = source.credit
+        else:
+            self.transition_credit = ''
+            for key in self.transient.difference(self.visible):
+                self.release(key)
         self.queue.retain('tile', self.visible, grace=.25 if same_grid else 0.)
         self.sent.intersection_update(self.visible)
         for items in (self.failed,self.ready):
@@ -71,6 +84,8 @@ class Tiles:
 
     def retry(self):
         self.failed.clear()
+        if isinstance(getattr(self,'source',None),Google):
+            self.source.retry()
 
     def complete(self, ticket, key, response, error):
         self.sent.discard(key)
@@ -84,6 +99,9 @@ class Tiles:
 
     def prepare(self, online, budget):
         until = monotonic()+budget
+        if isinstance(self.source,Google):
+            if not self.visible or not self.source.prepare(self.queue,self.session,online):
+                return bool(self.source.pending)
         if self.ready:
             # The visible grid is ordered from the center out, even after a pan.
             key = next(k for k in self.visible if k in self.ready)
@@ -103,6 +121,9 @@ class Tiles:
             if len(self.sent)>=8 or monotonic()>=until:
                 return True
             try:
+                if isinstance(self.source,Google) and not self.source.covers(*key[-3:]):
+                    self.failed[key] = 'No imagery here. Zoom out'
+                    continue
                 fresh, headers, body = self.cache.get(key) if self.source.cache else (False,{},None)
                 if body and (fresh or not online):
                     self.decode(key,body,None)
@@ -150,6 +171,12 @@ class Tiles:
     def compose(self, view, motion=None):
         """Build a bounded draw list from resident textures only. No fallback IO."""
         self.frame.clear()
+        if self.transition_credit:
+            for key in self.transient.difference(self.visible):
+                if not motion or not view.tile_rect(*key[-3:]).overlaps(view.rect):
+                    self.release(key)
+            if not motion:
+                self.transition_credit = ''
         if not self.visible:
             return
         if not motion and not self.fades and self.textures.keys() >= self.visible.keys():

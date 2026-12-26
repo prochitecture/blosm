@@ -38,6 +38,33 @@ radius 6,371,008.8 m. Width follows the middle parallel, height the meridian,
 and area equals R² Δlongitude (sin north − sin south), with angles in radians.
 The scale approximates the center latitude.
 
+## Google 2D maps
+
+OpenStreetMap Standard remains the default. Enter a **Google Maps API key**
+in Blosm preferences with access to Google's [Map Tiles API](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
+The area picker then shows **Map** beside **Use view**. Choose **Google
+Roadmap**, **Google Satellite** or **Google Hybrid**. The first time you
+select each style in the picker, confirm that your project permits using
+it for this area selection. Cancel keeps the current map. Check your
+agreement before confirming, including restrictions on other maps and
+downstream uses. Requests can incur charges. Projects subject to Google's
+[EEA adjustments](https://developers.google.com/maps/comms/eea/map-tiles)
+cannot request satellite imagery, including the imagery used for Hybrid.
+
+The [Google adapter](google.py) requests a [session](https://developers.google.com/maps/documentation/tile/session_tokens)
+for the selected style with English labels and US region settings. Hybrid
+combines satellite imagery and road labels. Google receives the visible
+grid bounds, zoom and requested tile coordinates. The map shows the
+viewport's copyright alongside the Google Maps credit. Enlarge the view
+if there is insufficient space for attribution. Google imagery is transient.
+It is excluded from the SQLite cache and saved scenes.
+
+Use **latitude, longitude** for local navigation on Google maps. The built-in
+Nominatim place search is available on OpenStreetMap. Switching back preserves
+the selection. If access is denied, check API enablement, billing and key
+restrictions, then use **Retry** or switch maps. The map choice affects the
+area picker only. It does not change the import source.
+
 ## Zoom and tile loading
 
 The wheel, + and − ease into the next level over about 210 ms. A second
@@ -185,8 +212,8 @@ where allowed. The minimum is three characters and 400 ms of inactivity.
 Switching services retains text and requires a new action.
 
 [Imagery integration](../imagery/README.md) supports a permission-gated
-metadata handoff. No Google map, Places autocomplete or Street View map action
-is enabled. The separate extension owns any project-specific approval and action.
+metadata handoff. The area picker's Google maps are separate from point mode.
+Places autocomplete and the Street View map action remain disabled.
 Review the [Google terms](https://cloud.google.com/maps-platform/terms),
 [tile policies](https://developers.google.com/maps/documentation/tile/policies)
 and [EEA guidance](https://developers.google.com/maps/comms/eea/map-tiles)
