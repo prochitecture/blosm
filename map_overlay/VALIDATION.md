@@ -25,6 +25,19 @@ The captures `map_menu.png` and `roadmap_fixture.png` show the interface
 with test imagery. These checks do not contact Google, verify a real key,
 or establish project eligibility.
 
+### Delayed Google zoom
+
+At `f82f7d5f`, the zoom-in and zoom-out regression tests both lost all
+coverage when animation finished before the new tiles arrived. They now
+check the outgoing image during the wait and during partial fades, plus
+its release after the replacements reach full opacity.
+
+The Blender scenario holds back tile preparation until the animation
+ends for Roadmap, Satellite and Hybrid. It checks nine points inside the
+previously covered area, then resumes loading and verifies cleanup.
+Blender 5.3.0 and 4.5.9 each passed 71 checks (`blink53`, `blink45`).
+See `google_waiting.png` in each run for the delayed Roadmap frame.
+
 ## Results by stage
 
 The original theme and panorama checks passed before changes

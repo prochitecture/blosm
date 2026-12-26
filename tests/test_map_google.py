@@ -1,5 +1,6 @@
 """Google 2D tile protocol and lifecycle with no network or credentials."""
 import json
+from copy import copy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -12,7 +13,7 @@ from fixture.downloads import Response
 from fixture.downloads.preview import Queue
 from fixture.map_overlay.cache import Cache
 from fixture.map_overlay.google import Google,STYLES
-from fixture.map_overlay.geo import View
+from fixture.map_overlay.geo import View, Zoom
 from fixture.map_overlay.tiles import Tiles
 from fixture.viewport.ui import Rect
 
@@ -43,6 +44,55 @@ class GoogleMaps(unittest.TestCase):
         body = json.dumps(data).encode()
         self.queue.transport.results.append((0,Response(200,{},body),error))
         self.queue.step()
+
+    def test_delayed_zoom_keeps_old_pixels_through_last_fade(self):
+        t = self.tiles
+        self.source.credit = 'Old map'
+        parent = next(iter(t.visible))
+        t.decode(parent,b'old',{})
+        t.advance(.2)
+        start = copy(self.view)
+        self.view.zoom = 1
+        motion = Zoom(start,self.view)
+        t.plan(self.view,self.source,'',self.prefs,motion=motion)
+        t.compose(start,motion)
+        motion.advance(.3)
+        t.compose(self.view)
+        self.assertIn(parent,t.textures)
+        self.source.credit = 'New map'
+        # A replan after animation must not discard the only coverage either.
+        t.plan(self.view,self.source,'',self.prefs,panning=True)
+        for key in t.visible:
+            t.decode(key,b'new',{})
+            t.advance(.09)
+            t.compose(self.view)
+            self.assertIn(parent,t.textures)
+            self.assertTrue(any(k==parent and a==1 for k,r,a in t.frame))
+            self.assertEqual(t.transition_credit,'Old map')
+        t.advance(.2)
+        t.compose(self.view)
+        self.assertEqual(t.transient,t.visible.keys())
+        self.assertFalse(t.transition_credit)
+
+    def test_delayed_zoom_out_keeps_children_behind_fading_parent(self):
+        t = self.tiles
+        self.source.credit = 'Test'
+        start = copy(self.view)
+        start.zoom = 1
+        t.plan(start,self.source,'',self.prefs)
+        for key in t.visible:
+            t.decode(key,b'child',{})
+        t.advance(.2)
+        t.plan(self.view,self.source,'',self.prefs,motion=Zoom(start,self.view))
+        t.compose(self.view)
+        self.assertEqual(len(t.frame),4)
+        t.decode(next(iter(t.visible)),b'parent',{})
+        t.advance(.09)
+        t.compose(self.view)
+        self.assertEqual([a for k,r,a in t.frame],[1.,1.,1.,1.,.5])
+        t.advance(.2)
+        t.compose(self.view)
+        self.assertEqual(len(t.textures),1)
 
     def test_styles(self):
         for style in STYLES:

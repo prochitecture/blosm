@@ -79,7 +79,10 @@ drag it checks newly visible cells and admits new network batches at most
 once per 100 ms. Releasing the button removes that throttle.
 Compatible tiles already in GPU memory can
 cover missing detail at other levels while new tiles fade in over about
-180 ms. No extra requests are made for these temporary backgrounds. Areas
+180 ms. For Google maps, each outgoing tile stays on screen until its
+visible area has fully faded to the new zoom or leaves the view. This
+also covers slow replies after the zoom animation ends.
+No extra requests are made for these temporary backgrounds. Areas
 with no usable coverage show the neutral background until data arrives.
 
 The design draws on [Leaflet's grid layer](https://github.com/Leaflet/Leaflet/blob/v1.9.4/src/layer/tile/GridLayer.js)

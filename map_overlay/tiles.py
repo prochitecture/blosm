@@ -22,7 +22,7 @@ class Tiles:
         self.sent, self.ready = set(), {}
         self.fades = {}
         self.transient = set()
-        self.transition_credit = ''
+        self.outgoing = {}
         self.frame = []
         self.panning = False
         self.next_batch = 0.
@@ -48,14 +48,15 @@ class Tiles:
         self.visible = {(*self.prefix,*cell):r for cell,r in view.cells(self.capacity).items()}
         if isinstance(source,Google):
             source.plan(self.visible)
-        # Keep the outgoing image only while it is on screen during an
-        # animated scale change. It must not become a reusable zoom cache.
-        if motion and isinstance(source,Google) and same_grid:
-            if not self.transition_credit:
-                self.transition_credit = source.credit
-        else:
-            self.transition_credit = ''
-            for key in self.transient.difference(self.visible):
+        # A zoom can finish before the first reply. Keep the displayed
+        # Google tiles and their attribution through the replacement fade.
+        for key in self.transient.copy():
+            if key in self.visible:
+                self.outgoing.pop(key,None)
+            elif (same_grid and isinstance(source,Google) and source.credit
+                  and (motion or key in self.outgoing)):
+                self.outgoing.setdefault(key,source.credit)
+            else:
                 self.release(key)
         self.queue.retain('tile', self.visible, grace=.25 if same_grid else 0.)
         self.sent.intersection_update(self.visible)
@@ -69,6 +70,7 @@ class Tiles:
         self.evict()
 
     def release(self, key):
+        self.outgoing.pop(key,None)
         self.fades.pop(key,None)
         self.transient.discard(key)
         self.textures.pop(key).release()
@@ -168,15 +170,25 @@ class Tiles:
             else:
                 self.fades[key] = alpha
 
+    @property
+    def transition_credit(self):
+        return ' · '.join(dict.fromkeys(c for c in self.outgoing.values() if c!=self.source.credit))
+
+    def retire_covered(self,view,motion):
+        # Only the part intersecting the current viewport needs backing.
+        # Visible cells at one zoom partition the canvas without gaps.
+        missing = [r for k,r in self.visible.items() if k not in self.textures or k in self.fades]
+        for key in list(self.outgoing):
+            rect = view.tile_rect(*key[-3:])
+            if (not rect.overlaps(view.rect) or not self.visible or
+                    (not motion and not any(rect.overlaps(r) for r in missing))):
+                self.release(key)
+
     def compose(self, view, motion=None):
         """Build a bounded draw list from resident textures only. No fallback IO."""
         self.frame.clear()
-        if self.transition_credit:
-            for key in self.transient.difference(self.visible):
-                if not motion or not view.tile_rect(*key[-3:]).overlaps(view.rect):
-                    self.release(key)
-            if not motion:
-                self.transition_credit = ''
+        if self.outgoing:
+            self.retire_covered(view,motion)
         if not self.visible:
             return
         if not motion and not self.fades and self.textures.keys() >= self.visible.keys():

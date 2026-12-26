@@ -354,12 +354,31 @@ def google_maps(s):
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
         if i==1:
             screenshot('roadmap_fixture')
-            old_zoom = m.view.zoom
-            m.zoom(1)
-            check('Google zoom starts with visible tiles',any(k[-3]==old_zoom for k,r,a in m.tiles.frame))
-            yield from settle(s)
-            check('Google releases outgoing tiles',m.tiles.transient==m.tiles.visible.keys()
-                  and all(k[-3]==old_zoom+1 for k in m.tiles.transient))
+        # Delay the destination beyond the easing interval in both directions.
+        old_zoom = m.view.zoom
+        step = -1 if i==2 else 1
+        prepare = m.tiles.prepare
+        m.tiles.prepare = lambda *_:False
+        try:
+            m.zoom(step)
+            check('Google zoom starts with visible tiles '+style,any(k[-3]==old_zoom for k,r,a in m.tiles.frame))
+            for _ in range(12):
+                yield
+                if not m.motion:
+                    break
+            r = m.view.rect
+            check('Google keeps coverage while waiting '+style,not m.motion and all(
+                any(k[-3]==old_zoom and a==1 and rect.contains(r.x+u*r.width,r.y+v*r.height)
+                    for k,rect,a in m.tiles.frame)
+                for u in (.31,.5,.69) for v in (.31,.5,.69)))
+            if i==1:
+                screenshot('google_waiting')
+        finally:
+            m.tiles.prepare = prepare
+            s.next_poll = 0.
+        yield from settle(s)
+        check('Google releases outgoing tiles '+style,m.tiles.transient==m.tiles.visible.keys()
+              and not m.tiles.outgoing and all(k[-3]==old_zoom+step for k in m.tiles.transient))
     check('Google tiles never written',not m.tiles.cache.db.execute(
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
     m.prefs.googleMapsApiKey = ''
