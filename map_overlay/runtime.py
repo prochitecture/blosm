@@ -1,10 +1,9 @@
 """Blender-only settings and publication boundary."""
-from dataclasses import astuple
 from pathlib import Path
 import bpy
 from .. import viewport
 from ..imagery import active_provider
-from .area import stored
+from .area import Draft
 from .cache import Cache
 
 
@@ -52,20 +51,42 @@ def target(settings):
     return None
 
 
+def area_session(scene):
+    session = viewport.current()
+    if (session and not session.closed and session.scene == scene
+            and isinstance(getattr(session.surface,'draft',None),Draft)):
+        return session
+
+
+def extent_changed(settings, context):
+    """RNA updates also cover Paste, From active and scripted edits."""
+    session = area_session(settings.id_data)
+    if session:
+        session.surface.panel_edit(settings)
+
+
+def accept_area(session):
+    """Finish the live selection before an import captures its settings."""
+    if not session.valid():
+        return 'The map view has changed. Reopen the map.'
+    error = session.surface.validation()
+    if not error:
+        session.request_close('APPLIED')
+    return error
+
+
 class BLOSM_OT_ApplyMapExtent(bpy.types.Operator):
     bl_idname = 'blosm.apply_map_extent'
-    bl_label = 'Select Blosm area'
+    bl_label = 'Confirm map selection'
+    bl_description = 'Keep the current coordinates and close the map'
     bl_options = {'UNDO','INTERNAL'}
 
     def execute(self, context):
-        session = viewport.current()
-        if (not session or session.closed or not session.valid() or session.scene != context.scene
-                or not getattr(session.surface,'applying',False)):
+        session = area_session(context.scene)
+        if not session:
             return {'CANCELLED'}
-        surface = session.surface
-        settings = session.scene.blosm
-        if surface.validation():
+        error = accept_area(session)
+        if error:
+            self.report({'WARNING'}, error)
             return {'CANCELLED'}
-        settings.minLon,settings.minLat,settings.maxLon,settings.maxLat = astuple(stored(surface.draft.bounds))
-        session.request_close('APPLIED')
         return {'FINISHED'}

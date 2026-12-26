@@ -23,7 +23,7 @@ from bpy.app.handlers import persistent
 from ..app.blender import app
 from ..defs import Keys
 from ..imagery import registry as imagery
-from ..map_overlay.runtime import BLOSM_OT_ApplyMapExtent, target as extent_target
+from ..map_overlay.runtime import BLOSM_OT_ApplyMapExtent, area_session, extent_changed, target as extent_target
 from ..progressive import blender as progressiveImport
 from ..threed_tiles.attribution import BlosmImportAttribution, get_copyright
 
@@ -414,26 +414,35 @@ class BLOSM_PT_Extent(bpy.types.Panel):
         
         browsing = addon.dataType == 'mapillary'
         provider = imagery.active_provider(addon) if browsing else None
+        selection = area_session(context.scene)
         if extent_target(addon):
             box = layout.box()
             row = box.row()
             row.alignment = "CENTER"
             row.label(text="Extent:")
             row = box.row(align=True)
-            row.operator("blosm.select_extent")
+            if not selection:
+                row.operator("blosm.select_extent")
             row.operator("blosm.web_extent")
             row.operator("blosm.paste_extent")
             row.operator("blosm.extent_from_active")
             
             split = box.split(factor=0.25)
             split.label(text="")
-            split.split(factor=0.67).prop(addon, "maxLat")
+            split.split(factor=0.67).prop(addon, "maxLat", text="N" if selection else "max lat")
             row = box.row()
-            row.prop(addon, "minLon")
-            row.prop(addon, "maxLon")
+            row.prop(addon, "minLon", text="W" if selection else "min lon")
+            row.prop(addon, "maxLon", text="E" if selection else "max lon")
             split = box.split(factor=0.25)
             split.label(text="")
-            split.split(factor=0.67).prop(addon, "minLat")
+            split.split(factor=0.67).prop(addon, "minLat", text="S" if selection else "min lat")
+
+        if selection:
+            row = layout.row(align=True)
+            ok = row.row(align=True)
+            ok.enabled = selection.surface.apply.enabled
+            ok.operator('blosm.apply_map_extent', text='OK', icon='CHECKMARK')
+            row.operator('blosm.close_viewport', text='Cancel', icon='X')
         
         box = layout.box()
         if addon.dataType in ('3d-tiles', 'osm'):
@@ -467,7 +476,7 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             cancel_label = getattr(progressiveImport.active.adapter, 'cancel_label', 'Cancel import')
             box.operator('blosm.cancel_progressive', text=cancel_label, icon='CANCEL')
         # Keep the shared session exit accessible for other import types.
-        if addon.dataType != 'mapillary':
+        if not selection and addon.dataType != 'mapillary':
             from .. import viewport
             session = viewport.current()
             if session is not None and session.area == context.area:
@@ -926,6 +935,7 @@ class BlosmProperties(bpy.types.PropertyGroup):
     
     minLat: bpy.props.FloatProperty(
         name="min lat",
+        update=extent_changed,
         description="Minimum latitude of the imported extent",
         precision = 4,
         min = -89.,
@@ -935,6 +945,7 @@ class BlosmProperties(bpy.types.PropertyGroup):
 
     maxLat: bpy.props.FloatProperty(
         name="max lat",
+        update=extent_changed,
         description="Maximum latitude of the imported extent",
         precision = 4,
         min = -89.,
@@ -944,6 +955,7 @@ class BlosmProperties(bpy.types.PropertyGroup):
 
     minLon: bpy.props.FloatProperty(
         name="min lon",
+        update=extent_changed,
         description="Minimum longitude of the imported extent",
         precision = 4,
         min = -180.,
@@ -953,6 +965,7 @@ class BlosmProperties(bpy.types.PropertyGroup):
 
     maxLon: bpy.props.FloatProperty(
         name="max lon",
+        update=extent_changed,
         description="Maximum longitude of the imported extent",
         precision = 4,
         min = -180.,

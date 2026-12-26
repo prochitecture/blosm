@@ -1,6 +1,7 @@
 """Isolated UI test. All raster traffic is synthetic. Use --enable-event-simulate."""
 import argparse
 from types import SimpleNamespace
+from unittest.mock import patch
 import importlib
 import json
 from pathlib import Path
@@ -18,7 +19,7 @@ addon = importlib.import_module(root.name)
 viewport = addon.viewport
 api = addon.map_overlay
 surface = importlib.import_module(root.name+'.map_overlay.surface')
-from blosm.map_overlay.area import read
+from blosm.map_overlay.area import read, write
 from blosm.map_overlay.runtime import target
 from blosm.map_overlay import runtime
 from blosm.viewport.ui import InputEvent
@@ -483,6 +484,8 @@ def layouts():
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
         bar = m.footer
         check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
+        check('OK and Cancel outside canvas '+name,bar.apply==m.apply.rect and bar.cancel==m.cancel.rect
+              and not any(b.overlaps(m.view.rect) or b.overlaps(bar.credit) for b in (bar.apply,bar.cancel)))
         d = bar.details
         original = m.draft.bounds,m.view.center,m.view.zoom
         dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)
@@ -497,14 +500,14 @@ def layouts():
         dispatch(s,'LEFTMOUSE','PRESS',r.x+42,r.y+95)
         dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y+5)
         check('stable while dragging '+name,m.footer==bar and m.draft.bounds!=original[0]
-              and m.draft.geometry(m.view)[0].y>=r.y+4.99)
+              and m.draft.bounds==read(window.scene.blosm) and m.draft.geometry(m.view)[0].y>=r.y+4.99)
         if name=='wide':
             s.invalidate()
             yield
             screenshot('drag')
         m.escape()
         s.invalidate()
-        check('cancel restores draft '+name,m.draft.bounds==original[0])
+        check('cancel restores draft '+name,read(window.scene.blosm)==m.draft.bounds==original[0])
         if panel.visible:
             check('visible art '+name,any(panel.images.values()))
             r = panel.rect
@@ -594,6 +597,85 @@ def click(session, b):
             x=region.x+round(s*(r.x+r.width/2)),y=region.y+round(s*(r.y+r.height/2)))
 
 
+def live_bounds(settings, original):
+    s = api.open_area(bpy.context)
+    m = s.surface
+    for name,value in (('minLon',2.30),('maxLon',2.36),('minLat',48.84),('maxLat',48.88)):
+        setattr(settings,name,value)
+        check('panel updates '+name,read(settings)==m.draft.bounds)
+    yield from settle(s)
+    _,handles = m.draft.geometry(m.display)
+    check('distant panel edits brought into view',all(m.view.rect.contains(*p) for p in handles.values()))
+    before = read(settings)
+    x,y = handles['ne']
+    dispatch(s,'LEFTMOUSE','PRESS',x,y)
+    dispatch(s,'MOUSEMOVE','NOTHING',x-24,y-25)
+    check('live resize',read(settings)==m.draft.bounds!=before and settings.minLon==before.west)
+    m.escape()
+    check('gesture Escape restores only this resize',read(settings)==m.draft.bounds==before)
+    m.use_view()
+    check('Use view updates fields',read(settings)==m.draft.bounds!=before)
+    click(s,m.cancel)
+    yield
+    yield
+    check('Cancel resets map and panel edits',s.closed and read(settings)==original)
+
+    s = api.open_area(bpy.context)
+    settings.maxLon += .001
+    click(s,s.surface.exit)
+    yield
+    yield
+    check('X restores original coordinates',s.closed and read(settings)==original)
+
+    s = api.open_area(bpy.context)
+    s.surface.use_view()
+    for value in ('PRESS','RELEASE'):
+        window.event_simulate(type='ESC',value=value,x=region.x+region.width//2,y=region.y+region.height//2)
+    yield
+    yield
+    check('Escape closes and restores coordinates',s.closed and read(settings)==original)
+
+    s = api.open_area(bpy.context)
+    settings.maxLat += .001
+    s = api.open_area(bpy.context)
+    check('replacement starts at original coordinates',read(settings)==s.surface.draft.bounds==original)
+    s.surface.use_view()
+    bpy.ops.blosm.close_viewport()
+    check('sidebar Cancel restores original coordinates',s.closed and read(settings)==original)
+
+    s = api.open_area(bpy.context)
+    settings.minLat += .0001
+    edited = read(settings)
+    s.surface.commit()
+    check('OK keeps the most recent panel edit',s.closed and read(settings)==edited!=original)
+    write(settings,original)
+
+    received = []
+    def capture(operator,context):
+        received.append((viewport.current(),read(context.scene.blosm),read(addon.blenderApp.app)))
+        return {'FINISHED'}
+    with patch.object(addon.BLOSM_OT_ImportData,'importOsm',capture):
+        point = api.open_point(bpy.context,lambda *_: None)
+        settings.maxLon += .0001
+        check('Import ignores point picker',bpy.ops.blosm.import_data()=={'FINISHED'}
+              and not point.closed and received.pop()==(point,read(settings),read(settings)))
+        point.request_close()
+        check('point picker preserves panel edits',read(settings)!=original)
+        write(settings,original)
+        s = api.open_area(bpy.context)
+        settings.minLat = settings.maxLat
+        check('invalid import stays editable',bpy.ops.blosm.import_data()=={'CANCELLED'}
+              and not received and not s.closed)
+        settings.minLat = original.south
+        s.surface.use_view()
+        settings.maxLon += .0002
+        latest = read(settings)
+        check('import operator',bpy.ops.blosm.import_data('INVOKE_DEFAULT')=={'FINISHED'})
+        check('close before capturing latest bounds',s.closed and read(settings)==latest
+              and received==[(None,latest,latest)])
+    write(settings,original)
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
@@ -620,15 +702,12 @@ def scenario():
     settings.minLon = b.east+1
     s = api.open_area(bpy.context)
     check('invalid draft',not s.surface.apply.enabled and s.surface.view.zoom==2)
+    check('Cancel available for invalid bounds',s.surface.cancel.visible and s.surface.cancel.enabled)
+    settings.minLon = b.west
     s.request_close()
     check('preserved original invalid bounds',settings.minLon>b.east)
     settings.minLon = b.west
-    s = api.open_area(bpy.context)
-    settings.minLat += .0001
-    s.surface.commit()
-    check('manual edit wins',not s.closed and settings.minLat!=b.south)
-    s.request_close()
-    settings.minLat = b.south
+    yield from live_bounds(settings,b)
     bpy.ops.ed.undo_push(message='Original bounds')
     check('sidebar operator',bpy.ops.blosm.select_extent()=={'FINISHED'})
     s = viewport.current()
@@ -644,6 +723,11 @@ def scenario():
     for _ in range(4):
         yield
     check('sidebar remains available',s is viewport.current())
+    sidebar = next(r for r in area.regions if r.type=='UI')
+    sidebar.active_panel_category = 'Blosm'
+    m.fit_draft()
+    yield from settle(s)
+    bpy.ops.screen.screenshot(filepath=str(folder/'panel.png'))
     area.spaces.active.show_region_ui = False
     for _ in range(4):
         yield
@@ -651,8 +735,9 @@ def scenario():
     x,y = r.x+r.width*.5,r.y+r.height*.5
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
     dispatch(s,'MOUSEMOVE','NOTHING',x+32,y+30)
+    check('live move updates all fields',read(settings)==m.draft.bounds!=b)
     dispatch(s,'LEFTMOUSE','RELEASE',x+32,y+30)
-    check('moved private selection',m.draft.bounds!=b and read(settings)==b)
+    check('moved selection stays synchronized',read(settings)==m.draft.bounds!=b)
     bpy.ops.screen.screenshot(filepath=str(folder/'area.png'))
     click(s,m.apply)
     yield
@@ -670,7 +755,7 @@ def scenario():
 
     s = api.open_point(bpy.context,receive)
     m = s.surface
-    check('point mode controls',m.draft is None and not m.apply.visible)
+    check('point mode controls',m.draft is None and not m.apply.visible and not m.cancel.visible)
     r = m.view.rect
     x,y = r.x+r.width*.5,r.y+r.height*.5
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
@@ -685,10 +770,12 @@ def scenario():
     check('one close-before-open handoff',s.closed and calls==[(None,expected)] and viewport.current())
     check('unchanged bounds',read(window.scene.blosm)==b)
     s = api.open_area(bpy.context)
+    scene = window.scene
+    s.surface.use_view()
     window.scene = bpy.data.scenes.new('Other')
     for _ in range(4):
         yield
-    check('owner switch',s.closed)
+    check('owner switch',s.closed and read(scene.blosm)==b)
 
 
 steps = scenario()

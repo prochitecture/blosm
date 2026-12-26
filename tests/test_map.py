@@ -21,7 +21,9 @@ class Area(unittest.TestCase):
                 f = footer(r,cw)
                 self.assertEqual(f.canvas.y+f.canvas.height,295)
                 self.assertEqual(f.canvas.y,f.bar.y+f.bar.height)
-                boxes = [f.details,f.apply,f.credit]+([f.scale] if f.scale else [])
+                boxes = [f.details,f.apply,f.cancel,f.credit]+([f.scale] if f.scale else [])
+                self.assertGreaterEqual(f.apply.width,58)
+                self.assertGreaterEqual(f.cancel.width,70)
                 for i,b in enumerate(boxes):
                     self.assertFalse(f.canvas.overlaps(b))
                     self.assertTrue(f.bar.contains(b.x,b.y))

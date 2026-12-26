@@ -22,10 +22,18 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
 - **Fit** brings the draft back into view. **Use view** draws an inset rectangle
   in the current view. An invalid starting extent opens a fallback view at
   40° N, 0° E, zoom 2. Draw a valid rectangle before applying.
-- **Select area** updates the four existing extent fields in one undoable step.
-  The user starts the import separately. An intervening edit or target change
-  prevents publication. Esc first dismisses a gesture, popup or focused editor.
-  Esc again or the map's × cancels. Closing the news panel leaves the map open.
+- Drawing, moving or resizing the rectangle updates the four Blosm coordinates
+  as you drag. The sidebar labels the edges **N**, **W**, **E** and **S** while
+  the map is open. Editing the fields, pasting coordinates or using **from active**
+  updates the rectangle. The map refits if the new area falls outside the view.
+- **OK** keeps the current coordinates and closes the map. **Cancel** restores
+  all four coordinates from when you opened the map, including any you edited
+  in the sidebar. Both buttons appear in the map footer and the Blosm sidebar.
+  The map's × also cancels. Esc first dismisses a gesture, popup or focused
+  editor. With none active, Esc over the map cancels the selection.
+- **Import** accepts the current coordinates, closes the map and starts the
+  selected import. Invalid bounds keep the map open so you can correct them.
+  Closing the news panel leaves the map open.
 - Over the canvas, **N** toggles Blender's sidebar when the search field has
   no text focus. Opening the sidebar recalculates the available rectangle.
 

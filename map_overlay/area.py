@@ -1,6 +1,6 @@
-"""Private draft and measurements. No dependency on a scene or importer."""
+"""Area editing and measurements. No dependency on a scene or importer."""
 from dataclasses import astuple, dataclass
-from math import cos, radians, sin, isnan
+from math import cos, radians, sin
 from struct import pack, unpack
 
 from .geo import GeoBounds, GeoPoint
@@ -13,9 +13,10 @@ def read(settings):
     return GeoBounds(settings.minLon,settings.minLat,settings.maxLon,settings.maxLat)
 
 
-def unchanged(settings, original):
-    return all(a==b or (isnan(a) and isnan(b))
-               for a,b in zip(astuple(read(settings)),astuple(original)))
+def write(settings, bounds):
+    for name,value in zip(('minLon','minLat','maxLon','maxLat'),astuple(bounds)):
+        if getattr(settings,name) != value:
+            setattr(settings,name,value)
 
 
 def stored(bounds):
@@ -43,7 +44,17 @@ class Footer:
     details: Rect
     credit: Rect
     apply: Rect
+    cancel: Rect
     scale: Rect | None
+
+
+def actions(right, y, width=160):
+    """Keep OK and Cancel together, including in the compact layout."""
+    width = min(160,width)
+    gap = 6
+    ok = (width-gap-12)/2
+    cancel = width-gap-ok
+    return Rect(right-width,y,ok,32), Rect(right-cancel,y,cancel,32)
 
 
 def footer(r, credit_width):
@@ -54,25 +65,25 @@ def footer(r, credit_width):
         return None
     right = x+w-10
     scale = None
-    if w >= credit_width+354+124+40:
+    if w >= credit_width+354+160+40:
         height = 60
         details = Rect(x+10,y+5,354,50)
-        apply = Rect(right-124,y+14,124,32)
+        apply,cancel = actions(right,y+14)
         credit = Rect(apply.x-10-credit_width,y+29,credit_width,27)
         scale = Rect(credit.x+(credit.width-112)/2,y+2,112,27)
-    elif w >= max(124,credit_width)+330:
+    elif w >= max(160,credit_width)+330:
         height = 72
         credit = Rect(right-credit_width,y+40,credit_width,27)
-        apply = Rect(right-124,y+5,124,32)
+        apply,cancel = actions(right,y+5)
         details = Rect(x+10,y+11,min(354,min(credit.x,apply.x)-x-20),50)
     else:
         height = 90
         details = Rect(x+10,y+39,w-20,50)
         credit = Rect(x+10,y+7,credit_width,27)
-        apply = Rect(right-124,y+5,124,32)
+        apply,cancel = actions(right,y+5,w-credit_width-30)
         if apply.x >= credit.x+credit.width+124:
             scale = Rect(credit.x+credit.width+6,credit.y,112,27)
-    return Footer(Rect(x,y+height,w,h-height),Rect(x,y,w,height),details,credit,apply,scale)
+    return Footer(Rect(x,y+height,w,h-height),Rect(x,y,w,height),details,credit,apply,cancel,scale)
 
 
 class Draft:

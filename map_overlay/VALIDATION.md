@@ -6,6 +6,23 @@ criteria. The [guide](README.md) covers controls, privacy and provider APIs.
 Run names below refer to local evidence under
 `C:/dev/workspace/artifacts/map_news_01a2acde/`.
 
+## Live area selection
+
+The [Blender interaction tests](../tests/check_map.py) passed 42 checks each
+on 5.3.0 and 4.5.9 LTS (`area_final53` and `area_final45`). They cover edits
+to all four fields, automatic fitting, dragging and resizing, confirmation,
+restoring the opening values, Undo, and changing scenes. Import captured the
+latest bounds after closing the area picker. Point selection stayed independent.
+
+In a separate Blender 5.3 run (`area_import_final`), simulated input changed
+the western edge of the Andorra selection from 1.514° to 1.516° in the
+sidebar and clicked Import. The local PBF import produced 537 building faces
+with its origin at the center of the edited bounds.
+
+The 5.3 offline layout run (`area_layouts53`) checked the footer and gestures
+at four interface scales. After Fit, all eight handles were clear of the
+controls, including the offline Retry button.
+
 ## Google 2D area maps
 
 The [protocol tests](../tests/test_map_google.py) inspect session creation

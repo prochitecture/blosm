@@ -12,7 +12,7 @@ from ..viewport.raster import Raster
 from ..viewport.session import Surface
 from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
-from .area import Draft, RADIUS, dimensions, distance, footer, read, stored, unchanged
+from .area import Draft, RADIUS, actions, dimensions, distance, footer, read, stored, write
 from .geo import View, Zoom, project, inverse
 from .google import Google, STYLES, api_key
 from .runtime import preferences, tile_cache, target
@@ -32,7 +32,8 @@ class Map(Surface):
     zoom_delay = .08
     close_label = 'Cancel map selection'
     escape_inside_only = True
-    applying = False
+    draft = None
+    writing = panel_pending = False
     drag = tiles = queue = None
     status = ''
     layer = ''
@@ -65,8 +66,7 @@ class Map(Surface):
         super().attach(session)
         session.hide_view_controls()
         settings = session.scene.blosm
-        self.owner = target(settings)
-        if not self.owner and not self.point:
+        if not self.point and not target(settings):
             raise RuntimeError('Choose an import that uses an extent')
         self.draft = None if self.point else Draft(read(settings))
         self.prefs = preferences()
@@ -90,7 +90,8 @@ class Map(Surface):
         self.mode = button('mode','Pan',self.toggle)
         self.fit = button('fit','Fit',self.fit_draft)
         self.use = button('use','Use view',self.use_view)
-        self.apply = button('apply','Select area',self.commit,'CHECK')
+        self.apply = button('apply','OK',self.commit,'CHECK')
+        self.cancel = button('cancel','Cancel',session.request_close)
         self.news = News(self)
         self.root.children.append(self.news.button)
         self.menu = Choices('sources', self.choose)
@@ -105,17 +106,53 @@ class Map(Surface):
     def capturing(self):
         return bool(self.drag or self.router.capture)
 
+    def publish(self):
+        """Preview a map edit in RNA without feeding its four updates back into the map."""
+        settings = self.session.scene.blosm
+        self.writing = True
+        try:
+            write(settings,self.draft.bounds)
+        finally:
+            self.writing = False
+        # Match Blender's float precision. Keep out-of-domain gestures invalid
+        # even when a property would silently clamp them to the edge of the map.
+        if not self.draft.bounds.error():
+            self.draft.bounds = read(settings)
+        self.panel_pending = False
+        self.refresh()
+        self.session.invalidate()
+
+    def panel_edit(self, settings):
+        if self.writing:
+            return
+        self.draft.bounds = read(settings)
+        # Paste and From active write four properties in a row. Reframe once
+        # after all of them have arrived, outside the RNA update callback.
+        if not self.panel_pending:
+            self.panel_pending = True
+            self.session.next_poll = 0.
+            self.session.request_animation()
+
+    def show_panel_edit(self):
+        self.panel_pending = False
+        if self.drag and not self.panning:
+            self.end_drag()
+        if not self.draft.error():
+            box,_ = self.draft.geometry(self.view)
+            r = self.view.rect
+            if (box.x < r.x+8 or box.x+box.width > r.x+r.width-8 or box.y < r.y+8
+                    or box.y+box.height > r.y+r.height-self.fit_top() or max(box.width,box.height) < 20):
+                self.fit_draft()
+        self.refresh()
+        self.session.invalidate()
+
     def validation(self):
         if self.point:
             return self.point.status
-        settings = self.session.scene.blosm
-        if target(settings) != self.owner:
-            return 'Import target changed. Reopen the map'
-        if not unchanged(settings,self.draft.original):
-            return 'Extent edited elsewhere. Reopen the map'
+        owner = target(self.session.scene.blosm)
         error = self.draft.error()
-        if not error:
-            check = getattr(self.owner[1],'validate_extent',None)
+        if not error and owner:
+            check = getattr(owner[1],'validate_extent',None)
             if check:
                 try:
                     error = check(stored(self.draft.bounds))
@@ -124,14 +161,9 @@ class Map(Surface):
         return error
 
     def commit(self):
-        if self.point or self.validation():
-            return
-        self.applying = True
-        try:
+        if self.draft and not self.validation():
             with self.session.context():
                 bpy.ops.blosm.apply_map_extent()
-        finally:
-            self.applying = False
 
     def toggle(self):
         self.draft.mode = self.mode.label
@@ -143,15 +175,18 @@ class Map(Surface):
             self.fit_bounds()
             self.move_from(start)
 
+    def fit_top(self):
+        # Leave room for the status strip and Retry when they cover the map.
+        if self.footer and (not self.online or getattr(self,'message','')):
+            return 126
+        return 92
+
     def fit_bounds(self):
-        if self.footer:
-            self.view.fit(self.draft.bounds,top=92,bottom=18)
-        else:
-            self.view.fit(self.draft.bounds)
+        self.view.fit(self.draft.bounds,top=self.fit_top(),bottom=18 if self.footer else 85)
 
     def use_view(self):
         self.draft.use_view(self.display)
-        self.refresh()
+        self.publish()
 
     def source_menu(self):
         self.search.service.clear()
@@ -227,10 +262,11 @@ class Map(Surface):
         if self.footer:
             self.credit.rect = self.footer.credit
             self.apply.rect = self.footer.apply
+            self.cancel.rect = self.footer.cancel
             self.scale_box = self.footer.scale
         else:
             self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
-            self.apply.rect = Rect(right-124,y+(10 if w>cw+165 else 43),124,32)
+            self.apply.rect,self.cancel.rect = actions(right,y+(10 if w>=cw+190 else 43),max(120,w-20))
             self.scale_box = Rect(x+16+cw,y+10,112,27) if w>cw+320 else None
         self.credit.visible = not self.blocked
         self.mode.rect = Rect(x+10,top-71,62,29)
@@ -242,10 +278,10 @@ class Map(Surface):
         self.zoom_out.rect = Rect(right-32,top-107,32,31)
         for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
-        self.apply.visible = not self.blocked and h>=180
+        self.apply.visible = self.cancel.visible = not self.blocked and self.draft is not None
         self.source_button.visible &= w>=360 and bool(self.google or len(maps.all())>1 or layers.all())
         if self.point:
-            self.mode.visible = self.fit.visible = self.use.visible = self.apply.visible = False
+            self.mode.visible = self.fit.visible = self.use.visible = False
             self.source_button.visible &= self.provider is None
         self.notice = Rect(x+10,top-109,min(365,w-60),30)
         self.retry.rect = Rect(self.notice.x+self.notice.width-68,self.notice.y+2,66,26)
@@ -339,6 +375,8 @@ class Map(Surface):
         self.session.invalidate()
 
     def tick(self, budget_seconds):
+        if self.panel_pending:
+            self.show_panel_edit()
         if self.provider:
             from ..imagery import is_selected
             if not is_selected(bpy.context,self.provider.id) or self.source not in maps.all():
@@ -396,6 +434,7 @@ class Map(Surface):
         if self.capturing:
             if self.drag and not self.panning:
                 self.draft.bounds = self.draft.before
+                self.publish()
             self.cancel_gesture()
             self.refresh()
         elif self.menu.visible:
@@ -412,6 +451,8 @@ class Map(Surface):
         key = event.type
         if key.startswith('TIMER'):
             return PASS_THROUGH
+        if self.panel_pending:
+            self.show_panel_edit()
         x,y = event.x,event.y
         if self.drag:
             if key=='MOUSEMOVE' or (key==self.drag.press.type and event.value=='RELEASE'):
@@ -427,14 +468,15 @@ class Map(Surface):
                         if self.footer:
                             y = max(y,self.view.rect.y+8)
                         self.draft.drag(self.display.point(x,y))
-                        self.refresh()
+                        self.publish()
                 if key!='MOUSEMOVE':
                     if self.point and key=='LEFTMOUSE' and self.drag.release(x,y) and self.view.rect.contains(x,y):
                         self.point.select(self.display.point(x,y))
                         self.refresh()
                     self.end_drag()
             return HANDLED
-        if key=='LEFTMOUSE' and event.value=='PRESS' and self.exit.contains(x,y) and not self.capturing:
+        if (key=='LEFTMOUSE' and event.value=='PRESS' and not self.capturing
+                and any(b.visible and b.contains(x,y) for b in (self.exit,self.apply,self.cancel))):
             return self.router.handle(event)
         if self.menu.visible and key=='LEFTMOUSE' and event.value=='PRESS' and not self.menu.contains(x,y):
             self.menu.reset([])
@@ -539,6 +581,11 @@ class Map(Surface):
         painter.rect(Rect(box.x+6,box.y+3,step/m,2),painter.theme.panel.text)
 
     def detach(self, reason):
+        if self.draft and reason != 'APPLIED':
+            try:
+                write(self.session.scene.blosm,self.draft.original)
+            except ReferenceError:
+                pass  # The owning scene has been removed.
         if self.point and hasattr(self.point,'queue'):
             self.point.cancel()
         if self.queue is not None:

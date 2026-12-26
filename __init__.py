@@ -339,6 +339,13 @@ class BLOSM_OT_ImportData(bpy.types.Operator):
         if progressiveImport.is_busy():
             self.report({'WARNING'}, 'A Blosm import is already running')
             return {'CANCELLED'}
+        from .map_overlay.runtime import area_session, accept_area
+        session = area_session(context.scene)
+        if session:
+            error = accept_area(session)
+            if error:
+                self.report({'WARNING'}, error)
+                return {'CANCELLED'}
         a = blenderApp.app
         dataType = context.scene.blosm.dataType
         
