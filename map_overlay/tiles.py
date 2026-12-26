@@ -2,12 +2,12 @@
 from collections import OrderedDict
 from dataclasses import replace
 from hashlib import sha256
-from time import monotonic
+from time import monotonic, time
 from urllib.parse import urlsplit
 from ..downloads.preview import message
 from .cache import expiry, validators
 from .sources import TILES
-from .google import Google
+from .google import Google, tile_deadline
 
 
 class Tiles:
@@ -23,6 +23,11 @@ class Tiles:
         self.fades = {}
         self.transient = set()
         self.outgoing = {}
+        # Idle Google textures share the map budget, but cannot be drawn
+        # until the new viewport and the tile's freshness are checked.
+        self.idle = OrderedDict()
+        self.reuse = {}
+        self.restored = False
         self.frame = []
         self.panning = False
         self.next_batch = 0.
@@ -31,6 +36,7 @@ class Tiles:
         previous = getattr(self,'source',None)
         if isinstance(previous,Google) and previous is not source:
             previous.stop(self.queue)
+            self.discard_requests()
         self.source, self.prefs = source, prefs
         self.panning = panning
         # A change in the configured Standard server is also a style change.
@@ -38,7 +44,8 @@ class Tiles:
         if source.id=='osm' and not source.unavailable(prefs):
             server = urlsplit(getattr(prefs,'mapTiles',TILES))
             variant = sha256((server.netloc+server.path).encode()).hexdigest()[:16]
-        if previous is not None and (previous.size != source.size or not previous.cache and previous is not source):
+        if previous is not None and previous is not source and (
+                previous.size != source.size or not previous.cache or isinstance(source,Google)):
             self.release_all()
         self.capacity = min(192,(48<<20)//(4*source.size**2))
         prefix = ('tile',source.id,source.style,variant,layer)
@@ -50,14 +57,16 @@ class Tiles:
             source.plan(self.visible)
         # A zoom can finish before the first reply. Keep the displayed
         # Google tiles and their attribution through the replacement fade.
-        for key in self.transient.copy():
+        for key in list(self.textures):
+            if key not in self.transient:
+                continue
             if key in self.visible:
                 self.outgoing.pop(key,None)
             elif (same_grid and isinstance(source,Google) and source.credit
                   and (motion or key in self.outgoing)):
                 self.outgoing.setdefault(key,source.credit)
             else:
-                self.release(key)
+                self.retire(key)
         self.queue.retain('tile', self.visible, grace=.25 if same_grid else 0.)
         self.sent.intersection_update(self.visible)
         for items in (self.failed,self.ready):
@@ -69,25 +78,50 @@ class Tiles:
                 self.textures.move_to_end(key)
         self.evict()
 
-    def release(self, key):
+    def retire(self, key):
         self.outgoing.pop(key,None)
         self.fades.pop(key,None)
         self.transient.discard(key)
-        self.textures.pop(key).release()
+        ref = self.textures.pop(key)
+        if key in self.reuse:
+            self.idle[key] = ref
+        else:
+            ref.release()
+
+    def release(self, key):
+        self.reuse.pop(key,None)
+        if key in self.idle:
+            self.idle.pop(key).release()
+        else:
+            self.retire(key)
 
     def release_all(self):
-        for key in list(self.textures):
+        for key in [*self.textures,*self.idle]:
             self.release(key)
+        self.restored = False
         self.frame.clear()
 
-    def evict(self):
-        while len(self.textures)>self.capacity:
-            self.release(next(iter(self.textures)))
+    def evict(self, reserve=0):
+        while len(self.textures)+len(self.idle)+reserve>self.capacity:
+            # Keep visible validators paired with their textures during a 304.
+            key = next((k for k in self.idle if k not in self.visible),None)
+            self.release(key if key is not None else next(iter(self.textures)))
+
+    def discard_requests(self):
+        # A replacement key can have exactly the same style and cell IDs.
+        self.queue.retain('tile')
+        self.sent.clear()
+        self.ready.clear()
+        self.failed.clear()
 
     def retry(self):
-        self.failed.clear()
         if isinstance(getattr(self,'source',None),Google):
-            self.source.retry()
+            self.source.retry(self.queue)
+            self.discard_requests()
+            self.release_all()
+            self.session.invalidate()
+        else:
+            self.failed.clear()
 
     def complete(self, ticket, key, response, error):
         self.sent.discard(key)
@@ -97,22 +131,73 @@ class Tiles:
             self.failed[key] = message(error)
             self.session.invalidate()
         else:
-            self.ready[key] = response
+            self.ready[key] = response,time()
+
+    def remember(self, key, headers, received):
+        self.reuse.pop(key,None)
+        if not self.source.gpu_cache:
+            return
+        deadline = tile_deadline(headers,received)
+        if deadline is not None:
+            # A validating response supplies its own Date and Age.
+            keep = {k:v for k,v in headers.items()
+                    if k in ('Cache-Control','Expires','Vary','ETag','Last-Modified')}
+            self.reuse[key] = deadline,keep
+
+    def restore(self, key):
+        self.textures[key] = self.idle.pop(key)
+        self.transient.add(key)
+        if self.outgoing:
+            self.fades[key] = 0.
+        self.restored = True
+
+    def reuse_visible(self, until):
+        now = time()
+        for key in self.visible:
+            if key not in self.idle or key in self.failed or key in self.sent or key in self.ready:
+                continue
+            deadline,headers = self.reuse[key]
+            if now>=deadline:
+                if not validators(headers):
+                    self.release(key)
+                continue
+            if monotonic()>=until:
+                break
+            if self.source.covers(*key[-3:]):
+                self.restore(key)
+            else:
+                self.failed[key] = 'No imagery here. Zoom out'
 
     def prepare(self, online, budget):
         until = monotonic()+budget
         if isinstance(self.source,Google):
+            self.restored = False
+            if self.source.needs_reset(online):
+                self.retry()
             if not self.visible or not self.source.prepare(self.queue,self.session,online):
                 return bool(self.source.pending)
+            if self.idle:
+                self.reuse_visible(until)
+                if self.restored:
+                    self.session.invalidate()
+                    return True
         if self.ready:
             # The visible grid is ordered from the center out, even after a pan.
             key = next(k for k in self.visible if k in self.ready)
-            response = self.ready.pop(key)
+            response,received = self.ready.pop(key)
             headers,body = response.headers,response.body
             if response.status == 304:
+                if isinstance(self.source,Google):
+                    if key in self.idle:
+                        self.remember(key,{**self.reuse[key][1],**headers},received)
+                        self.restore(key)
+                    else:
+                        self.failed[key] = 'Invalid map reply'
+                    self.session.invalidate()
+                    return True
                 _,cached,body = self.cache.get(key)
                 headers = {**cached, **headers}
-            self.decode(key,body,headers)
+            self.decode(key,body,headers,received)
             return True
         # A continuous drag can last for seconds. Throttle batches from their
         # start, never postpone a visible request on every mouse move.
@@ -127,6 +212,8 @@ class Tiles:
                     self.failed[key] = 'No imagery here. Zoom out'
                     continue
                 fresh, headers, body = self.cache.get(key) if self.source.cache else (False,{},None)
+                if key in self.idle:
+                    headers = self.reuse[key][1]
                 if body and (fresh or not online):
                     self.decode(key,body,None)
                     return True
@@ -145,16 +232,20 @@ class Tiles:
                 self.failed[key] = 'Check map settings'
         return bool(self.sent)
 
-    def decode(self, key, body, headers):
+    def decode(self, key, body, headers, received=None):
         try:
+            if key in self.idle:
+                self.release(key)
+            self.evict(reserve=1)
             self.textures[key] = self.upload(body,self.source.size)
             # The first nonzero fade frame requests its own redraw. Drawing
             # at zero opacity can delay that frame on a busy 3D View.
             self.fades[key] = 0.
             if not self.source.cache or (headers is not None and expiry(headers,0) is None):
                 self.transient.add(key)
-            self.evict()
-            if headers is not None and self.source.cache:
+            if isinstance(self.source,Google) and headers:
+                self.remember(key,headers,time() if received is None else received)
+            elif headers is not None and self.source.cache:
                 self.cache.put(key, headers, body)
         except Exception:
             if self.source.cache:
@@ -182,7 +273,7 @@ class Tiles:
             rect = view.tile_rect(*key[-3:])
             if (not rect.overlaps(view.rect) or not self.visible or
                     (not motion and not any(rect.overlaps(r) for r in missing))):
-                self.release(key)
+                self.retire(key)
 
     def compose(self, view, motion=None):
         """Build a bounded draw list from resident textures only. No fallback IO."""

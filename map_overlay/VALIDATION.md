@@ -38,6 +38,26 @@ previously covered area, then resumes loading and verifies cleanup.
 Blender 5.3.0 and 4.5.9 each passed 71 checks (`blink53`, `blink45`).
 See `google_waiting.png` in each run for the delayed Roadmap frame.
 
+### Session GPU cache
+
+The [Google tests](../tests/test_map_google.py) use fake responses to check
+freshness, validators, replacement images, 304 replies, changed coverage,
+failed revalidation and session cleanup. They pan across 192 distinct cells,
+revisit the first cell and load a 193rd. The second texture is evicted before
+upload, keeping live RGBA8 textures within 48 MiB. A separate regression
+replaces the key with a tile waiting for upload at identical coordinates.
+The standalone suite passed 227 tests (`gpu_full.log`).
+
+The [Blender scenario](../tests/check_map.py) injects cache headers on
+local tiles. After a reverse zoom in each style and a return pan on Roadmap,
+it checks that the original GPU references are live and that the only new
+request is for viewport attribution. It also checks cleanup after removing
+the key, opening without tile reuse and exclusion from SQLite.
+Blender 5.3.0 and 4.5.9 each passed 81 checks (`gpu_final53` and
+`gpu_final45`). The 5.3 offline run passed 22 checks (`gpu_area53`).
+The capture `google_cache_menu.png` shows both choices. These runs
+used no real API key or Google traffic.
+
 ## Results by stage
 
 The original theme and panorama checks passed before changes

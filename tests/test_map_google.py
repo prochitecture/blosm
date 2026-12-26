@@ -12,10 +12,36 @@ from map_fixture import Transport,Session
 from fixture.downloads import Response
 from fixture.downloads.preview import Queue
 from fixture.map_overlay.cache import Cache
-from fixture.map_overlay.google import Google,STYLES
+from fixture.map_overlay.google import Google,STYLES,tile_deadline
 from fixture.map_overlay.geo import View, Zoom
 from fixture.map_overlay.tiles import Tiles
 from fixture.viewport.ui import Rect
+
+
+FRESH = {'Cache-Control':'private, max-age=86400, must-revalidate, no-transform',
+         'Vary':'Origin, X-Origin, Referer','ETag':'"tile1"'}
+
+
+class TileFreshness(unittest.TestCase):
+    def test_explicit_lifetime_and_age(self):
+        headers = {'Cache-Control':'private, max-age=60, must-revalidate, no-transform',
+                   'Vary':'Origin, X-Origin, Referer','Date':'Thu, 01 Jan 1970 00:01:40 GMT',
+                   'Expires':'Thu, 01 Jan 1970 00:01:40 GMT'}
+        self.assertEqual(tile_deadline(headers,110),160)
+        self.assertEqual(tile_deadline(dict(headers,Age='20'),110),150)
+        self.assertIsNone(tile_deadline(dict(headers,Age='60'),110))
+        self.assertEqual(tile_deadline({'Expires':headers['Expires']},90),100)
+
+    def test_revalidate_or_discard(self):
+        self.assertIsNone(tile_deadline({},100))
+        for control in ('no-cache, max-age=60','max-age=0','max-age=60foo','max-age=1, max-age=2'):
+            h = {'Cache-Control':control}
+            self.assertIsNone(tile_deadline(h,100))
+            self.assertLessEqual(tile_deadline(dict(h,ETag='"abc"'),100),100)
+        h = {'Cache-Control':'private, max-age=60','ETag':'"abc"'}
+        self.assertIsNone(tile_deadline({**h,'Cache-Control':'no-store, max-age=60'},100))
+        for vary in ('*','Cookie','Origin, Accept'):
+            self.assertIsNone(tile_deadline(dict(h,Vary=vary),100))
 
 
 class GoogleMaps(unittest.TestCase):
@@ -44,6 +70,149 @@ class GoogleMaps(unittest.TestCase):
         body = json.dumps(data).encode()
         self.queue.transport.results.append((0,Response(200,{},body),error))
         self.queue.step()
+
+    def pan(self,x,*,credit=True):
+        # A one-tile viewport translated by whole cells at a fixed zoom.
+        self.view.zoom = 8
+        self.view.center = ((x+.5)/256,.5/256)
+        self.tiles.plan(self.view,self.source,'',self.prefs,panning=True)
+        self.tiles.compose(self.view)
+        if credit:
+            self.source.accept_viewport(dict(copyright='Test'),self.source.target)
+        return next(iter(self.tiles.visible))
+
+    def revisit(self,headers=FRESH):
+        self.source.accept_session(self.session)
+        key = self.pan(0)
+        self.tiles.decode(key,b'first',headers)
+        ref = self.tiles.textures[key]
+        self.pan(1)
+        self.assertNotIn(key,self.tiles.textures)
+        self.pan(0)
+        self.assertFalse(self.tiles.frame)
+        return key,ref
+
+    def test_return_requires_viewport_then_reuses_texture_without_upload(self):
+        t = self.tiles
+        key,ref = self.revisit()
+        self.pan(1)
+        self.pan(0,credit=False)
+        self.assertEqual(urlsplit(self.send().url).path,'/tile/v1/viewport')
+        self.assertNotIn(key,t.textures)
+        self.reply(dict(copyright='New credit'))
+        self.assertTrue(t.prepare(True,1))
+        t.compose(self.view)
+        self.assertIs(t.textures[key],ref)
+        self.assertEqual(t.frame,[(key,t.visible[key],1.)])
+        self.assertEqual(self.source.credit,'New credit')
+        self.assertEqual(self.queue.submissions,1)
+        self.assertFalse(self.queue)
+        self.assertFalse(t.cache.db.execute('SELECT 1 FROM tiles').fetchall())
+
+    def test_304_refresh_reuses_gpu_only(self):
+        t = self.tiles
+        key,ref = self.revisit({**FRESH,'Cache-Control':'no-cache'})
+        self.assertEqual(self.send().headers['If-None-Match'],'"tile1"')
+        self.assertFalse(t.textures)
+        self.queue.transport.results.append((0,Response(304,{'Cache-Control':'max-age=60'},b''),None))
+        self.queue.step()
+        t.prepare(True,1)
+        self.assertIs(t.textures[key],ref)
+        self.pan(1)
+        self.pan(0)
+        t.prepare(True,1)
+        self.assertIs(t.textures[key],ref)
+        self.assertFalse(self.queue)
+        self.assertFalse(t.cache.db.execute('SELECT 1 FROM tiles').fetchall())
+
+    def test_expired_tile_changed_on_server(self):
+        released = []
+        t = self.tiles
+        t.upload = lambda body,_:SimpleNamespace(release=lambda:released.append(body))
+        key,ref = self.revisit(dict(FRESH,Age='86400'))
+        self.assertEqual(self.send().headers['If-None-Match'],'"tile1"')
+        self.queue.transport.results.append((0,Response(200,dict(FRESH,ETag='"tile2"'),b'next'),None))
+        self.queue.step()
+        t.prepare(True,1)
+        self.assertIsNot(t.textures[key],ref)
+        self.assertEqual(released,[b'first'])
+        self.assertEqual(t.reuse[key][1]['ETag'],'"tile2"')
+
+    def test_no_store_or_disabled_drops_texture(self):
+        for enabled,headers in ((True,{**FRESH,'Cache-Control':'no-store'}),(False,FRESH)):
+            self.source.gpu_cache = enabled
+            key,_ = self.revisit(headers)
+            self.assertFalse(self.tiles.idle or self.tiles.reuse)
+            self.assertNotIn('If-None-Match',self.send().headers)
+            self.reply()
+            self.tiles.retry()
+            self.tiles.next_batch = 0.
+
+    def test_stale_tile_hidden_on_error_or_changed_coverage(self):
+        key,_ = self.revisit({**FRESH,'Cache-Control':'max-age=0, must-revalidate'})
+        self.send()
+        self.reply(error=TimeoutError())
+        self.tiles.prepare(True,1)
+        self.assertIn(key,self.tiles.failed)
+        self.assertFalse(self.tiles.textures)
+        self.pan(1)
+        self.pan(0)
+        self.source.regions = [(1.,1.,2.,2.)]
+        self.tiles.prepare(True,1)
+        self.assertIn('Zoom out',self.tiles.failed[key])
+        self.assertFalse(self.tiles.textures or self.queue)
+
+    def test_session_boundaries_clear_idle_and_active_textures(self):
+        t = self.tiles
+        for reason in ('offline','expiry','retry','style','key'):
+            with self.subTest(reason=reason):
+                self.source.accept_session(self.session)
+                t.decode(self.pan(0),b'first',FRESH)
+                t.decode(self.pan(1),b'second',FRESH)
+                self.assertTrue(t.idle and t.textures)
+                if reason=='offline':
+                    t.prepare(False,1)
+                elif reason=='expiry':
+                    self.source.expiry = time.time()+10
+                    self.assertEqual(self.send().method,'POST')
+                    self.reply(self.session)
+                elif reason=='retry':
+                    t.retry()
+                else:
+                    self.source = Google('Satellite',self.prefs.googleMapsApiKey if reason=='style' else 'new')
+                    t.plan(self.view,self.source,'',self.prefs)
+                self.assertFalse(t.textures or t.idle or t.reuse or self.queue)
+
+    def test_key_change_discards_pending_downloads_for_identical_grid(self):
+        self.source.accept_session(self.session)
+        self.source.accept_viewport(dict(copyright='Test'),self.source.target)
+        self.send()
+        self.reply()
+        self.assertTrue(self.tiles.ready)
+        other = Google('Hybrid','new-key')
+        self.tiles.plan(self.view,other,'',self.prefs)
+        self.assertFalse(self.tiles.ready or self.tiles.sent)
+
+    def test_shared_budget_lru_and_close(self):
+        self.source.accept_session(self.session)
+        t = self.tiles
+        live = set()
+        def upload(body,size):
+            live.add(body)
+            self.assertLessEqual(len(live)*size**2*4,48<<20)
+            return SimpleNamespace(release=lambda:live.remove(body))
+        t.upload = upload
+        for x in range(192):
+            t.decode(self.pan(x),x,FRESH)
+        self.assertEqual(t.capacity,len(live))
+        self.pan(0)
+        t.prepare(True,1)
+        t.decode(self.pan(192),192,FRESH)
+        self.assertEqual(live,set(range(193))-{1})
+        self.assertEqual(len(t.idle)+len(t.textures),192)
+        self.assertEqual(len(t.reuse),192)
+        t.close()
+        self.assertFalse(live or t.reuse or t.idle or t.textures)
 
     def test_delayed_zoom_keeps_old_pixels_through_last_fade(self):
         t = self.tiles

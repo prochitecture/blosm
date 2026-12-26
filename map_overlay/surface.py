@@ -169,15 +169,16 @@ class Map(Surface):
         if self.confirm:
             item,self.confirm = self.confirm,None
             self.menu.reset([])
-            if i!=2 or item not in self.google or item.unavailable(self.prefs):
+            if i not in (2,3) or item not in self.google or item.unavailable(self.prefs):
                 return
             item.confirmed = True
+            item.gpu_cache = i==2
         else:
             item = self.options[i][0]
             if item in self.google and not item.confirmed:
                 self.confirm = item
-                self.menu.reset(['Confirm your project permits using',item.name+' for this area selection.',
-                                 'Confirm and open','Cancel'],[0,1])
+                self.menu.reset(['Confirm your project permits',item.name+' for area selection.',
+                                 'Open with session GPU cache','Open without tile reuse','Cancel'],[0,1])
                 self.layout_menu()
                 return
         self.menu.reset([])
@@ -363,8 +364,6 @@ class Map(Surface):
         self.search.service.tick()
         if self.identity()!=self.services or self.online != bpy.app.online_access:
             self.menu.reset([])
-            if isinstance(self.source,Google):
-                self.source.stop(self.queue)
             self.tiles.retry()
             self.online = bpy.app.online_access
             self.layout(self.session.frame)
@@ -381,7 +380,7 @@ class Map(Surface):
         remaining = until-monotonic()
         drawable = not isinstance(self.source,Google) or self.copyright is not None
         work = stable and drawable and (remaining<=0 or self.tiles.prepare(self.online,remaining))
-        if work and self.tiles.fades:
+        if work and (self.tiles.fades or self.tiles.restored):
             self.tiles.compose(self.display,self.motion)
         art = self.news.tick(not work and not self.motion)
         if not polled or (self.queue.todo and not self.queue.active):

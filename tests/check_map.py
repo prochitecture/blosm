@@ -327,6 +327,7 @@ def latency():
 
 
 def google_maps(s):
+    from dataclasses import replace
     m = s.surface
     old = m.draft.bounds
     check('no key hides map menu',not m.source_button.visible)
@@ -334,6 +335,14 @@ def google_maps(s):
     s.next_poll = 0.
     yield from settle(s)
     check('key enables menu with OSM default',m.source_button.visible and m.source.id=='osm')
+    complete = m.tiles.complete
+    def google_reply(ticket,key,response,error):
+        if response and key[1].startswith('google_'):
+            headers = {'Cache-Control':'private, max-age=86400, must-revalidate, no-transform',
+                       'Vary':'Origin, X-Origin, Referer','ETag':'"local"'}
+            response = replace(response,headers=headers)
+        complete(ticket,key,response,error)
+    m.tiles.complete = google_reply
     def press(rect,row=None):
         x = rect.x+rect.width/2
         y = rect.y+rect.height/2 if row is None else rect.y+rect.height-(row+.5)*m.menu.row
@@ -347,6 +356,8 @@ def google_maps(s):
         sent = m.queue.submissions
         press(m.menu.rect,i)
         check('confirmation before '+style,m.confirm and sent==m.queue.submissions)
+        if i==1:
+            screenshot('google_cache_menu')
         press(m.menu.rect,2)
         yield from settle(s)
         check('display '+style,m.source.name=='Google '+style and m.source.credit=='Map data © Test provider'
@@ -355,6 +366,7 @@ def google_maps(s):
         if i==1:
             screenshot('roadmap_fixture')
         # Delay the destination beyond the easing interval in both directions.
+        original = dict(m.tiles.textures)
         old_zoom = m.view.zoom
         step = -1 if i==2 else 1
         prepare = m.tiles.prepare
@@ -377,15 +389,51 @@ def google_maps(s):
             m.tiles.prepare = prepare
             s.next_poll = 0.
         yield from settle(s)
-        check('Google releases outgoing tiles '+style,m.tiles.transient==m.tiles.visible.keys()
-              and not m.tiles.outgoing and all(k[-3]==old_zoom+step for k in m.tiles.transient))
-    check('Google tiles never written',not m.tiles.cache.db.execute(
-          "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
+        check('Google retires outgoing tiles '+style,m.tiles.transient==m.tiles.visible.keys()
+              and not m.tiles.outgoing and all(k[-3]==old_zoom+step for k in m.tiles.transient)
+              and m.tiles.idle.keys()==original.keys())
+        sent = m.queue.submissions
+        m.zoom(-step)
+        yield from settle(s)
+        check('Google reverse zoom reuses GPU textures '+style,m.tiles.visible.keys()==original.keys()
+              and all(m.tiles.textures[k] is ref and ref.texture is not None for k,ref in original.items()))
+        check('Google reverse zoom requests only attribution '+style,m.queue.submissions==sent+1)
+        if i==1:
+            r = m.view.rect
+            x,y = r.x+r.width*.5,r.y+r.height*.46
+            dispatch(s,'MIDDLEMOUSE','PRESS',x,y)
+            dispatch(s,'MOUSEMOVE','NOTHING',x+256,y)
+            yield from settle(s)
+            check('Google pan retires one column',bool(original.keys()-m.tiles.visible.keys()))
+            sent = m.queue.submissions
+            dispatch(s,'MOUSEMOVE','NOTHING',x,y)
+            dispatch(s,'MIDDLEMOUSE','RELEASE',x,y)
+            yield from settle(s)
+            check('Google return pan reuses GPU column',m.queue.submissions==sent+1
+                  and m.tiles.visible.keys()==original.keys()
+                  and all(m.tiles.textures[k] is ref for k,ref in original.items()))
     m.prefs.googleMapsApiKey = ''
     s.next_poll = 0.
     yield from settle(s)
+    check('key removal frees GPU cache',not m.tiles.idle and not m.tiles.reuse
+          and all(ref.texture is None for ref in original.values()))
     check('key removal restores OSM',m.source.id=='osm' and not m.google and not m.tiles.transient
           and m.draft.bounds==old and m.search.service.provider)
+    m.prefs.googleMapsApiKey = 'another-local-key'
+    s.next_poll = 0.
+    yield from settle(s)
+    press(m.source_button.rect)
+    press(m.menu.rect,1)
+    press(m.menu.rect,3)
+    yield from settle(s)
+    original = dict(m.tiles.textures)
+    m.zoom(1)
+    yield from settle(s)
+    check('Google can open without tile reuse',m.source.id=='google_roadmap' and not m.source.gpu_cache
+          and not m.tiles.idle and not m.tiles.reuse and all(ref.texture is None for ref in original.values()))
+    m.tiles.complete = complete
+    check('Google tiles never written',not m.tiles.cache.db.execute(
+          "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
 
 
 def layouts():

@@ -1,10 +1,13 @@
 """Session-scoped Google 2D maps for the area picker. No persistent imagery."""
 import json
+import re
+from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlencode
 
 from ..downloads import Request
 from ..downloads.preview import message
+from .cache import validators
 from .geo import inverse
 
 BASE = 'https://tile.googleapis.com'
@@ -22,6 +25,32 @@ def bounds(z,x0,y0,x1,y1):
                 east=min(179.99999999,se.lon))
 
 
+def tile_deadline(headers, received):
+    """Private, session-only reuse. No default lifetime for Google tiles."""
+    control = headers.get('Cache-Control','').lower()
+    vary = {field.strip().lower() for field in headers.get('Vary','').split(',')}
+    # These three headers are always absent from the tile requests.
+    if 'no-store' in control or vary - {'','origin','x-origin','referer'}:
+        return None
+    deadline = 0
+    if 'no-cache' not in control:
+        try:
+            date = parsedate_to_datetime(headers['Date']).timestamp() if 'Date' in headers else received
+            age = max(0,received-date,int(headers.get('Age','0')))
+            ages = [s.strip() for s in control.split(',') if s.strip().startswith('max-age')]
+            if ages:
+                match = re.fullmatch(r'max-age\s*=\s*(\d+|"\d+")',ages[0])
+                if match and len(ages)==1:
+                    deadline = received+int(match[1].strip('"'))-age
+            elif 'Expires' in headers:
+                deadline = received+parsedate_to_datetime(headers['Expires']).timestamp()-date-age
+        except (ValueError,TypeError,OverflowError,OSError):
+            pass
+    if deadline>received or validators(headers):
+        return deadline
+    return None
+
+
 class Google:
     scheme, size, minimum, maximum = 'xyz',256,0,22
     layers, cache, osm_search = (),False,False
@@ -32,6 +61,7 @@ class Google:
         self.id,self.name = 'google_'+self.style,'Google '+style
         self.key = key
         self.confirmed = False
+        self.gpu_cache = True
         self.token,self.expiry = '',0
         self.pending = self.target = self.coverage = None
         self.error = self.credit = ''
@@ -46,9 +76,14 @@ class Google:
         self.coverage = self.target = None
         self.error = self.credit = ''
 
-    def retry(self):
-        self.error = self.token = ''
-        self.coverage = None
+    def retry(self,queue):
+        target = self.target
+        self.stop(queue)
+        self.target = target
+        self.token,self.expiry = '',0
+
+    def needs_reset(self,online):
+        return self.token and (not online or self.expiry<=time()+30)
 
     def plan(self,visible):
         if not visible:
@@ -111,8 +146,6 @@ class Google:
         """One metadata request at a time, before admitting visible tiles."""
         if not self.confirmed or not online or not self.target or self.pending or self.error:
             return False
-        if self.expiry<=time()+30:
-            self.retry()
         if self.coverage==self.target:
             return True
         target = self.target if self.token else None

@@ -45,9 +45,13 @@ in Blosm preferences with access to Google's [Map Tiles API](https://developers.
 The area picker then shows **Map** beside **Use view**. Choose **Google
 Roadmap**, **Google Satellite** or **Google Hybrid**. The first time you
 select each style in the picker, confirm that your project permits using
-it for this area selection. Cancel keeps the current map. Check your
-agreement before confirming, including restrictions on other maps and
-downstream uses. Requests can incur charges. Projects subject to Google's
+it for this area selection. Choose **Open with session GPU cache** if your
+agreement permits tile reuse, or **Open without tile reuse** to release
+textures as soon as they leave the display and any zoom transition.
+The choice lasts for that style until you close the picker or change the key.
+**Cancel** keeps the current map. Check your agreement before confirming,
+including restrictions on other maps and downstream uses. Requests can
+incur charges. Projects subject to Google's
 [EEA adjustments](https://developers.google.com/maps/comms/eea/map-tiles)
 cannot request satellite imagery, including the imagery used for Hybrid.
 
@@ -58,6 +62,20 @@ grid bounds, zoom and requested tile coordinates. The map shows the
 viewport's copyright alongside the Google Maps credit. Enlarge the view
 if there is insufficient space for attribution. Google imagery is transient.
 It is excluded from the SQLite cache and saved scenes.
+
+With the session cache enabled, returning to a previously visible area or
+zoom can reuse its GPU textures. The map still requests viewport attribution
+and checks imagery coverage before showing cached tiles. It never fetches
+tiles ahead of the visible grid. Displayed, fading and idle textures share
+one limit of **192 tiles or 48 MiB**. The map releases the least recently
+used idle tiles first. Switching maps, changing the key, going offline,
+renewing the Google session, retrying or closing the picker clears the cache.
+
+The map uses the tile response's explicit freshness lifetime, accounting for
+its age. Expired tiles and `no-cache` responses need validation before reuse.
+An HTTP 304 reply reuses the texture. A replacement image gets a new texture.
+Tiles without a usable lifetime or validator, `no-store` responses and
+unsupported `Vary` headers are excluded. There is no offline Google map.
 
 Use **latitude, longitude** for local navigation on Google maps. The built-in
 Nominatim place search is available on OpenStreetMap. Switching back preserves
@@ -116,7 +134,7 @@ source, style, endpoint variant, layer, zoom and cell. Explicit lookups have
 priority over tiles and optional news. A cancelled active lookup needs a new
 user action. The default queue has four slots and reserves up to 8 MiB of
 responses. Automatic tile requests allow 512 KiB per Standard tile. Retain at
-most 192 tiles and 48 MiB of RGBA8 map textures. Each tick prepares at most one
+most 192 tiles and 48 MiB of RGBA8 map textures. Each tick uploads at most one
 tile or one news image. Decoder scratch space and driver allocations are extra.
 
 The map keeps its download process asleep for up to 30 seconds between
@@ -137,7 +155,7 @@ The private SQLite tile cache limits the database to 32,768 pages (normally
 128 MiB), with up to 1,800 entries plus journaling overhead. Expired tiles use
 validators. The fallback lifetime is seven days. Blender's online-access
 switch governs all downloads.
-An offline map can use previously cached tiles.
+An offline OpenStreetMap view can use previously cached tiles.
 
 ## News and updates
 
