@@ -112,6 +112,10 @@ def setup_local():
     Standard.request = lambda self,*args:Request(url+'tile.png')
     surface.Google.session_request = lambda self:Request(url+'session')
     surface.Google.get = lambda self,path,**query:Request(url+('viewport' if path.endswith('/viewport') else 'tile.png'))
+    accept = surface.Google.accept_viewport
+    def local_viewport(self,data,target,headers):
+        accept(self,data,target,{'Cache-Control':'private, max-age=60'})
+    surface.Google.accept_viewport = local_viewport
     Nominatim.request = lambda self,*args:Request(url+'search',retry=False)
     runtime.storage = lambda:folder/'local'
     news.storage = runtime.storage
@@ -358,7 +362,7 @@ def google_maps(s):
         check('confirmation before '+style,m.confirm and sent==m.queue.submissions)
         if i==1:
             screenshot('google_cache_menu')
-        press(m.menu.rect,2)
+        press(m.menu.rect,3)
         yield from settle(s)
         check('display '+style,m.source.name=='Google '+style and m.source.credit=='Map data © Test provider'
               and m.copyright and not m.search.service.provider and m.tiles.frame
@@ -397,7 +401,7 @@ def google_maps(s):
         yield from settle(s)
         check('Google reverse zoom reuses GPU textures '+style,m.tiles.visible.keys()==original.keys()
               and all(m.tiles.textures[k] is ref and ref.texture is not None for k,ref in original.items()))
-        check('Google reverse zoom requests only attribution '+style,m.queue.submissions==sent+1)
+        check('Google reverse zoom needs no request '+style,m.queue.submissions==sent)
         if i==1:
             r = m.view.rect
             x,y = r.x+r.width*.5,r.y+r.height*.46
@@ -409,14 +413,18 @@ def google_maps(s):
             dispatch(s,'MOUSEMOVE','NOTHING',x,y)
             dispatch(s,'MIDDLEMOUSE','RELEASE',x,y)
             yield from settle(s)
-            check('Google return pan reuses GPU column',m.queue.submissions==sent+1
+            check('Google return pan reuses GPU column without request',m.queue.submissions==sent
                   and m.tiles.visible.keys()==original.keys()
                   and all(m.tiles.textures[k] is ref for k,ref in original.items()))
+        check('Only the active style holds viewport data '+style,all(
+              bool(source.viewports)==(source is m.source) for source in m.google))
+    sources = m.google
     m.prefs.googleMapsApiKey = ''
     s.next_poll = 0.
     yield from settle(s)
     check('key removal frees GPU cache',not m.tiles.idle and not m.tiles.reuse
           and all(ref.texture is None for ref in original.values()))
+    check('key removal clears viewport data',not any(source.viewports for source in sources))
     check('key removal restores OSM',m.source.id=='osm' and not m.google and not m.tiles.transient
           and m.draft.bounds==old and m.search.service.provider)
     m.prefs.googleMapsApiKey = 'another-local-key'
@@ -424,12 +432,25 @@ def google_maps(s):
     yield from settle(s)
     press(m.source_button.rect)
     press(m.menu.rect,1)
-    press(m.menu.rect,3)
+    press(m.menu.rect,2)
     yield from settle(s)
     original = dict(m.tiles.textures)
     m.zoom(1)
     yield from settle(s)
-    check('Google can open without tile reuse',m.source.id=='google_roadmap' and not m.source.gpu_cache
+    sent = m.queue.submissions
+    m.zoom(-1)
+    yield from settle(s)
+    check('GPU only refreshes viewport on return',m.queue.submissions==sent+1
+          and not m.source.viewports and all(m.tiles.textures[k] is ref for k,ref in original.items()))
+    press(m.source_button.rect)
+    press(m.menu.rect,2)
+    press(m.menu.rect,4)
+    yield from settle(s)
+    original = dict(m.tiles.textures)
+    m.zoom(1)
+    yield from settle(s)
+    check('Google can open without tile reuse',m.source.id=='google_satellite' and not m.source.gpu_cache
+          and not m.source.viewports
           and not m.tiles.idle and not m.tiles.reuse and all(ref.texture is None for ref in original.values()))
     m.tiles.complete = complete
     check('Google tiles never written',not m.tiles.cache.db.execute(

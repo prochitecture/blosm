@@ -12,7 +12,7 @@ from map_fixture import Transport,Session
 from fixture.downloads import Response
 from fixture.downloads.preview import Queue
 from fixture.map_overlay.cache import Cache
-from fixture.map_overlay.google import Google,STYLES,tile_deadline
+from fixture.map_overlay.google import Google,STYLES,cache_deadline
 from fixture.map_overlay.geo import View, Zoom
 from fixture.map_overlay.tiles import Tiles
 from fixture.viewport.ui import Rect
@@ -27,21 +27,21 @@ class TileFreshness(unittest.TestCase):
         headers = {'Cache-Control':'private, max-age=60, must-revalidate, no-transform',
                    'Vary':'Origin, X-Origin, Referer','Date':'Thu, 01 Jan 1970 00:01:40 GMT',
                    'Expires':'Thu, 01 Jan 1970 00:01:40 GMT'}
-        self.assertEqual(tile_deadline(headers,110),160)
-        self.assertEqual(tile_deadline(dict(headers,Age='20'),110),150)
-        self.assertIsNone(tile_deadline(dict(headers,Age='60'),110))
-        self.assertEqual(tile_deadline({'Expires':headers['Expires']},90),100)
+        self.assertEqual(cache_deadline(headers,110),160)
+        self.assertEqual(cache_deadline(dict(headers,Age='20'),110),150)
+        self.assertIsNone(cache_deadline(dict(headers,Age='60'),110))
+        self.assertEqual(cache_deadline({'Expires':headers['Expires']},90),100)
 
     def test_revalidate_or_discard(self):
-        self.assertIsNone(tile_deadline({},100))
+        self.assertIsNone(cache_deadline({},100))
         for control in ('no-cache, max-age=60','max-age=0','max-age=60foo','max-age=1, max-age=2'):
             h = {'Cache-Control':control}
-            self.assertIsNone(tile_deadline(h,100))
-            self.assertLessEqual(tile_deadline(dict(h,ETag='"abc"'),100),100)
+            self.assertIsNone(cache_deadline(h,100))
+            self.assertLessEqual(cache_deadline(dict(h,ETag='"abc"'),100),100)
         h = {'Cache-Control':'private, max-age=60','ETag':'"abc"'}
-        self.assertIsNone(tile_deadline({**h,'Cache-Control':'no-store, max-age=60'},100))
+        self.assertIsNone(cache_deadline({**h,'Cache-Control':'no-store, max-age=60'},100))
         for vary in ('*','Cookie','Origin, Accept'):
-            self.assertIsNone(tile_deadline(dict(h,Vary=vary),100))
+            self.assertIsNone(cache_deadline(dict(h,Vary=vary),100))
 
 
 class GoogleMaps(unittest.TestCase):
@@ -66,9 +66,9 @@ class GoogleMaps(unittest.TestCase):
         self.queue.step()
         return next(iter(self.queue.active.values())).request
 
-    def reply(self,data=None,error=None):
+    def reply(self,data=None,error=None,headers=None):
         body = json.dumps(data).encode()
-        self.queue.transport.results.append((0,Response(200,{},body),error))
+        self.queue.transport.results.append((0,Response(200,headers or {},body),error))
         self.queue.step()
 
     def pan(self,x,*,credit=True):
@@ -108,6 +108,103 @@ class GoogleMaps(unittest.TestCase):
         self.assertEqual(self.queue.submissions,1)
         self.assertFalse(self.queue)
         self.assertFalse(t.cache.db.execute('SELECT 1 FROM tiles').fetchall())
+
+    def test_return_to_active_viewport_does_not_wait_for_unrelated_reply(self):
+        self.source.accept_session(self.session)
+        t = self.tiles
+        key = self.pan(0)
+        t.decode(key,b'first',FRESH)
+        self.pan(1,credit=False)
+        self.send()
+        self.assertTrue(self.source.pending)
+        self.pan(0,credit=False)
+        t.prepare(True,1)
+        t.compose(self.view)
+        self.assertIn(key,t.textures)
+        self.assertEqual(self.queue.submissions,1)
+        self.reply(dict(copyright='Other viewport'))
+        self.assertEqual(self.source.credit,'Test')
+        self.assertEqual(self.source.coverage,self.source.target)
+
+    def visit(self,x,headers=FRESH):
+        key = self.pan(x,credit=False)
+        self.assertEqual(urlsplit(self.send().url).path,'/tile/v1/viewport')
+        self.reply(dict(copyright='Area '+str(x),maxZoomRects=[
+            dict(maxZoom=8,west=-180+x*360/256,east=-180+(x+1)*360/256,south=-90,north=90)]),
+            headers=headers)
+        return key
+
+    def test_exact_return_restores_credit_coverage_and_texture_without_request(self):
+        self.source.viewport_cache = True
+        self.source.accept_session(self.session)
+        t = self.tiles
+        key = self.visit(0)
+        t.decode(key,b'first',FRESH)
+        ref = t.textures[key]
+        self.visit(1)
+        self.assertFalse(self.source.covers(8,0,0))
+        self.pan(0,credit=False)
+        t.prepare(True,1)
+        self.assertEqual(self.source.credit,'Area 0')
+        self.assertTrue(self.source.covers(8,0,0))
+        self.assertFalse(self.source.covers(8,1,0))
+        self.assertIs(t.textures[key],ref)
+        self.assertFalse(self.queue)
+        self.assertEqual(self.queue.submissions,2)
+        # A wider grid at the same zoom must not inherit the smaller one's coverage.
+        self.view.rect = Rect(0,0,768,256)
+        t.plan(self.view,self.source,'',self.prefs)
+        self.assertEqual(urlsplit(self.send().url).path,'/tile/v1/viewport')
+
+    def test_viewport_requires_permission_and_own_freshness(self):
+        self.source.accept_session(self.session)
+        for enabled,headers in ((False,FRESH),(True,{}),(True,dict(FRESH,Age='86400')),
+                               (True,dict(FRESH,Vary='*')),
+                               (True,{**FRESH,'Cache-Control':'no-store, max-age=60'}),
+                               (True,{**FRESH,'Cache-Control':'no-cache, max-age=60'})):
+            with self.subTest(headers=headers,enabled=enabled):
+                self.source.viewport_cache = enabled
+                self.visit(0,headers)
+                self.visit(1,{})
+                self.assertFalse(self.source.viewports)
+                self.visit(0,{})
+                self.pan(2)
+
+    def test_viewport_expiry_eviction_and_cleanup(self):
+        from unittest.mock import patch
+        self.source.viewport_cache = True
+        self.source.accept_session(self.session)
+        with patch('fixture.map_overlay.google.time',return_value=time.time()-60):
+            self.visit(0,{'Cache-Control':'max-age=10'})
+        self.visit(1)
+        self.visit(0)  # expired, fetch again
+        for x in range(2,18):
+            self.visit(x)
+        self.assertEqual(len(self.source.viewports),16)
+        self.visit(1)  # evicted
+        self.tiles.retry()
+        self.assertFalse(self.source.viewports)
+        self.source.accept_session(self.session)
+        self.visit(0)
+        self.tiles.prepare(False,1)
+        self.assertFalse(self.source.viewports)
+        self.source.accept_session(self.session)
+        self.visit(1)
+        self.tiles.close()
+        self.assertFalse(self.source.viewports)
+
+    def test_viewport_bounds_and_new_session(self):
+        g = self.source
+        g.viewport_cache = True
+        g.accept_session(self.session)
+        g.max_regions = 2
+        for x in range(3):
+            self.visit(x)
+        self.assertEqual(len(g.viewports),2)
+        self.assertNotIn((8,0,0,0,0),g.viewports)
+        g.accept_session(dict(self.session,session='replacement'))
+        self.assertFalse(g.viewports or g.regions or g.coverage or g.credit)
+        self.assertEqual(urlsplit(self.send().url).path,'/tile/v1/viewport')
 
     def test_304_refresh_reuses_gpu_only(self):
         t = self.tiles

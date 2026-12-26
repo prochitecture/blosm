@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from ..downloads.preview import message
 from .cache import expiry, validators
 from .sources import TILES
-from .google import Google, tile_deadline
+from .google import Google, cache_deadline
 
 
 class Tiles:
@@ -137,7 +137,7 @@ class Tiles:
         self.reuse.pop(key,None)
         if not self.source.gpu_cache:
             return
-        deadline = tile_deadline(headers,received)
+        deadline = cache_deadline(headers,received)
         if deadline is not None:
             # A validating response supplies its own Date and Age.
             keep = {k:v for k,v in headers.items()
@@ -338,6 +338,8 @@ class Tiles:
                 painter.image(ref,rect,fit='stretch',opacity=opacity)
 
     def close(self):
+        if isinstance(getattr(self,'source',None),Google):
+            self.source.stop(self.queue)
         self.cache.close()
         self.release_all()
         self.ready.clear()

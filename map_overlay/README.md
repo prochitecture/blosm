@@ -45,13 +45,20 @@ in Blosm preferences with access to Google's [Map Tiles API](https://developers.
 The area picker then shows **Map** beside **Use view**. Choose **Google
 Roadmap**, **Google Satellite** or **Google Hybrid**. The first time you
 select each style in the picker, confirm that your project permits using
-it for this area selection. Choose **Open with session GPU cache** if your
-agreement permits tile reuse, or **Open without tile reuse** to release
-textures as soon as they leave the display and any zoom transition.
+it for this area selection and the selected caching mode.
+
+| Choice | What the picker reuses during this session |
+| --- | --- |
+| **Session GPU cache only** | Eligible tile textures. After changing viewports, the picker requests attribution and coverage again. |
+| **Session GPU and viewport cache** | Eligible tile textures and fresh attribution and imagery coverage for an identical viewport request. |
+| **Open without caching** | Only the display and any active zoom transition retain imagery. |
+
 The choice lasts for that style until you close the picker or change the key.
-**Cancel** keeps the current map. Check your agreement before confirming,
-including restrictions on other maps and downstream uses. Requests can
-incur charges. Projects subject to Google's
+**Cancel** keeps the current map. Use each caching mode only if your
+agreement expressly allows it. HTTP freshness alone cannot establish
+permission. Check the [tile policies](https://developers.google.com/maps/documentation/tile/policies)
+and your agreement, including restrictions on other maps and downstream
+uses. Requests can incur charges. Projects subject to Google's
 [EEA adjustments](https://developers.google.com/maps/comms/eea/map-tiles)
 cannot request satellite imagery, including the imagery used for Hybrid.
 
@@ -63,13 +70,21 @@ viewport's copyright alongside the Google Maps credit. Enlarge the view
 if there is insufficient space for attribution. Google imagery is transient.
 It is excluded from the SQLite cache and saved scenes.
 
-With the session cache enabled, returning to a previously visible area or
-zoom can reuse its GPU textures. The map still requests viewport attribution
-and checks imagery coverage before showing cached tiles. It never fetches
-tiles ahead of the visible grid. Displayed, fading and idle textures share
+Both cache modes check viewport attribution and imagery coverage before
+restoring GPU textures. The map never fetches tiles ahead of the visible
+grid. Displayed, fading and idle textures share
 one limit of **192 tiles or 48 MiB**. The map releases the least recently
 used idle tiles first. Switching maps, changing the key, going offline,
 renewing the Google session, retrying or closing the picker clears the cache.
+
+With viewport caching enabled, the picker keeps at most **16 recent grids**
+and **4,096 coverage rectangles in total** in memory. A match requires the
+same zoom and tile bounds within the same style, key and Google session.
+The viewport response must have its own unexpired lifetime. Missing or
+expired lifetimes, `no-cache`, `no-store` and unsupported `Vary` headers
+require a new request on return. A matching grid with fresh textures and
+metadata can be displayed without any request. A quick reversal back to
+the still-active viewport can also proceed while another reply is pending.
 
 The map uses the tile response's explicit freshness lifetime, accounting for
 its age. Expired tiles and `no-cache` responses need validation before reuse.

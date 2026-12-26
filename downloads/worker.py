@@ -346,9 +346,17 @@ def auth_failure(job, status, body):
 def response_frame(response, body):
     headers = {}
     for key in ('ETag','Last-Modified','Cache-Control','Expires','Date','Age','Content-Type','Vary'):
-        value = response.headers.get(key, '')
+        # A later field line can add a restriction such as no-store.
+        if key in ('Cache-Control','Vary'):
+            value = ', '.join(response.headers.get_all(key, []))
+            if key=='Vary' and '*' in value:
+                value = '*'
+        else:
+            value = response.headers.get(key, '')
         if value and len(value) <= 512 and value.isascii() and value.isprintable():
             headers[key] = value
+        elif value and key in ('Cache-Control','Vary','Age','Date','Expires'):
+            headers['Cache-Control'] = 'no-store'
     data = json.dumps([response.code, headers]).encode()
     if len(data) > 8192:
         raise Failure('invalid_response', 'Response metadata is too large')

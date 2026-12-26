@@ -58,6 +58,36 @@ Blender 5.3.0 and 4.5.9 each passed 81 checks (`gpu_final53` and
 The capture `google_cache_menu.png` shows both choices. These runs
 used no real API key or Google traffic.
 
+### Session viewport metadata
+
+The [protocol tests](../tests/test_map_google.py) reproduce two delays at
+`1de310fa`. A fast pan back waited for an unrelated viewport request.
+Returning after a completed pan required another request even if the
+original metadata and GPU texture were both fresh.
+
+The picker now handles the first case using the current attribution.
+For the second, the table shows **viewport requests on return** for an
+identical grid with an eligible GPU texture. Tests also check the restored
+copyright and coverage, different bounds, late replies, both cache limits
+and cleanup on retry, session renewal, offline mode, style or key change
+and close. The [transport test](../tests/test_map_downloads.py) checks
+that a repeated HTTP header cannot hide a later caching restriction.
+
+| Synthetic viewport response | GPU only | GPU and viewport |
+| --- | ---: | ---: |
+| Fresh, private, explicit lifetime | 1 | 0 |
+| Expired, absent lifetime, `no-store`, `no-cache` or unsupported `Vary` | 1 | 1 |
+
+The standalone suite passed 232 tests (`viewport_meta_full.log`).
+The [Blender test](../tests/check_map.py) supplies separate synthetic
+cache headers for imagery and viewport data. It checks reverse zoom on
+all three styles, return pan on Roadmap and the GPU-only and uncached
+choices. These are local results. Actual response headers and project
+permission determine whether viewport reuse is available.
+Blender 5.3.0 and 4.5.9 passed 86 checks each (`viewport_final53` and
+`viewport_final45`). The 5.3 offline run passed 22 checks
+(`viewport_offline53`).
+
 ## Results by stage
 
 The original theme and panorama checks passed before changes

@@ -169,16 +169,18 @@ class Map(Surface):
         if self.confirm:
             item,self.confirm = self.confirm,None
             self.menu.reset([])
-            if i not in (2,3) or item not in self.google or item.unavailable(self.prefs):
+            if i not in (2,3,4) or item not in self.google or item.unavailable(self.prefs):
                 return
             item.confirmed = True
-            item.gpu_cache = i==2
+            item.gpu_cache = i in (2,3)
+            item.viewport_cache = i==3
         else:
             item = self.options[i][0]
             if item in self.google and not item.confirmed:
                 self.confirm = item
-                self.menu.reset(['Confirm your project permits',item.name+' for area selection.',
-                                 'Open with session GPU cache','Open without tile reuse','Cancel'],[0,1])
+                self.menu.reset(['Confirm permitted use and caching',item.name+' for area selection',
+                                 'Session GPU cache only','Session GPU and viewport cache',
+                                 'Open without caching','Cancel'],[0,1])
                 self.layout_menu()
                 return
         self.menu.reset([])
@@ -302,7 +304,7 @@ class Map(Surface):
         if isinstance(self.source,Google) and not self.message:
             if not self.online:
                 self.message = 'Offline in Blender'
-            elif self.source.pending:
+            elif self.source.pending and self.source.coverage!=self.source.target:
                 self.message = 'Loading '+self.source.name+'…'
         if self.message != old:
             self.session.invalidate()

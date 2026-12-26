@@ -27,6 +27,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Location','/secret')
         self.send_header('ETag','"tile1"')
         self.send_header('Cache-Control','max-age=300')
+        if code==304:
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Vary','Origin')
+            self.send_header('Vary','Cookie')
         self.send_header('Set-Cookie','should not pass')
         self.end_headers()
         if code == 200:
@@ -123,6 +127,8 @@ class Admission(unittest.TestCase):
         self.assertEqual((results[1][0].status, results[1][0].body), (304,b''))
         self.assertEqual(results[2][1].code,302)
         self.assertEqual(results[3][1].attempts,1)
+        self.assertEqual(results[1][0].headers['Cache-Control'],'max-age=300, no-store')
+        self.assertEqual(results[1][0].headers['Vary'],'Origin, Cookie')
         self.assertNotIn('/secret', self.paths)
 
 

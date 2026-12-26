@@ -1,6 +1,7 @@
 """Session-scoped Google 2D maps for the area picker. No persistent imagery."""
 import json
 import re
+from collections import OrderedDict
 from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlencode
@@ -25,8 +26,8 @@ def bounds(z,x0,y0,x1,y1):
                 east=min(179.99999999,se.lon))
 
 
-def tile_deadline(headers, received):
-    """Private, session-only reuse. No default lifetime for Google tiles."""
+def cache_deadline(headers, received):
+    """Private, session-only reuse. No default Google response lifetime."""
     control = headers.get('Cache-Control','').lower()
     vary = {field.strip().lower() for field in headers.get('Vary','').split(',')}
     # These three headers are always absent from the tile requests.
@@ -54,6 +55,7 @@ def tile_deadline(headers, received):
 class Google:
     scheme, size, minimum, maximum = 'xyz',256,0,22
     layers, cache, osm_search = (),False,False
+    max_viewports, max_regions = 16,4096
     attribution = ('Google Maps','https://www.google.com/help/terms_maps/')
 
     def __init__(self, style, key):
@@ -62,6 +64,8 @@ class Google:
         self.key = key
         self.confirmed = False
         self.gpu_cache = True
+        self.viewport_cache = False
+        self.viewports = OrderedDict()
         self.token,self.expiry = '',0
         self.pending = self.target = self.coverage = None
         self.error = self.credit = ''
@@ -73,8 +77,15 @@ class Google:
     def stop(self,queue):
         self.pending = None
         queue.retain('google')
-        self.coverage = self.target = None
-        self.error = self.credit = ''
+        self.target = None
+        self.error = ''
+        self.clear_viewports()
+
+    def clear_viewports(self):
+        self.coverage = None
+        self.credit = ''
+        self.regions = []
+        self.viewports.clear()
 
     def retry(self,queue):
         target = self.target
@@ -117,14 +128,15 @@ class Google:
                 or data['tileWidth']!=256 or data['tileHeight']!=256):
             raise ValueError()
         self.token,self.expiry = token,expiry
+        self.clear_viewports()
 
-    def accept_viewport(self,data,target):
+    def accept_viewport(self,data,target,headers=None):
         text = data['copyright']
         if (not isinstance(text,str) or not text.strip() or len(text)>1024
                 or not text.replace('\xa0',' ').isprintable() or self.key in text or self.token in text):
             raise ValueError()
         rects = data.get('maxZoomRects',[])
-        if not isinstance(rects,list) or len(rects)>4096:
+        if not isinstance(rects,list) or len(rects)>self.max_regions:
             raise ValueError()
         regions = []
         for r in rects:
@@ -134,6 +146,30 @@ class Google:
             self.error = 'No imagery here. Zoom out'
             return
         self.coverage,self.credit,self.regions = target,text,regions
+        self.viewports.pop(target,None)
+        if self.viewport_cache and self.gpu_cache and headers:
+            now = time()
+            deadline = min(cache_deadline(headers,now) or 0,self.expiry-30)
+            # Only fresh metadata. A validator alone still costs a round trip.
+            if deadline>now:
+                self.viewports[target] = deadline,text,regions
+                # Bound the total coverage data to one maximum-sized reply.
+                while (len(self.viewports)>self.max_viewports or
+                       sum(len(v[2]) for v in self.viewports.values())>self.max_regions):
+                    self.viewports.popitem(last=False)
+
+    def restore_viewport(self):
+        # The adapter is scoped to one style, key and session. The target is
+        # the exact zoom and tile bounds used to build the viewport request.
+        if not self.viewport_cache or not self.gpu_cache or self.target not in self.viewports:
+            return False
+        deadline,text,regions = self.viewports[self.target]
+        if time()>=deadline:
+            del self.viewports[self.target]
+            return False
+        self.viewports.move_to_end(self.target)
+        self.coverage,self.credit,self.regions = self.target,text,regions
+        return True
 
     def covers(self,z,x,y):
         if not self.regions:
@@ -144,10 +180,17 @@ class Google:
 
     def prepare(self,queue,session,online):
         """One metadata request at a time, before admitting visible tiles."""
-        if not self.confirmed or not online or not self.target or self.pending or self.error:
+        if not self.confirmed or not online or not self.target or self.error:
             return False
+        # A quick reversal can return to the still-active attribution while
+        # a different grid is in flight. Its callback checks the target again.
         if self.coverage==self.target:
             return True
+        if self.restore_viewport():
+            session.invalidate()
+            return True
+        if self.pending:
+            return False
         target = self.target if self.token else None
         if target:
             request = self.get('/tile/v1/viewport',zoom=target[0],**bounds(*target))
@@ -169,7 +212,7 @@ class Google:
                 try:
                     data = json.loads(response.body)
                     if target:
-                        self.accept_viewport(data,target)
+                        self.accept_viewport(data,target,response.headers)
                     else:
                         self.accept_session(data)
                 except (KeyError,ValueError,TypeError,OverflowError,RecursionError):
