@@ -1,5 +1,6 @@
 """Regional import regressions through Blender's operator and the regional planner."""
 import importlib
+from contextlib import contextmanager
 import io
 import json
 from pathlib import Path
@@ -39,6 +40,15 @@ def region(identity, *polygons):
 
 def catalog(*features):
     return json.dumps(dict(type='FeatureCollection', features=features)).encode()
+
+
+def interactive(online=True):
+    ui = Mock(wraps=bpy)
+    ui.context, ui.path = bpy.context, bpy.path
+    ui.app = SimpleNamespace(background=False, online_access=online, handlers=bpy.app.handlers)
+    ui.ops = Mock()
+    ui.ops.blosm.confirm_extracts.return_value = {'RUNNING_MODAL'}
+    return ui
 
 
 def frame(kind, value):
@@ -259,9 +269,7 @@ class RegionalChecks(unittest.TestCase):
         (directory/'west.osm.pbf').write_bytes(extract((1,2,3)))
         east = directory/'east.osm.pbf'
         east.write_bytes(extract((1,3,4)))
-        ui = Mock(wraps=bpy)
-        ui.context, ui.path = bpy.context, bpy.path
-        ui.app = SimpleNamespace(background=False, handlers=bpy.app.handlers)
+        ui = interactive()
         for progressive, missing in ((False,False), (True,False), (False,True)):
             self.configure(self.bounds)
             bpy.context.scene.blosm.progressiveImport = progressive
@@ -284,9 +292,7 @@ class RegionalChecks(unittest.TestCase):
         self.configure(self.bounds)
         bpy.context.scene.blosm.osmSource = 'server'
         session = runtime.OsmImport(bpy.context)
-        ui = Mock(wraps=bpy)
-        ui.context, ui.path = bpy.context, bpy.path
-        ui.app = SimpleNamespace(background=False, handlers=bpy.app.handlers)
+        ui = interactive()
         stalled, replacement = Mock(max_requests=1), Mock(max_requests=1)
         stalled.submit.return_value = 1
         stalled.poll.side_effect = TimeoutError('A download worker remained blocked past its deadline')
@@ -323,9 +329,7 @@ class RegionalChecks(unittest.TestCase):
         self.configure(self.bounds)
         bpy.context.scene.blosm.osmSource = 'server'
         session = runtime.OsmImport(bpy.context)
-        ui = Mock(wraps=bpy)
-        ui.context, ui.path = bpy.context, bpy.path
-        ui.app = SimpleNamespace(background=False, handlers=bpy.app.handlers)
+        ui = interactive()
         stalled = Mock(max_requests=1)
         stalled.submit.return_value = 1
         stalled.poll.side_effect = TimeoutError('Database timed out')
@@ -364,17 +368,14 @@ class RegionalChecks(unittest.TestCase):
             bpy.context.scene.blosm.osmSource = 'server'
             session = runtime.OsmImport(bpy.context)
             steps = session.steps()
-            ui = Mock(wraps=bpy)
-            ui.context = bpy.context
-            ui.app = SimpleNamespace(background=False, handlers=bpy.app.handlers)
-            ui.path = bpy.path
+            ui = interactive()
             def confirm(*_):
                 yield 'confirmation'
             with patch.object(runtime, 'bpy', ui), patch.object(session, 'confirm', confirm):
                 try:
                     while not isinstance(next(steps), geo.Request):
                         pass
-                    error = HTTPError('https://example.invalid', 429, 'Busy', {}, io.BytesIO())
+                    error = HTTPError('https://example.invalid', 400, 'Bad Request', {}, io.BytesIO())
                     self.assertEqual(steps.throw(error), 'confirmation')
                     self.assertEqual(bpy.context.scene.blosm.osmSource, 'server')
                     if accept:
@@ -386,9 +387,137 @@ class RegionalChecks(unittest.TestCase):
                     steps.close()
                     session.cancel()
                     session.finish(silent=True)
-        for status, body, expected in [(400,b'too many nodes',True), (400,b'invalid query',False),
-                                       (401,b'',False), (503,b'',True)]:
-            self.assertEqual(runtime.offer_extracts(HTTPError('',status,'',{},io.BytesIO(body))), expected)
+
+    @contextmanager
+    def database(self, *, online=True, bounds=None, command_line=False):
+        self.configure(bounds or self.bounds)
+        settings = bpy.context.scene.blosm
+        settings.osmSource = 'server'
+        settings.commandLineMode = command_line
+        ui = interactive(online)
+        transport = Mock(max_requests=1)
+        transport.submit.return_value = 1
+        with patch.object(runtime, 'bpy', ui), patch.object(runtime, 'DownloadTransport', return_value=transport):
+            session = runtime.OsmImport(bpy.context)
+            try:
+                yield session, transport, ui.ops.blosm.confirm_extracts
+            finally:
+                session.cancel()
+                session.finish(silent=True)
+
+    def advance_until(self, session, condition):
+        for _ in range(100):
+            if condition() or session.job.done:
+                break
+            session.job.step()
+        self.assertTrue(condition(), str(session.job.error))
+
+    def test_database_errors_offer_retry_with_original_diagnosis(self):
+        failures = [(HTTPError('',code,'',{},io.BytesIO(body)),expected) for code,body,expected in (
+            (400,b'invalid query','rejected the request (HTTP 400)'),
+            (400,b'too many nodes','exceeds the database server request limit'),
+            (401,b'','HTTP 401'),(403,b'','HTTP 403'),(404,b'','HTTP 404'),
+            (429,b'','HTTP 429'),(503,b'','HTTP 503'),(599,b'','HTTP 599'))]
+        unreadable = HTTPError('',400,'',{},io.BytesIO())
+        unreadable.close()
+        failures.append((unreadable,'HTTP 400'))
+        for code,expected in (('connection_error','could not connect'),('tls_error','certificate'),
+                              ('timeout','timed out'),('response_too_large','download limit'),
+                              ('incomplete_response','truncated')):
+            failures.append((runtime.DownloadError(dict(code=code,message='truncated')),expected))
+        for error,expected in failures:
+            with self.subTest(expected=expected), self.database() as (session,transport,prompt):
+                transport.poll.return_value = (1,None,error)
+                self.advance_until(session, lambda: prompt.called)
+                prompt.assert_called_once()
+                options = prompt.call_args.kwargs
+                self.assertIn(expected, options['title'])
+                self.assertIn('up to 1 GB', options['detail'])
+                self.assertEqual(options['action'], 'Retry with Regional extracts')
+                self.assertEqual(bpy.context.scene.blosm.osmSource,'server')
+                session.cancel()
+                self.assertTrue(session.job.cancelled)
+                self.assertEqual(transport.submit.call_count,1)
+                self.assertEqual(bpy.context.scene.blosm.osmSource,'server')
+
+    def test_database_transport_failures_and_cancel(self):
+        for operation in ('submit','poll'):
+            with self.subTest(operation=operation), self.database() as (session,transport,prompt):
+                getattr(transport,operation).side_effect = RuntimeError('helper unavailable')
+                self.advance_until(session, lambda: prompt.called)
+                self.assertIn('helper unavailable', prompt.call_args.kwargs['title'])
+                transport.close.assert_called_once()
+        with self.database() as (session,transport,prompt):
+            transport.poll.return_value = None
+            self.advance_until(session, lambda: transport.submit.called)
+            session.cancel()
+            prompt.assert_not_called()
+            self.assertTrue(session.job.cancelled)
+
+    def test_offline_retry_requires_complete_cache(self):
+        for state in ('no index','partial','complete'):
+            if state=='partial':
+                self.plan([self.west,self.east],self.bounds)
+                (self.cache/'pbf').mkdir()
+                (self.cache/'pbf/west.osm.pbf').write_bytes(extract((1,2,3)))
+            if state=='complete':
+                (self.cache/'pbf/east.osm.pbf').write_bytes(extract((1,3,4)))
+            with self.subTest(state=state), self.database(online=False) as (session,transport,prompt):
+                runtime.DownloadTransport.side_effect = runtime.OnlineAccessError('Online access is disabled')
+                self.advance_until(session, lambda: prompt.called or session.job.done)
+                if state=='complete':
+                    self.assertEqual(prompt.call_args.kwargs['title'],'Online access is disabled in Blender.')
+                    self.assertIn('No download is needed',prompt.call_args.kwargs['detail'])
+                    self.assertEqual(bpy.context.scene.blosm.osmSource,'server')
+                    session.confirmed = True
+                    self.advance_until(session,lambda: session.job.done)
+                    self.assertIsNone(session.job.error)
+                    self.assertEqual(bpy.context.scene.blosm.osmSource,'extracts')
+                    self.assertEqual(sum(len(obj.data.polygons) for obj in meshes()),1)
+                else:
+                    prompt.assert_not_called()
+                    self.assertIn('Online access is disabled',str(session.job.error))
+                    self.assertEqual(bpy.context.scene.blosm.osmSource,'server')
+                runtime.DownloadTransport.assert_called_once()
+                transport.submit.assert_not_called()
+
+    def test_invalid_bounds_command_line_and_disk_error(self):
+        with self.database(bounds=(1,0,0,1)) as (session,transport,prompt):
+            self.advance_until(session,lambda: session.job.done)
+            self.assertIn('WGS84',str(session.job.error))
+            transport.submit.assert_not_called()
+            prompt.assert_not_called()
+        with self.database(command_line=True) as (session,transport,prompt):
+            transport.poll.return_value = (1,None,HTTPError('',403,'',{},io.BytesIO()))
+            self.advance_until(session,lambda: session.job.done)
+            self.assertIn('HTTP 403',str(session.job.error))
+            self.assertIn('Select Regional extracts',str(session.job.error))
+            prompt.assert_not_called()
+        with self.database() as (session,transport,prompt), patch.object(runtime.os,'replace',side_effect=OSError('disk full')):
+            transport.poll.return_value = (1,b'<osm/>',None)
+            self.advance_until(session,lambda: session.job.done)
+            self.assertIn('disk full',str(session.job.error))
+            prompt.assert_not_called()
+
+    def test_failed_member_lookup_restarts_from_cached_extracts(self):
+        self.plan([self.west,self.east],self.bounds)
+        (self.cache/'pbf').mkdir()
+        (self.cache/'pbf/west.osm.pbf').write_bytes(extract((1,2,3)))
+        (self.cache/'pbf/east.osm.pbf').write_bytes(extract((1,3,4)))
+        data = b'''<osm version="0.6"><node id="99" lat="0" lon="0"/>
+<relation id="300"><member type="way" ref="200" role="outer"/>
+<tag k="type" v="multipolygon"/><tag k="building" v="yes"/></relation></osm>'''
+        with self.database() as (session,transport,prompt):
+            transport.poll.side_effect = [(1,data,None),(1,None,HTTPError('',400,'',{},io.BytesIO()))]
+            self.advance_until(session,lambda: prompt.called)
+            self.assertEqual([call.args[0].method for call in transport.submit.call_args_list],['GET','POST'])
+            self.assertFalse(meshes())
+            session.confirmed = True
+            self.advance_until(session,lambda: session.job.done)
+            self.assertIsNone(session.job.error)
+            self.assertNotIn('99',session.osm.nodes)
+            self.assertEqual(sum(len(obj.data.polygons) for obj in meshes()),1)
+            self.assertFalse(list((self.root/'osm').glob('.blosm-*')))
 
     def test_spatial_merge_across_three_files(self):
         regional = importlib.import_module(pbf.__name__ + '.regional')

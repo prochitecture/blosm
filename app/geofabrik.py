@@ -127,6 +127,21 @@ def coverage(index, directory, bounds):
     return [(path, url) for path, url, _ in selected]
 
 
+def cached_paths(root, bounds):
+    """Resolve a complete local selection without creating a cache or downloading."""
+    index, directory = root / 'index.sqlite', root / 'pbf'
+    if not index.is_file() or not directory.is_dir():
+        return ()
+    try:
+        paths = tuple(path for path, _ in coverage(index, directory, bounds))
+        if all(path.is_file() and path.stat().st_size for path in paths):
+            return paths
+    except (OSError, sqlite3.Error, ValueError, zlib.error):
+        # Missing coverage or an unreadable index cannot support an offline retry.
+        pass
+    return ()
+
+
 def check_download(path):
     """Check PBF framing without decoding every node before cache publication."""
     from ..parse.osm.pbf import BlobHeader, MAX_HEADER, MAX_BLOB, message, read_exact

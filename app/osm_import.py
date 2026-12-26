@@ -19,8 +19,10 @@ from types import SimpleNamespace
 import bpy
 from .blender import app
 from ..downloads import Request, DownloadError
+from ..downloads.access import OnlineAccessError
 from ..downloads.transport import DownloadTransport
 from ..parse.osm import Osm, xml
+from ..parse.osm.selection import validate_bounds
 from ..progressive.core import Job, LazyTransport, YieldToUI
 from ..progressive.ownership import Ownership, alive
 from ..progressive import blender as driver
@@ -45,21 +47,24 @@ def result_message(result):
     return message
 
 
-def offer_extracts(error):
-    if isinstance(error, TimeoutError):
-        return True
-    if error.code == 400 and isinstance(error, HTTPError):
-        message = error.read(65536).lower()
-        return any(text in message for text in (b'too many nodes', b'area is too large', b'maximum bbox'))
-    return error.code in (408, 413, 429, 500, 502, 503, 504, 'timeout', 'response_too_large')
+class DatabaseRequestError(RuntimeError):
+    """Failure while awaiting an OSM database reply, before writing or parsing it."""
 
 
-def database_error_message(error, offer_retry):
-    code = 'timeout' if isinstance(error, TimeoutError) else error.code
+def database_error_message(error):
+    if isinstance(error, OnlineAccessError):
+        return str(error)
+    code = 'timeout' if isinstance(error, TimeoutError) else getattr(error, 'code', None)
     if code in ('timeout', 408, 504):
         return 'The database server request timed out.'
-    if code == 400 and offer_retry:
-        return 'The selected area exceeds the database server request limit.'
+    if code == 400 and isinstance(error, HTTPError):
+        # The response wording can improve the diagnosis, never gate a retry.
+        try:
+            body = error.read(65536).lower()
+        except (OSError, ValueError):
+            body = b''
+        if any(text in body for text in (b'too many nodes', b'area is too large', b'maximum bbox')):
+            return 'The selected area exceeds the database server request limit.'
     messages = {
         400: 'The database server rejected the request (HTTP 400).',
         401: 'The database server requires authentication (HTTP 401).',
@@ -91,13 +96,25 @@ class OsmJob(Job):
         super().__init__(session.steps(), LazyTransport(lambda: DownloadTransport(
             max_requests=app.downloadWorkers if app.concurrentDownloads else 1)), session.validate)
 
+    def submit(self):
+        try:
+            super().submit()
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
+            if self.session.settings['osmSource'] != 'server' or self.pending:
+                raise
+            # A helper can fail before it assigns a request ID, including
+            # when Blender prevents network access. Resume the waiting generator.
+            self.transport.close()
+            self.request = None
+            self.failure = exc
+
     def poll(self):
         try:
             super().poll()
-        except TimeoutError as exc:
+        except (OSError, RuntimeError, ValueError, EOFError) as exc:
             if self.awaited is None or len(self.pending) != 1 or self.session.settings['osmSource'] != 'server':
                 raise
-            # A stalled helper cannot serve the retry. Deliver its error to the
+            # A failed helper cannot serve the retry. Deliver its error to the
             # awaited database request just like an HTTP failure.
             self.transport.close()
             self.replies.append((self.awaited, None, exc))
@@ -349,7 +366,12 @@ class OsmImport:
             yield None
 
     def _download(self, request, path):
-        content = yield request
+        try:
+            content = yield request
+        except Exception as exc:
+            if self.settings['osmSource'] != 'server':
+                raise
+            raise DatabaseRequestError from exc
         partial = None
         try:
             handle = tempfile.NamedTemporaryFile(dir=Path(path).parent, prefix='.blosm-', delete=False)
@@ -368,6 +390,8 @@ class OsmImport:
                 os.unlink(partial)
 
     def check_prerequisites(self):
+        if self.settings['osmSource'] == 'server':
+            validate_bounds(tuple(self.settings[name] for name in ('minLon','minLat','maxLon','maxLat')))
         app.validateOsmDirectories(bpy.context, settings=SimpleNamespace(**self.settings),
                                    preferences=self.preferences)
         setup_path = self.settings['setupScript']
@@ -392,11 +416,28 @@ class OsmImport:
         while not self.confirmed:
             yield YieldToUI()
 
-    def steps(self):
-        # The operator runs this first turn before activating the progress UI.
-        # Keep Blender allocation, downloading and parsing after this boundary.
-        setup_path = self.check_prerequisites()
-        yield YieldToUI()
+    def retry_with_extracts(self, error):
+        message = database_error_message(error)
+        paths = ()
+        if not bpy.app.online_access:
+            from .geofabrik import cached_paths
+            paths = cached_paths(Path(app.dataDir) / app.osmDir / 'geofabrik',
+                                 (app.minLon, app.minLat, app.maxLon, app.maxLat))
+            if not paths:
+                raise RuntimeError(message + ' Regional extracts for this area are not fully cached.') from error
+            if isinstance(error, OnlineAccessError):
+                message = 'Online access is disabled in Blender.'
+        if bpy.app.background or self.settings['commandLineMode']:
+            raise RuntimeError(f'{message} Select Regional extracts and retry the import.') from error
+        detail = ('Retry the import using regional extracts?\n'
+                  'This takes longer, even when the files are cached.\n')
+        detail += ('All required extracts are cached. No download is needed.' if paths else
+                   'Blosm may need to download up to 1 GB from geofabrik.de.')
+        yield from self.confirm(message, detail, 'Retry with Regional extracts')
+        self.scene.blosm.osmSource = self.settings['osmSource'] = app.osmSource = 'extracts'
+        self.extract_paths = paths
+
+    def initialize(self):
         app.osm_session = self
         self.owns_app = True
         app.projection = None
@@ -409,8 +450,29 @@ class OsmImport:
         self.initialized = True
         if app.mode is app.twoD and app.gnSetup2d != '-':
             self.gn_group = bpy.data.node_groups[app.gnSetup2d]
+
+    def steps(self):
+        # The operator runs this first turn before activating the progress UI.
+        # Keep Blender allocation, downloading and parsing after this boundary.
+        setup_path = self.check_prerequisites()
+        yield YieldToUI()
+        self.initialize()
         self.preflight_complete = True
         yield YieldToUI()
+        try:
+            yield from self.import_data(setup_path)
+            return
+        except DatabaseRequestError as exc:
+            yield from self.retry_with_extracts(exc.__cause__)
+        if self.osm is not None:
+            # Missing-member requests run after parsing but before any render
+            # commits. Discard that setup and its partial data before restarting.
+            self.cleanup()
+            self.osm = self.gn_group = None
+            self.initialize()
+        yield from self.import_data(setup_path)
+
+    def import_data(self, setup_path):
         if app.osmSource == 'server':
             self.phase = 'Downloading OSM'
             directory = Path(app.dataDir) / app.osmDir
@@ -421,27 +483,14 @@ class OsmImport:
                     break
                 counter += 1
             app.osmFilepath = str(path)
-            try:
-                yield from self._download(Request(app.osmServer + app.osmUrlPath % (
-                    app.minLon, app.minLat, app.maxLon, app.maxLat)), path)
-            except (HTTPError, DownloadError, TimeoutError) as exc:
-                offer_retry = offer_extracts(exc)
-                message = database_error_message(exc, offer_retry)
-                if not offer_retry:
-                    raise RuntimeError(message) from exc
-                if bpy.app.background or self.settings['commandLineMode']:
-                    raise RuntimeError(f'{message} Select Regional extracts and retry the import.') from exc
-                yield from self.confirm(message,
-                    'Retry the import using regional extracts?\n'
-                    'This takes longer, even when the files are cached.\n'
-                    'Blosm may need to download up to 1 GB from geofabrik.de.',
-                    'Retry with Regional extracts')
-                self.scene.blosm.osmSource = self.settings['osmSource'] = app.osmSource = 'extracts'
+            yield from self._download(Request(app.osmServer + app.osmUrlPath % (
+                app.minLon, app.minLat, app.maxLon, app.maxLat)), path)
         if app.osmSource == 'extracts':
-            from .geofabrik import acquire
-            self.extract_paths = yield from acquire(
-                self, Path(app.dataDir) / app.osmDir / 'geofabrik',
-                (app.minLon, app.minLat, app.maxLon, app.maxLat))
+            if not self.extract_paths:
+                from .geofabrik import acquire
+                self.extract_paths = yield from acquire(
+                    self, Path(app.dataDir) / app.osmDir / 'geofabrik',
+                    (app.minLon, app.minLat, app.maxLon, app.maxLat))
             app.osmFilepath = str(self.extract_paths[0])
             if not self.requested:
                 self.blocking_status = 'Importing OSM from regional extracts...'
@@ -604,15 +653,7 @@ class OsmImport:
     def cancel(self):
         self.job.cancel()
 
-    def finish(self, silent=False):
-        global last_result
-        if self.finished:
-            return
-        self.finished = True
-        if self._terrain_handler in bpy.app.handlers.depsgraph_update_post:
-            bpy.app.handlers.depsgraph_update_post.remove(self._terrain_handler)
-        if self.job.error:
-            self.errors.append(str(self.job.error))
+    def cleanup(self):
         # Clean initialized resources even if setup/start failed before yielding.
         cleanup_errors = []
         with driver.preserve_context():
@@ -640,6 +681,18 @@ class OsmImport:
         self.errors.extend(cleanup_errors)
         if getattr(app, 'osm_session', None) is self:
             app.osm_session = None
+        self.owns_app = False
+
+    def finish(self, silent=False):
+        global last_result
+        if self.finished:
+            return
+        self.finished = True
+        if self._terrain_handler in bpy.app.handlers.depsgraph_update_post:
+            bpy.app.handlers.depsgraph_update_post.remove(self._terrain_handler)
+        if self.job.error:
+            self.errors.append(str(self.job.error))
+        self.cleanup()
         outcome = ('cancelled' if self.job.cancelled else
                    'partial' if self.errors and self.committed_units else
                    'failed' if self.errors else 'success')

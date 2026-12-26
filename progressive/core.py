@@ -80,6 +80,15 @@ class Job:
             if reply is not None:
                 self.replies.append(reply)
 
+    def submit(self):
+        """Submit the next command once a download slot is available."""
+        command = self.request
+        identity = self.transport.submit(command.request if isinstance(command, Download) else command)
+        self.pending[identity] = command
+        self.request = None
+        if not isinstance(command, Download):
+            self.awaited = identity
+
     def step(self, budget=0.008, max_steps=32):
         if self.done:
             return
@@ -126,12 +135,7 @@ class Job:
                 if self.request is not None:
                     if len(self.pending) >= self.transport.max_requests:
                         return
-                    command = self.request
-                    identity = self.transport.submit(command.request if isinstance(command, Download) else command)
-                    self.pending[identity] = command
-                    self.request = None
-                    if not isinstance(command, Download):
-                        self.awaited = identity
+                    self.submit()
                     # Flush submissions now so downloads overlap the next import.
                     self.poll()
                 if self.awaited is not None:

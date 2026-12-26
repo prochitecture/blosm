@@ -69,6 +69,17 @@ file, preserving reuse of local companion files. XML is read in chunks and
 decoded on the main thread; it no longer constructs the whole XML tree first.
 The necessary OSM node/way/relation graph remains in memory.
 
+For database imports, any failed area or missing-member request opens a dialog
+with the error, **Retry with Regional extracts** and **Cancel**. The retry
+keeps the selected bounds and starts from regional data. Only accepting the
+retry changes the source. Blosm asks again before downloading more than 1 GB
+or when the download size is unknown.
+
+With online access disabled, Blosm offers a retry only if the local index and
+cached extracts cover the entire area. Invalid bounds, cancellation, local
+file errors and parsing errors do not trigger this dialog. Background and
+command-line imports report the error and suggest a manual retry when available.
+
 Local imports without uncached missing members start no HTTP process. Initial
 configuration, parsing, relation repair, preparation, rendering and finalization
 all participate in the session. Existing data-folder and asset validation apply
