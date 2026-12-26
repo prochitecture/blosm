@@ -357,12 +357,8 @@ def google_maps(s):
         check('menu offers '+style,m.menu.visible and m.menu.labels[i]=='Google '+style)
         if i==1:
             screenshot('map_menu')
-        sent = m.queue.submissions
         press(m.menu.rect,i)
-        check('confirmation before '+style,m.confirm and sent==m.queue.submissions)
-        if i==1:
-            screenshot('google_cache_menu')
-        press(m.menu.rect,3)
+        check('single click opens '+style,not m.menu.visible and m.source.name=='Google '+style)
         yield from settle(s)
         check('display '+style,m.source.name=='Google '+style and m.source.credit=='Map data © Test provider'
               and m.copyright and not m.search.service.provider and m.tiles.frame
@@ -432,26 +428,17 @@ def google_maps(s):
     yield from settle(s)
     press(m.source_button.rect)
     press(m.menu.rect,1)
-    press(m.menu.rect,2)
     yield from settle(s)
+    check('replacement key opens Roadmap directly',m.source.name=='Google Roadmap'
+          and not m.menu.visible and m.source.viewports and m.tiles.reuse)
     original = dict(m.tiles.textures)
     m.zoom(1)
     yield from settle(s)
     sent = m.queue.submissions
     m.zoom(-1)
     yield from settle(s)
-    check('GPU only refreshes viewport on return',m.queue.submissions==sent+1
-          and not m.source.viewports and all(m.tiles.textures[k] is ref for k,ref in original.items()))
-    press(m.source_button.rect)
-    press(m.menu.rect,2)
-    press(m.menu.rect,4)
-    yield from settle(s)
-    original = dict(m.tiles.textures)
-    m.zoom(1)
-    yield from settle(s)
-    check('Google can open without tile reuse',m.source.id=='google_satellite' and not m.source.gpu_cache
-          and not m.source.viewports
-          and not m.tiles.idle and not m.tiles.reuse and all(ref.texture is None for ref in original.values()))
+    check('replacement key also reuses tiles and viewport',m.queue.submissions==sent
+          and all(m.tiles.textures[k] is ref for k,ref in original.items()))
     m.tiles.complete = complete
     check('Google tiles never written',not m.tiles.cache.db.execute(
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())

@@ -135,8 +135,6 @@ class Tiles:
 
     def remember(self, key, headers, received):
         self.reuse.pop(key,None)
-        if not self.source.gpu_cache:
-            return
         deadline = cache_deadline(headers,received)
         if deadline is not None:
             # A validating response supplies its own Date and Age.

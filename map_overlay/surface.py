@@ -71,7 +71,6 @@ class Map(Surface):
         self.draft = None if self.point else Draft(read(settings))
         self.prefs = preferences()
         self.google = ()
-        self.confirm = None
         self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
         self.tiles = Tiles(session,self.queue,tile_cache(self.prefs),upload)
         if self.point:
@@ -156,7 +155,6 @@ class Map(Surface):
 
     def source_menu(self):
         self.search.service.clear()
-        self.confirm = None
         self.options = [(s,('✓ ' if s is self.source else '')+s.name,unavailable(s,self.prefs))
                         for s in maps.all()+self.google]
         self.options += [(l,('✓ ' if l.id==self.layer else '')+l.name,
@@ -166,24 +164,10 @@ class Map(Surface):
         self.layout_menu()
 
     def choose(self,i):
-        if self.confirm:
-            item,self.confirm = self.confirm,None
-            self.menu.reset([])
-            if i not in (2,3,4) or item not in self.google or item.unavailable(self.prefs):
-                return
-            item.confirmed = True
-            item.gpu_cache = i in (2,3)
-            item.viewport_cache = i==3
-        else:
-            item = self.options[i][0]
-            if item in self.google and not item.confirmed:
-                self.confirm = item
-                self.menu.reset(['Confirm permitted use and caching',item.name+' for area selection',
-                                 'Session GPU cache only','Session GPU and viewport cache',
-                                 'Open without caching','Cancel'],[0,1])
-                self.layout_menu()
-                return
+        item = self.options[i][0]
         self.menu.reset([])
+        if isinstance(item,Google) and (item not in self.google or item.unavailable(self.prefs)):
+            return
         self.status = ''
         if item in maps.all()+self.google:
             self.source = item

@@ -48,7 +48,6 @@ class GoogleMaps(unittest.TestCase):
     def setUp(self):
         self.prefs = SimpleNamespace(googleMapsApiKey='test+key')
         self.source = Google('Hybrid',self.prefs.googleMapsApiKey)
-        self.source.confirmed = True
         self.queue = Queue(factory=Transport)
         self.addCleanup(self.queue.close)
         directory = TemporaryDirectory()
@@ -135,7 +134,6 @@ class GoogleMaps(unittest.TestCase):
         return key
 
     def test_exact_return_restores_credit_coverage_and_texture_without_request(self):
-        self.source.viewport_cache = True
         self.source.accept_session(self.session)
         t = self.tiles
         key = self.visit(0)
@@ -156,14 +154,12 @@ class GoogleMaps(unittest.TestCase):
         t.plan(self.view,self.source,'',self.prefs)
         self.assertEqual(urlsplit(self.send().url).path,'/tile/v1/viewport')
 
-    def test_viewport_requires_permission_and_own_freshness(self):
+    def test_viewport_requires_own_freshness(self):
         self.source.accept_session(self.session)
-        for enabled,headers in ((False,FRESH),(True,{}),(True,dict(FRESH,Age='86400')),
-                               (True,dict(FRESH,Vary='*')),
-                               (True,{**FRESH,'Cache-Control':'no-store, max-age=60'}),
-                               (True,{**FRESH,'Cache-Control':'no-cache, max-age=60'})):
-            with self.subTest(headers=headers,enabled=enabled):
-                self.source.viewport_cache = enabled
+        for headers in ({},dict(FRESH,Age='86400'),dict(FRESH,Vary='*'),
+                        {**FRESH,'Cache-Control':'no-store, max-age=60'},
+                        {**FRESH,'Cache-Control':'no-cache, max-age=60'}):
+            with self.subTest(headers=headers):
                 self.visit(0,headers)
                 self.visit(1,{})
                 self.assertFalse(self.source.viewports)
@@ -172,7 +168,6 @@ class GoogleMaps(unittest.TestCase):
 
     def test_viewport_expiry_eviction_and_cleanup(self):
         from unittest.mock import patch
-        self.source.viewport_cache = True
         self.source.accept_session(self.session)
         with patch('fixture.map_overlay.google.time',return_value=time.time()-60):
             self.visit(0,{'Cache-Control':'max-age=10'})
@@ -195,7 +190,6 @@ class GoogleMaps(unittest.TestCase):
 
     def test_viewport_bounds_and_new_session(self):
         g = self.source
-        g.viewport_cache = True
         g.accept_session(self.session)
         g.max_regions = 2
         for x in range(3):
@@ -235,15 +229,10 @@ class GoogleMaps(unittest.TestCase):
         self.assertEqual(released,[b'first'])
         self.assertEqual(t.reuse[key][1]['ETag'],'"tile2"')
 
-    def test_no_store_or_disabled_drops_texture(self):
-        for enabled,headers in ((True,{**FRESH,'Cache-Control':'no-store'}),(False,FRESH)):
-            self.source.gpu_cache = enabled
-            key,_ = self.revisit(headers)
-            self.assertFalse(self.tiles.idle or self.tiles.reuse)
-            self.assertNotIn('If-None-Match',self.send().headers)
-            self.reply()
-            self.tiles.retry()
-            self.tiles.next_batch = 0.
+    def test_no_store_drops_texture(self):
+        self.revisit({**FRESH,'Cache-Control':'no-store'})
+        self.assertFalse(self.tiles.idle or self.tiles.reuse)
+        self.assertNotIn('If-None-Match',self.send().headers)
 
     def test_stale_tile_hidden_on_error_or_changed_coverage(self):
         key,_ = self.revisit({**FRESH,'Cache-Control':'max-age=0, must-revalidate'})
@@ -398,10 +387,6 @@ class GoogleMaps(unittest.TestCase):
         self.assertEqual(self.send().method,'POST')
 
     def test_no_access_and_retry(self):
-        self.source.confirmed = False
-        self.tiles.prepare(True,1)
-        self.assertFalse(self.queue)
-        self.source.confirmed = True
         self.tiles.prepare(False,1)
         self.assertFalse(self.queue)
         self.send()

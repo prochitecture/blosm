@@ -15,7 +15,7 @@ The standalone suite passed 215 tests (`google_full.log`).
 
 The [Blender test](../tests/check_map.py) uses `--local --layouts` with
 synthetic tiles and local session and copyright responses. It opens the
-menu by pointer, confirms each style, checks credit placement and zoom
+menu by pointer, selects each style, checks credit placement and zoom
 transitions, inspects SQLite for unwanted entries, and removes the key to
 verify that OSM and place search return with the same selection.
 Blender 5.3.0 and 4.5.9 passed 64 checks each (`google_final53` and
@@ -48,15 +48,14 @@ upload, keeping live RGBA8 textures within 48 MiB. A separate regression
 replaces the key with a tile waiting for upload at identical coordinates.
 The standalone suite passed 227 tests (`gpu_full.log`).
 
-The [Blender scenario](../tests/check_map.py) injects cache headers on
-local tiles. After a reverse zoom in each style and a return pan on Roadmap,
-it checks that the original GPU references are live and that the only new
-request is for viewport attribution. It also checks cleanup after removing
-the key, opening without tile reuse and exclusion from SQLite.
+The initial [Blender scenario](../tests/check_map.py) injected cache headers
+on local tiles. After a reverse zoom in each style and a return pan on
+Roadmap, it checked that the original GPU references were live and that the
+only new request was for viewport attribution. It also checked cleanup
+after removing the key, opening without tile reuse and exclusion from SQLite.
 Blender 5.3.0 and 4.5.9 each passed 81 checks (`gpu_final53` and
 `gpu_final45`). The 5.3 offline run passed 22 checks (`gpu_area53`).
-The capture `google_cache_menu.png` shows both choices. These runs
-used no real API key or Google traffic.
+These runs used no real API key or Google traffic.
 
 ### Session viewport metadata
 
@@ -80,13 +79,25 @@ that a repeated HTTP header cannot hide a later caching restriction.
 
 The standalone suite passed 232 tests (`viewport_meta_full.log`).
 The [Blender test](../tests/check_map.py) supplies separate synthetic
-cache headers for imagery and viewport data. It checks reverse zoom on
-all three styles, return pan on Roadmap and the GPU-only and uncached
-choices. These are local results. Actual response headers and project
+cache headers for imagery and viewport data. The initial runs checked
+reverse zoom on all three styles, return pan on Roadmap and the former
+GPU-only and uncached choices. These are local results. Actual response headers and project
 permission determine whether viewport reuse is available.
 Blender 5.3.0 and 4.5.9 passed 86 checks each (`viewport_final53` and
 `viewport_final45`). The 5.3 offline run passed 22 checks
 (`viewport_offline53`).
+
+### Direct Google map selection
+
+The [Blender test](../tests/check_map.py) now checks that a single click
+on each Google style closes the menu and selects the requested map.
+Session GPU and viewport caching apply automatically, including after a
+key change. With fresh synthetic responses, reverse zooms on all three
+styles and a return pan on Roadmap made no additional requests.
+
+Blender 5.3.0 and 4.5.9 passed 86 checks each (`direct_google53` and
+`direct_google45`). The standalone suite passed 232 tests
+(`direct_google_full.log`).
 
 ## Results by stage
 

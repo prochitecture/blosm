@@ -62,9 +62,6 @@ class Google:
         self.style = style.lower()
         self.id,self.name = 'google_'+self.style,'Google '+style
         self.key = key
-        self.confirmed = False
-        self.gpu_cache = True
-        self.viewport_cache = False
         self.viewports = OrderedDict()
         self.token,self.expiry = '',0
         self.pending = self.target = self.coverage = None
@@ -147,7 +144,7 @@ class Google:
             return
         self.coverage,self.credit,self.regions = target,text,regions
         self.viewports.pop(target,None)
-        if self.viewport_cache and self.gpu_cache and headers:
+        if headers:
             now = time()
             deadline = min(cache_deadline(headers,now) or 0,self.expiry-30)
             # Only fresh metadata. A validator alone still costs a round trip.
@@ -161,7 +158,7 @@ class Google:
     def restore_viewport(self):
         # The adapter is scoped to one style, key and session. The target is
         # the exact zoom and tile bounds used to build the viewport request.
-        if not self.viewport_cache or not self.gpu_cache or self.target not in self.viewports:
+        if self.target not in self.viewports:
             return False
         deadline,text,regions = self.viewports[self.target]
         if time()>=deadline:
@@ -180,7 +177,7 @@ class Google:
 
     def prepare(self,queue,session,online):
         """One metadata request at a time, before admitting visible tiles."""
-        if not self.confirmed or not online or not self.target or self.error:
+        if not online or not self.target or self.error:
             return False
         # A quick reversal can return to the still-active attribution while
         # a different grid is in flight. Its callback checks the target again.
