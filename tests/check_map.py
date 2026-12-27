@@ -472,10 +472,10 @@ def first_news(feed):
     """Exercise the first area opening with an empty and a populated cache."""
     data = news.Feed(folder/'first-news')
     with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path):
-        with patch.object(api,'_area_opened',False):
+        with patch.object(surface,'_area_news_open',None):
             point = api.open_point(bpy.context,lambda *_:None)
             point.request_close()
-            check('point picker leaves first area opening available',not api._area_opened)
+            check('point picker leaves first area opening available',surface._area_news_open is None)
             s = api.open_area(bpy.context)
             m = s.surface
             yield from settle(s)
@@ -494,7 +494,7 @@ def first_news(feed):
                   and m.news.button.visible and m.news.button.unread)
             check('delayed feed leaves active selection undisturbed',(m.view.rect,m.view.center,m.view.zoom)==before)
             s.request_close()
-        with patch.object(api,'_area_opened',False):
+        with patch.object(surface,'_area_news_open',None):
             s = api.open_area(bpy.context)
             yield from settle(s)
             check('first area opening shows cached column',s.surface.news.visible
@@ -510,22 +510,28 @@ def first_news(feed):
             check('only visible stories read after ten seconds',0<len(data.read)<len(panel.stories))
             s.request_close()
             s = api.open_area(bpy.context)
-            check('next area opening stays collapsed',not s.surface.news.visible
-                  and s.surface.news.button.visible)
+            check('open column restored after cancel',s.surface.news.visible)
+            s.surface.news.activate(('close',))
+            s = api.open_area(bpy.context)
+            check('replacement preserves collapsed column',not s.surface.news.visible
+                  and s.surface.news.button.visible and s.surface.news.button.unread)
             s.request_close()
     # Simulate restarting Blender by loading the saved state into a new Feed
     # and resetting the in-memory area flag only.
     restored = news.Feed(data.path)
     restored.feed = feed
     with patch.object(news,'_data',restored), patch.object(news,'storage',return_value=data.path):
-        with patch.object(api,'_area_opened',False):
+        with patch.object(surface,'_area_news_open',None):
             s = api.open_area(bpy.context)
             p = s.surface.news
             check('unread story opens unchanged list after restart',p.visible
                   and restored.read==data.read and len(restored.read)<len(p.stories))
             restored.mark([c.id for c in p.stories])
             s.request_close()
-        with patch.object(api,'_area_opened',False):
+            s = api.open_area(bpy.context)
+            check('open column restored even with all stories read',s.surface.news.visible)
+            s.request_close()
+        with patch.object(surface,'_area_news_open',None):
             s = api.open_area(bpy.context)
             p = s.surface.news
             check('all read stays collapsed on restart',not p.visible and p.button.visible
@@ -610,6 +616,10 @@ def news_controls(feed):
         yield from settle(s)
         press(p.button.rect)
         check('new story opens in compact mode',p.popup and p.visible and p.stories==[fresh])
+        s.request_close()
+        s = api.open_area(bpy.context)
+        p = s.surface.news
+        check('manually opened compact news restored',p.visible and p.popup and not p.has_updates())
         bpy.context.preferences.view.ui_scale = .75
         yield from settle(s)
         check('open news docks when space returns',p.visible and not p.popup
@@ -672,7 +682,7 @@ def layouts():
         yield from news_controls(data.feed)
     s = api.open_area(bpy.context)
     m = s.surface
-    check('reopening area requires manual news expansion',not m.news.visible and m.news.button.visible)
+    check('previously collapsed news stays collapsed',not m.news.visible and m.news.button.visible)
     press(m.news.button.rect)
     report['layouts'] = []
     for name,scale in (('wide',.75),('tall',.9),('medium',.95),('compact',1.1),('hidpi',1.45)):

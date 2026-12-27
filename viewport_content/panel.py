@@ -63,7 +63,7 @@ class News(Scroll):
             self.collapsed = not self.collapsed
         self.host.layout(self.host.session.frame)
 
-    def layout(self,r,footer_height=0):
+    def layout(self,r,footer_height=0,*,expand=False):
         self.style,size = placement(r,self.host.font)
         self.visible = False
         self.button.visible = False
@@ -74,7 +74,7 @@ class News(Scroll):
             self.rows,self.actions = [],[]
             return r
         canvas = r
-        if self.host.auto_news and self.has_updates():
+        if expand:
             self.popup = self.style=='compact'
             self.collapsed = self.popup
         if self.style=='column':

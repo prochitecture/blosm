@@ -20,6 +20,9 @@ from .sources import maps, layers, unavailable
 from .tiles import Tiles
 from .search import Bar
 
+# None until the first area picker closes. Shared across windows and .blend files.
+_area_news_open = None
+
 
 def upload(data, side):
     info = image_info(data)
@@ -39,12 +42,11 @@ class Map(Surface):
     layer = ''
     blocked = False
 
-    def __init__(self, *, source='osm', layer='', point=None, provider=None, center=None, auto_news=False):
+    def __init__(self, *, source='osm', layer='', point=None, provider=None, center=None):
         if source not in maps.entries:
             raise ValueError('Map provider unavailable')
         self.source = maps.entries[source]
         self.point,self.provider,self.center = point,provider,center
-        self.auto_news = auto_news
         self.requires_object_mode = provider is not None
         self.layer = layer
         self.view = None
@@ -93,6 +95,8 @@ class Map(Surface):
         self.use = button('use','Use view',self.use_view)
         self.apply = button('apply','OK',self.commit,'CHECK')
         self.cancel = button('cancel','Cancel',session.request_close)
+        # A previous picker may have been replaced during viewport.open().
+        self.auto_news = self.point is None and _area_news_open is not False
         self.news = News(self)
         self.root.children.append(self.news.button)
         self.menu = Choices('sources', self.choose)
@@ -236,7 +240,8 @@ class Map(Surface):
         cw = self.measure(self.credit.label)+22
         # A floating news list uses the full width above the area controls.
         self.footer = footer(frame.available,cw) if self.draft else None
-        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0)
+        expand = self.auto_news and (_area_news_open or self.news.has_updates())
+        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,expand=expand)
         if self.draft and r != frame.available:
             self.footer = footer(r,cw)
         canvas = self.footer.canvas if self.footer else r
@@ -585,6 +590,9 @@ class Map(Surface):
         painter.rect(Rect(box.x+6,box.y+3,step/m,2),painter.theme.panel.text)
 
     def detach(self, reason):
+        global _area_news_open
+        if self.draft and reason!='START_FAILED':
+            _area_news_open = self.news.visible
         if self.draft and reason != 'APPLIED':
             try:
                 write(self.session.scene.blosm,self.draft.original)

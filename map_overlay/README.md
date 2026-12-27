@@ -184,8 +184,9 @@ An offline OpenStreetMap view can use previously cached tiles.
 The first area selection in each Blender session opens **What's new** if
 an undismissed update is available or any eligible story is still unread.
 When everything has been read and there is no pending update, the panel
-stays collapsed. Later area selections in the same session always start
-collapsed. Point picking does not count as an area selection.
+stays collapsed. Later area selections in the same Blender session restore
+the panel as you left it, open or collapsed. Point picking does not change
+this setting. Restarting Blender restores the first-opening rule.
 
 News fills the left edge of the map viewport from top to bottom,
 alongside the map and its footer. Use the left arrow at the top left of
