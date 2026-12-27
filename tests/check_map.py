@@ -513,6 +513,15 @@ def news_controls(feed):
         screenshot('dismissed')
         press(p.close)
         check('review collapses on left',not p.visible and p.button.visible and not s.closed)
+        bpy.context.preferences.view.ui_scale = 1.1
+        yield from settle(s)
+        press(p.button.rect)
+        check('manual review opens in compact mode',p.popup and p.visible)
+        bpy.context.preferences.view.ui_scale = .75
+        yield from settle(s)
+        check('open review docks when space returns',p.visible and not p.popup
+              and p.rect.height==s.frame.available.height and p.rect.x>s.surface.view.rect.x)
+        press(p.close)
         s.surface.prefs = SimpleNamespace(**{'news'+key:False for key in CHANNELS})
         s.next_poll = 0
         yield from settle(s)
@@ -554,7 +563,7 @@ def layouts():
     s = api.open_area(bpy.context)
     m = s.surface
     report['layouts'] = []
-    for name,scale in (('wide',.75),('tall',.9),('compact',1.1),('hidpi',1.45)):
+    for name,scale in (('wide',.75),('tall',.9),('medium',.95),('compact',1.1),('hidpi',1.45)):
         bpy.context.preferences.view.ui_scale = scale
         s.invalidate()
         for _ in range(5):
@@ -564,11 +573,14 @@ def layouts():
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
         available = s.frame.available
         left = available.x
-        if name in ('wide','tall'):
-            check('left column '+name,panel.style=='column' and panel.visible
-                  and panel.rect.x==left and panel.rect.x+panel.rect.width==m.view.rect.x
-                  and abs(m.view.rect.width+panel.rect.width-available.width)<.01
-                  and left<=panel.close.x<left+16 and not panel.close.overlaps(m.exit.rect))
+        right = left+available.width
+        if name in ('wide','tall','medium'):
+            check('full-height right column '+name,panel.style=='column' and panel.visible
+                  and m.view.rect.x==left and m.view.rect.x+m.view.rect.width==panel.rect.x
+                  and abs(panel.rect.x+panel.rect.width-right)<.01
+                  and panel.rect.y==available.y and panel.rect.height==available.height
+                  and m.footer.bar.x+m.footer.bar.width==panel.rect.x
+                  and panel.rect.x<=panel.close.x<panel.rect.x+16 and not panel.close.overlaps(m.exit.rect))
         else:
             check('compact news on left '+name,not panel.visible and panel.button.visible
                   and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.provider.rect))
@@ -584,6 +596,14 @@ def layouts():
         dispatch(s,'LEFTMOUSE','RELEASE',d.x+80,d.y+90)
         check('footer ignores gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
         pixels = screenshot(name)
+        if panel.visible:
+            x = round(panel.rect.x*s.frame.scale)
+            y = round(panel.rect.y*s.frame.scale)
+            top = round((panel.rect.y+panel.rect.height)*s.frame.scale)-1
+            edge = round(right*s.frame.scale)-1
+            background = pixels[top-3,x+4,:3]
+            check('square panel corners '+name,all((pixels[row,col,:3]==background).all()
+                  for row in (y,top) for col in (x,edge)))
         if args.local and name=='wide':
             check_tile_colors(m,pixels)
         r = m.view.rect
@@ -610,13 +630,15 @@ def layouts():
                   and not panel.button.rect.overlaps(m.search.provider.rect)
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             press(panel.button.rect)
-            check('reopen on left '+name,panel.visible and panel.rect==r and not panel.button.visible
+            check('reopen on right '+name,panel.visible and panel.rect==r and not panel.button.visible
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             yield from settle(s)
     press(panel.button.rect)
     yield
-    check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
-          and panel.rect.x==left+12 and panel.rect.x<=panel.close.x<left+28)
+    check('temporary list on right',panel.popup and not panel.rect.overlaps(m.footer.bar)
+          and abs(panel.rect.x+panel.rect.width-right)<.01 and panel.rect.y==m.footer.bar.y+m.footer.bar.height
+          and not panel.rect.overlaps(m.exit.rect) and not panel.rect.overlaps(m.search.input.rect))
+    screenshot('compact-news')
     links = []
     original = panel.activate
     panel.activate = links.append

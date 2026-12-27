@@ -181,10 +181,11 @@ An offline OpenStreetMap view can use previously cached tiles.
 
 ## News and updates
 
-News appears in a column on the left of the map. Use the × at the top
-left of **What's new** to collapse it. The **News** button to the left of
-the search field reopens it. In smaller views the same button opens a
-left-aligned list above the footer.
+News fills the right edge of the map viewport from top to bottom,
+alongside the map and its footer. Use the right arrow at the top left of
+**What's new** to collapse it. The **News** button to the left of the search field
+reopens it. In smaller views the same button opens a right-aligned list
+between the search row and the footer.
 The × on an individual card dismisses that story. After the last dismissal
 the panel collapses. Use **News** to review dismissed stories that are
 still current and enabled. Reviewing them keeps the dismissals in place.

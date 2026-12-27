@@ -1,4 +1,4 @@
-"""Left-side news column or compact popup inside the map viewport."""
+"""Right-side news column or compact popup inside the map viewport."""
 from collections import OrderedDict
 from datetime import datetime, timezone
 from time import monotonic
@@ -13,9 +13,9 @@ from .runtime import current,cards
 
 def placement(r, font):
     column = max(280, 20*font)
-    # A taller map can spare more horizontal space for the news column.
-    min_map_width = 520 if r.height>=520 else 640
-    if r.width>=min_map_width+column and r.height>=420:
+    # Leave room for the map controls and a 224-high canvas even with the
+    # two-row footer (72) and Google attribution (44).
+    if r.width>=520+column and r.height>=340:
         return 'column',column
     return 'compact',0
 
@@ -80,15 +80,18 @@ class News(Scroll):
             return r
         canvas = r
         if self.style=='column':
-            self.popup = False
+            if self.popup:
+                # Keep an explicitly opened compact list visible across resize.
+                self.popup = False
+                self.collapsed = False
             if not self.collapsed:
-                self.rect = Rect(r.x,r.y,size,r.height)
-                canvas = Rect(r.x+size,r.y,r.width-size,r.height)
+                canvas = Rect(r.x,r.y,r.width-size,r.height)
+                self.rect = Rect(canvas.x+canvas.width,r.y,size,r.height)
                 self.visible = True
         elif self.popup:
             w = min(r.width-28,338)
-            bottom = max(60,footer_height+4)
-            self.rect = Rect(r.x+12,r.y+bottom,w,r.height-bottom-57)
+            bottom = footer_height or 60
+            self.rect = Rect(r.x+r.width-w,r.y+bottom,w,r.height-bottom-50)
             self.visible = True
         if self.popup or not self.visible:
             self.button.visible = True
@@ -241,7 +244,7 @@ class News(Scroll):
 
     def draw(self,painter,router):
         r = self.rect
-        painter.rounded_rect(r,(*painter.theme.panel.background[:3],1),6)
+        painter.rect(r,(*painter.theme.panel.background[:3],1))
         painter.label(Rect(r.x+44,r.y+r.height-38,r.width-54,34),self.title,center=False)
         with painter.clip(self.body):
             if not self.stories:
@@ -262,7 +265,7 @@ class News(Scroll):
                 if close:
                     painter.button(close,'',icon='CLOSE')
             self.draw_scrollbar(painter)
-        painter.button(self.close,'',icon='CLOSE')
+        painter.button(self.close,'',icon='RIGHT')
 
     def dispose(self):
         self.flush()
