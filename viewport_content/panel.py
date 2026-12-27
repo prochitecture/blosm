@@ -1,7 +1,6 @@
 """Left-side news column or compact popup inside the map viewport."""
 from collections import OrderedDict
 from datetime import datetime, timezone
-from time import monotonic
 import bpy
 
 from ..viewport.cards import Scroll,lines
@@ -9,8 +8,6 @@ from ..viewport.raster import Raster
 from ..viewport.ui import Button, Rect
 from .model import CHANNELS,enabled,thumbnail
 from .runtime import current,cards
-
-READ_SECONDS = 10.
 
 
 def placement(r, font):
@@ -23,11 +20,11 @@ def placement(r, font):
 
 
 class NewsButton(Button):
-    unread = False
+    release_available = False
 
     def draw(self,painter,router):
         super().draw(painter,router)
-        if self.unread:
+        if self.release_available:
             r = self.rect
             painter.rounded_rect(Rect(r.x+r.width-10,r.y+r.height-10,9,9),
                                  (1.,.51,.12,1.),4.5,outline=painter.theme.panel.background)
@@ -48,8 +45,7 @@ class News(Scroll):
         self.rows = []
         self.snapshot = self.identity()
         self.check_due = True
-        self.since = monotonic()
-        self.pending = []
+        self.pending_dismissals = []
         self.anchor = None
 
     def identity(self):
@@ -70,7 +66,7 @@ class News(Scroll):
         self.host.news_width = 0
         if not self.stories or r.width<365 or r.height<270:
             self.popup = False
-            self.button.unread = False
+            self.button.release_available = False
             self.rows,self.actions = [],[]
             return r
         canvas = r
@@ -97,24 +93,16 @@ class News(Scroll):
             self.button.visible = True
             self.host.news_width = 37
             self.button.rect = Rect(canvas.x+10,canvas.y+canvas.height-43,32,32)
-            self.badge()
+            self.button.release_available = any(c.kind=='update' for c in self.stories)
+            self.hint = 'Blosm update available' if self.button.release_available else "What's new"
         if self.visible:
             self.reflow()
         return canvas
-
-    def has_updates(self):
-        return any(c.severity or c.id not in self.data.read for c in self.stories)
-
-    def badge(self):
-        unseen = self.has_updates()
-        self.button.unread = unseen
-        self.hint = 'Unread news or update available' if unseen else "What's new"
 
     def reflow(self):
         r = self.rect
         h = self.host
         self.rows,self.actions = [],[]
-        self.since = monotonic()
         self.line = max(17,h.font+4)
         self.body = Rect(r.x,r.y,r.width,r.height-42)
         self.close = Rect(r.x+8,r.y+r.height-35,28,28)
@@ -167,10 +155,9 @@ class News(Scroll):
 
     def activate(self,action):
         if action[0]=='link':
-            self.pending.append((action[1],False))
             bpy.ops.wm.url_open(url=action[2])
         elif action[0]=='dismiss':
-            self.pending.append((action[1],True))
+            self.pending_dismissals.append(action[1])
         else:
             if self.popup:
                 self.popup = False
@@ -180,9 +167,9 @@ class News(Scroll):
         self.host.session.invalidate()
 
     def flush(self):
-        while self.pending:
-            key,dismiss = self.pending.pop()
-            self.data.mark([key],dismiss)
+        if self.pending_dismissals:
+            self.data.dismiss(self.pending_dismissals)
+            self.pending_dismissals.clear()
 
     def tick(self, allow_images):
         h = self.host
@@ -199,7 +186,7 @@ class News(Scroll):
             self.stories = cards(self.data,h.prefs)
             self.snapshot = state
             if not self.stories:
-                # When a new story arrives, show the badge without moving the map.
+                # When a new story arrives, show the button without moving the map.
                 self.collapsed = True
                 self.offset = 0
                 self.anchor = None
@@ -212,12 +199,6 @@ class News(Scroll):
             h.session.invalidate()
         if not self.visible:
             return False
-        if self.since and monotonic()-self.since>=READ_SECONDS:
-            self.data.mark([c.id for c,box,*_ in self.rows
-                            if box.y+box.height/2>=self.body.y and box.y+box.height/2<=self.body.y+self.body.height])
-            self.since = None
-            self.badge()
-            h.session.invalidate()
         if allow_images:
             # Pin at most eight visible thumbnails even on very tall screens.
             # Cycling a ninth through the cache would redraw forever at idle.

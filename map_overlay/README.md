@@ -165,7 +165,7 @@ directory share the tile cache. If the directory is unset or unavailable,
 or the database cannot be opened for writing, Blosm falls back to
 `blosm/map/tiles.sqlite3` under Blender's configuration directory.
 Existing databases stay in place when you change the data directory.
-The news feed (`news-v1.cache`) and read/dismissed state (`news-state.json`)
+The news feed (`news-v1.cache`) and dismissals (`news-state.json`)
 also prefer `<dataDir>/map/` and fall back together to `blosm/map/` under
 Blender's configuration directory if the preferred location is unavailable.
 When either file is missing in the data directory, Blosm imports its valid
@@ -182,11 +182,9 @@ An offline OpenStreetMap view can use previously cached tiles.
 ## News and updates
 
 The first area selection in each Blender session opens **What's new** if
-an undismissed update is available or any eligible story is still unread.
-When everything has been read and there is no pending update, the panel
-stays collapsed. Later area selections in the same Blender session restore
-the panel as you left it, open or collapsed. Point picking does not change
-this setting. Restarting Blender restores the first-opening rule.
+there is an eligible story or Blosm release you haven't dismissed. Later
+area selections in the same session restore the panel as you left it,
+open or collapsed. Point picking does not change this setting.
 
 News fills the left edge of the map viewport from top to bottom,
 alongside the map and its footer. Use the left arrow at the top left of
@@ -201,9 +199,9 @@ by version. Collapsing the panel leaves the stories available. When no
 eligible items remain, both the panel and **News** button disappear.
 If the first download finishes before you interact with the map, the panel
 can still open automatically. Once you start working, a late update leaves
-the map in place. The orange dot indicates unread stories or a pending
-release. Blosm marks a story read when its center stays visible for
-10 seconds or when you follow its link.
+the map in place. The **News** button shows an orange dot only when
+an undismissed Blosm release is available. Blosm saves dismissals only.
+Viewing a story or following its link does not change its visibility.
 Scroll the column, drag its scrollbar or drag the contents.
 Only a deliberate link click opens the browser.
 

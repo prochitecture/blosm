@@ -152,7 +152,7 @@ def check_storage():
         migrated.mkdir(exist_ok=True)
         legacy = news.Feed(folder/'legacy')
         legacy.save_feed(stored.checked,{},stored.body)
-        legacy.mark(['dismissed'],True)
+        legacy.dismiss(['dismissed'])
         with patch.object(news,'preferences',return_value=SimpleNamespace(dataDir=str(migrated))), \
                 patch.object(news,'storage',return_value=legacy.path) as config:
             data = news.current()
@@ -490,8 +490,8 @@ def first_news(feed):
             data.revision += 1
             s.next_poll = 0
             yield from settle(s)
-            check('delayed feed shows only the badge after a pan',not m.news.visible
-                  and m.news.button.visible and m.news.button.unread)
+            check('delayed stories show a plain button after a pan',not m.news.visible
+                  and m.news.button.visible and not m.news.button.release_available)
             check('delayed feed leaves active selection undisturbed',(m.view.rect,m.view.center,m.view.zoom)==before)
             s.request_close()
         with patch.object(surface,'_area_news_open',None):
@@ -500,48 +500,55 @@ def first_news(feed):
             check('first area opening shows cached column',s.surface.news.visible
                   and s.surface.news.style=='column')
             panel = s.surface.news
-            panel.since = time.monotonic()-2
-            s.next_poll = 0
-            yield from settle(s)
-            check('short view leaves all stories unread',not data.read)
-            panel.since = time.monotonic()-11
-            s.next_poll = 0
-            yield from settle(s)
-            check('only visible stories read after ten seconds',0<len(data.read)<len(panel.stories))
+            link = next(action for _,action in panel.actions if action[0]=='link')
+            with patch.object(sys.modules[type(panel).__module__],'bpy') as mock:
+                panel.activate(link)
+                mock.ops.wm.url_open.assert_called_once_with(url=link[2])
             s.request_close()
+            check('viewing and following links do not save state',not (data.path/'news-state.json').exists())
             s = api.open_area(bpy.context)
             check('open column restored after cancel',s.surface.news.visible)
             s.surface.news.activate(('close',))
             s = api.open_area(bpy.context)
             check('replacement preserves collapsed column',not s.surface.news.visible
-                  and s.surface.news.button.visible and s.surface.news.button.unread)
+                  and s.surface.news.button.visible and not s.surface.news.button.release_available)
             s.request_close()
     # Simulate restarting Blender by loading the saved state into a new Feed
     # and resetting the in-memory area flag only.
+    data.path.mkdir(exist_ok=True)
+    ids = [card.id for card in news.cards(data,None)]
+    (data.path/'news-state.json').write_text(json.dumps(dict(read=ids,dismissed=[])))
     restored = news.Feed(data.path)
     restored.feed = feed
     with patch.object(news,'_data',restored), patch.object(news,'storage',return_value=data.path):
         with patch.object(surface,'_area_news_open',None):
             s = api.open_area(bpy.context)
             p = s.surface.news
-            check('unread story opens unchanged list after restart',p.visible
-                  and restored.read==data.read and len(restored.read)<len(p.stories))
-            restored.mark([c.id for c in p.stories])
-            s.request_close()
-            s = api.open_area(bpy.context)
-            check('open column restored even with all stories read',s.surface.news.visible)
+            check('legacy read history cannot suppress first opening',p.visible
+                  and [c.id for c in p.stories]==ids)
             s.request_close()
         with patch.object(surface,'_area_news_open',None):
+            release = dict(feed[0],version='99.0.0')
+            restored.feed = release,[]
             s = api.open_area(bpy.context)
             p = s.surface.news
-            check('all read stays collapsed on restart',not p.visible and p.button.visible
-                  and not p.button.unread)
-            restored.feed = dict(feed[0],version='99.0.0'),feed[1]
-            restored.mark(['release:99.0.0'])
+            check('release alone opens first panel',p.visible and p.stories[0].id=='release:99.0.0')
+            p.activate(('close',))
+            yield from settle(s)
+            check('available release shows dot',p.button.visible and p.button.release_available)
+            screenshot('release-button')
+            restored.feed = release,feed[1]
             restored.revision += 1
             s.next_poll = 0
             yield from settle(s)
-            check('new release after refresh opens first panel',p.visible and p.stories[0].id=='release:99.0.0')
+            check('mixed feed keeps release dot',p.button.visible and p.button.release_available)
+            p.toggle()
+            p.activate(('dismiss','release:99.0.0'))
+            s.next_poll = 0
+            yield from settle(s)
+            p.activate(('close',))
+            check('dismissed release clears dot while stories remain',p.button.visible
+                  and not p.button.release_available and [c.id for c in p.stories]==ids)
             s.request_close()
 
 
@@ -565,11 +572,11 @@ def news_controls(feed):
         s.request_close()
         data.feed = feed
         ids = [card.id for card in news.cards(data,None)]
-        data.mark(ids[1:],True)
+        data.dismiss(ids[1:])
         s = api.open_area(bpy.context)
         p = s.surface.news
         yield from settle(s)
-        check('later area opening stays collapsed',not p.visible and p.button.visible and p.button.unread)
+        check('later area opening stays collapsed',not p.visible and p.button.visible and not p.button.release_available)
         press(p.button.rect)
         check('only remaining story shown',[c.id for c in p.stories]==ids[:1] and p.visible)
         press(p.close)
@@ -580,7 +587,7 @@ def news_controls(feed):
         s.next_poll = 0
         yield from settle(s)
         check('last dismissal hides panel and button',not p.visible and not p.button.visible and not p.rows
-              and not p.actions and not s.surface.news_width and not p.button.unread
+              and not p.actions and not s.surface.news_width and not p.button.release_available
               and s.surface.view.rect.width==s.frame.available.width)
         s.request_close()
 
@@ -599,7 +606,7 @@ def news_controls(feed):
         restored.revision += 1
         s.next_poll = 0
         yield from settle(s)
-        check('new story restores unread button only',p.button.visible and p.button.unread and not p.visible
+        check('new story restores plain button only',p.button.visible and not p.button.release_available and not p.visible
               and p.button.rect.x<s.surface.search.provider.rect.x
               and (s.surface.view.rect,s.surface.view.center,s.surface.view.zoom)==before)
         screenshot('new-story-button')
@@ -607,11 +614,8 @@ def news_controls(feed):
         yield from settle(s)
         check('new story opens without dismissed items',p.visible and p.stories==[fresh]
               and set(restored.dismissed)==set(ids))
-        p.since = time.monotonic()-11
-        s.next_poll = 0
-        yield from settle(s)
         press(p.close)
-        check('read story keeps button without dot',not p.visible and p.button.visible and not p.button.unread)
+        check('ordinary story keeps button without dot',not p.visible and p.button.visible and not p.button.release_available)
         bpy.context.preferences.view.ui_scale = 1.1
         yield from settle(s)
         press(p.button.rect)
@@ -619,7 +623,7 @@ def news_controls(feed):
         s.request_close()
         s = api.open_area(bpy.context)
         p = s.surface.news
-        check('manually opened compact news restored',p.visible and p.popup and not p.has_updates())
+        check('manually opened compact news restored',p.visible and p.popup and p.stories==[fresh])
         bpy.context.preferences.view.ui_scale = .75
         yield from settle(s)
         check('open news docks when space returns',p.visible and not p.popup

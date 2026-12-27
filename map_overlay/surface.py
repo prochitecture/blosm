@@ -240,8 +240,7 @@ class Map(Surface):
         cw = self.measure(self.credit.label)+22
         # A floating news list uses the full width above the area controls.
         self.footer = footer(frame.available,cw) if self.draft else None
-        expand = self.auto_news and (_area_news_open or self.news.has_updates())
-        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,expand=expand)
+        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,expand=self.auto_news)
         if self.draft and r != frame.available:
             self.footer = footer(r,cw)
         canvas = self.footer.canvas if self.footer else r

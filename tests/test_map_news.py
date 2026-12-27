@@ -93,7 +93,7 @@ class News(unittest.TestCase):
             self.assertEqual(req.headers.keys(),{'User-Agent','Cache-Control','Accept'})
             q.transport.results.append((0,Response(200,{'ETag':'v1','Cache-Control':'max-age=31536000'},sample),None))
             q.step()
-            data.mark(['one'],True)
+            data.dismiss(['one'])
             data = Feed(Path(path))
             self.assertEqual(data.dismissed,['one'])
             self.assertFalse(data.refresh(q,None,True))
@@ -126,14 +126,13 @@ class News(unittest.TestCase):
             (preferred/'news-state.json').rmdir()
 
             old = Feed(config)
-            old.mark(['read'])
-            old.mark(['hidden'],True)
+            old.dismiss(['hidden'])
             old.save_feed(1234,{'ETag':'old'},sample)
             Feed(preferred,legacy=config)
             new = Feed(preferred)
-            self.assertEqual((new.read,new.dismissed),(['read'],['hidden']))
+            self.assertEqual(new.dismissed,['hidden'])
             self.assertEqual((new.checked,new.headers,new.body),(1234,{'If-None-Match':'old'},sample))
-            new.mark(['another'],True)
+            new.dismiss(['another'])
             new.save_feed(4321,{'ETag':'new'},sample)
             reopened = Feed(preferred,legacy=config)
             self.assertEqual(reopened.dismissed,['hidden','another'])
@@ -141,17 +140,27 @@ class News(unittest.TestCase):
             self.assertEqual(Feed(config).dismissed,['hidden'])
             self.assertEqual(Feed(config).checked,1234)
 
-    def test_dismissal_survives_read_history_and_feed_changes(self):
+    def test_legacy_read_history_removed_without_losing_dismissals(self):
+        with tempfile.TemporaryDirectory() as path:
+            path = Path(path)
+            state = path/'news-state.json'
+            state.write_text(json.dumps(dict(read=['seen'],dismissed=['hidden','release:2.9.1'])))
+            data = Feed(path)
+            self.assertEqual(data.dismissed,['hidden','release:2.9.1'])
+            self.assertEqual(json.loads(state.read_text()),dict(dismissed=data.dismissed))
+            data.dismiss(['hidden','next','next'])
+            self.assertEqual(Feed(path).dismissed,['hidden','release:2.9.1','next'])
+
+    def test_dismissal_survives_feed_changes(self):
         with tempfile.TemporaryDirectory() as path:
             data = Feed(Path(path))
             self.r['version'] = '2.9.1'
             dismissed = [card.id for card in self.listed()]
-            data.mark(dismissed,True)
+            data.dismiss(dismissed)
             more = ['story-'+str(i) for i in range(300)]
-            data.mark(more,True)
-            data.mark(more)
+            data.dismiss(more)
             restored = Feed(Path(path))
-            self.assertEqual(restored.read,more[-256:])
+            self.assertEqual(restored.dismissed,dismissed+more)
             self.data['items'][0]['title'] = 'Edited title'
             self.assertFalse(self.listed(dismiss=restored.dismissed))
             self.r['version'] = '2.9.2'
@@ -178,7 +187,7 @@ class News(unittest.TestCase):
             self.assertFalse(data.failures)
             self.assertFalse(q)
 
-    def test_priority_and_read_limits(self):
+    def test_priority_and_content_limits(self):
         self.data['items'][1]['priority'] = 9999
         self.data['items'].append(self.data['items'][0])
         self.data['items'][2]['image'] = 'data:image/jpeg;base64,invalid'

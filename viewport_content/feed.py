@@ -45,7 +45,7 @@ def atomic(path, content):
 class Feed:
     def __init__(self, path, legacy=None):
         self.path = path
-        self.read, self.dismissed = [],[]
+        self.dismissed = []
         self.checked = self.retry = self.failures = 0
         self.feed,self.body,self.headers = None,b'',{}
         self.owner = None
@@ -60,13 +60,12 @@ class Feed:
             state_path = source(STATE)
             with state_path.open('rb') as f:
                 state = json.load(f)
-            for attr in ('read','dismissed'):
-                values = state[attr]
-                if isinstance(values,list):
-                    ids = [s for s in values if isinstance(s,str) and len(s)<=100]
-                    setattr(self,attr,ids[-256:] if attr=='read' else ids)
-            if state_path!=path/STATE:
-                self.save_state()
+            values = state['dismissed']
+            if isinstance(values,list):
+                self.dismissed = [s for s in values if isinstance(s,str) and len(s)<=100]
+                # Preserve dismissals when upgrading the old read/dismissed format.
+                if state_path!=path/STATE or 'read' in state:
+                    self.save_state()
         except (OSError,ValueError,TypeError,KeyError,RecursionError):
             pass
         try:
@@ -85,23 +84,18 @@ class Feed:
             pass
 
     def save_state(self):
-        atomic(self.path/STATE,json.dumps(dict(read=self.read,dismissed=self.dismissed)).encode())
+        atomic(self.path/STATE,json.dumps(dict(dismissed=self.dismissed)).encode())
 
     def save_feed(self,checked,fields,body):
         info = json.dumps(dict(checked=checked,headers=fields)).encode()
         atomic(self.path/CACHE,info+b'\n'+body)
 
-    def mark(self, ids, dismiss=False):
-        items = self.dismissed if dismiss else self.read
-        new = [key for key in ids if key not in items]
+    def dismiss(self, ids):
+        new = [key for key in dict.fromkeys(ids) if key not in self.dismissed]
         if not new:
             return
-        items.extend(new)
-        if dismiss:
-            self.revision += 1
-        else:
-            # Read history is recent. Dismissals last for the lifetime of the ID.
-            del items[:-256]
+        self.dismissed.extend(new)
+        self.revision += 1
         try:
             self.save_state()
         except OSError:
