@@ -77,8 +77,8 @@ def footer(r, credit_width):
         apply,cancel = actions(right,y+5)
         details = Rect(x+10,y+11,min(354,min(credit.x,apply.x)-x-20),50)
     else:
-        height = 90
-        details = Rect(x+10,y+39,w-20,50)
+        height = 68
+        details = Rect(x+10,y+39,w-20,28)
         credit = Rect(x+10,y+7,credit_width,27)
         apply,cancel = actions(right,y+5,w-credit_width-30)
         if apply.x >= credit.x+credit.width+124:

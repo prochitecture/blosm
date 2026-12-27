@@ -554,14 +554,8 @@ class Map(Surface):
                                   self.message,center=False,small=True)
             if self.footer:
                 painter.rect(self.footer.bar,(*painter.theme.panel.background[:3],1))
-                d = self.footer.details
-                if not self.draft.error():
-                    b = self.draft.bounds
-                    painter.label(Rect(d.x,d.y+24,d.width,24),dimensions(b))
-                    coords = f'{b.south:.5f}, {b.west:.5f}   →   {b.north:.5f}, {b.east:.5f}'
-                    painter.label(Rect(d.x,d.y+2,d.width,22),coords,small=True)
-                else:
-                    painter.label(d,'Draw an area on the map')
+                text = 'Draw an area on the map' if self.draft.error() else dimensions(self.draft.bounds)
+                painter.label(self.footer.details,text)
             if self.scale_box:
                 self.draw_scale(painter)
         self.root.draw(painter,self.router)
