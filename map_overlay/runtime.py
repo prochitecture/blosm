@@ -12,25 +12,31 @@ def preferences():
     return entry.preferences if entry else None
 
 
-def storage():
-    path = bpy.utils.user_resource('CONFIG',path='blosm/map',create=True)
+def storage(*,create=True):
+    path = bpy.utils.user_resource('CONFIG',path='blosm/map',create=create)
     if not path:
-        return Path(bpy.app.tempdir)/'blosm-map'
+        return Path(bpy.app.tempdir)/'blosm-map' if create else None
     return Path(path)
 
 
-def tile_cache(prefs):
-    """Prefer the existing Blosm data directory, independently of news storage."""
+def data_storage(prefs):
+    """Return a map directory only under an existing Blosm data root."""
     directory = getattr(prefs,'dataDir','').strip()
     if directory:
         try:
             root = Path(bpy.path.abspath(directory))
             if root.is_absolute() and root.is_dir():
-                cache = Cache(root/'map')
-                if cache.db is not None:
-                    return cache
+                return root/'map'
         except (OSError,ValueError,RuntimeError):
             pass
+
+
+def tile_cache(prefs):
+    path = data_storage(prefs)
+    if path:
+        cache = Cache(path)
+        if cache.db is not None:
+            return cache
     return Cache(storage())
 
 

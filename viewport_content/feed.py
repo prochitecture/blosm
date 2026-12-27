@@ -1,5 +1,6 @@
 """A single validated envelope atomically binds the body, validators and last check."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -10,6 +11,23 @@ from .model import LIMIT, CHANNELS, enabled, parse
 
 URL = 'https://prochitecture.com/blosm/news/v1/feed.json'
 DAY = 86400
+STATE = 'news-state.json'
+CACHE = 'news-v1.cache'
+
+
+def writable(path):
+    """Atomic replacement needs a writable directory and replaceable files."""
+    if path is None:
+        return False
+    try:
+        path.mkdir(exist_ok=True)
+        for target in (path/STATE,path/CACHE):
+            if target.exists() and (not target.is_file() or not os.access(target,os.W_OK)):
+                return False
+        with tempfile.TemporaryFile(dir=path):
+            return True
+    except OSError:
+        return False
 
 
 def atomic(path, content):
@@ -25,7 +43,7 @@ def atomic(path, content):
 
 
 class Feed:
-    def __init__(self, path):
+    def __init__(self, path, legacy=None):
         self.path = path
         self.read, self.dismissed = [],[]
         self.checked = self.retry = self.failures = 0
@@ -33,17 +51,26 @@ class Feed:
         self.owner = None
         self.status = ''
         self.revision = 0
+        # Seed missing files independently. Never replace an existing data
+        # directory cache or remove files used by older Blender installations.
+        def source(name):
+            return legacy/name if legacy and not (path/name).exists() else path/name
+
         try:
-            with (path/'news-state.json').open('rb') as f:
+            state_path = source(STATE)
+            with state_path.open('rb') as f:
                 state = json.loads(f.read(256<<10))
             for attr in ('read','dismissed'):
                 values = state[attr]
                 if isinstance(values,list):
                     setattr(self,attr,[s for s in values if isinstance(s,str) and len(s)<=100][-256:])
+            if state_path!=path/STATE:
+                self.save_state()
         except (OSError,ValueError,TypeError,KeyError,RecursionError):
             pass
         try:
-            with (path/'news-v1.cache').open('rb') as f:
+            cache_path = source(CACHE)
+            with cache_path.open('rb') as f:
                 info = json.loads(f.readline(8192))
                 body = f.read(LIMIT+1)
             checked = float(info['checked'])
@@ -51,8 +78,17 @@ class Feed:
             self.feed = parse(body)
             self.headers,self.body = headers,body
             self.checked = checked if 0<checked<=time.time() else 0
+            if cache_path!=path/CACHE:
+                self.save_feed(self.checked,info['headers'],body)
         except (OSError,TypeError,ValueError,KeyError,AttributeError,RecursionError,OverflowError):
             pass
+
+    def save_state(self):
+        atomic(self.path/STATE,json.dumps(dict(read=self.read,dismissed=self.dismissed)).encode())
+
+    def save_feed(self,checked,fields,body):
+        info = json.dumps(dict(checked=checked,headers=fields)).encode()
+        atomic(self.path/CACHE,info+b'\n'+body)
 
     def mark(self, ids, dismiss=False):
         items = self.dismissed if dismiss else self.read
@@ -64,7 +100,7 @@ class Feed:
         if dismiss:
             self.revision += 1
         try:
-            atomic(self.path/'news-state.json',json.dumps(dict(read=self.read,dismissed=self.dismissed)).encode())
+            self.save_state()
         except OSError:
             pass
 
@@ -77,7 +113,7 @@ class Feed:
             return False
         headers = {'User-Agent':'Blosm/News (+https://prochitecture.com/)',
                    'Cache-Control':'max-age=0','Accept':'application/json'}
-        if self.body and (self.path/'news-v1.cache').is_file():
+        if self.body and (self.path/CACHE).is_file():
             headers.update(self.headers)
         request = Request(URL,headers,decode_gzip=True,timeout=12.,max_bytes=LIMIT,retry=False)
         if queue.offer(('feed',self.revision),request,
@@ -112,8 +148,7 @@ class Feed:
                 for k,v in (('ETag','If-None-Match'),('Last-Modified','If-Modified-Since')):
                     if v in self.headers:
                         fields.setdefault(k,self.headers[v])
-            info = json.dumps(dict(checked=checked,headers=fields)).encode()
-            atomic(self.path/'news-v1.cache',info+b'\n'+body)
+            self.save_feed(checked,fields,body)
             self.headers,self.body,self.feed = validators(fields),body,data
             self.checked,self.retry,self.failures = checked,0,0
             self.status = 'Update check complete'

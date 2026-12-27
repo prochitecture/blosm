@@ -50,11 +50,11 @@ class News(Scroll):
         self.anchor = None
 
     def load_stories(self):
-        self.stories = cards(self.host.prefs)
+        self.stories = cards(self.data,self.host.prefs)
         # A manual reopen can show dismissed items that still pass all other filters.
         self.reviewing = False
         if not self.stories and self.data.dismissed:
-            self.stories = cards(self.host.prefs,include_dismissed=True)
+            self.stories = cards(self.data,self.host.prefs,include_dismissed=True)
             self.reviewing = bool(self.stories)
 
     def identity(self):

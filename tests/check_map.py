@@ -118,11 +118,12 @@ def setup_local():
         accept(self,data,target,{'Cache-Control':'private, max-age=60'})
     surface.Google.accept_viewport = local_viewport
     Nominatim.request = lambda self,*args:Request(url+'search',retry=False)
-    runtime.storage = lambda:folder/'local'
+    runtime.storage = lambda *,create=True:folder/'local'
     news.storage = runtime.storage
     data = folder/'Blosm data'
     data.mkdir(exist_ok=True)
     surface.preferences = lambda:SimpleNamespace(dataDir=str(data))
+    news.preferences = surface.preferences
 
 
 def check_storage():
@@ -132,12 +133,32 @@ def check_storage():
     blocked.mkdir(exist_ok=True)
     (blocked/'map').touch()
     for label,path in (('unset',''),('missing',str(missing)),('blocked',str(blocked))):
-        cache = runtime.tile_cache(SimpleNamespace(dataDir=path))
+        prefs = SimpleNamespace(dataDir=path)
+        cache = runtime.tile_cache(prefs)
         try:
             actual = cache.db.execute('PRAGMA database_list').fetchone()[2]
             check('fallback '+label,Path(actual)==fallback)
         finally:
             cache.close()
+        with patch.object(news,'preferences',return_value=prefs), patch.object(news,'_data',None):
+            check('news fallback '+label,news.current().path==runtime.storage())
+    with patch.object(news,'_data',None):
+        stored = news.current()
+        check('reuse cached feed in data directory',stored.feed and stored.path==folder/'Blosm data/map')
+        with patch.object(news,'preferences',return_value=SimpleNamespace(dataDir='')):
+            check('news follows changed preference',news.current().path==runtime.storage())
+        check('news follows restored preference',news.current().path==stored.path)
+        migrated = folder/'Migrated data'
+        migrated.mkdir(exist_ok=True)
+        legacy = news.Feed(folder/'legacy')
+        legacy.save_feed(stored.checked,{},stored.body)
+        legacy.mark(['dismissed'],True)
+        with patch.object(news,'preferences',return_value=SimpleNamespace(dataDir=str(migrated))), \
+                patch.object(news,'storage',return_value=legacy.path) as config:
+            data = news.current()
+            config.assert_called_once_with(create=False)
+            check('config seeds missing data files',data.path==migrated/'map' and data.body==stored.body
+                  and news.Feed(data.path).dismissed==legacy.dismissed)
     check('missing data root left alone',not missing.exists())
 
 
@@ -454,7 +475,7 @@ def news_controls(feed):
     for _ in range(5):
         yield
     data = news.Feed(folder/'dismissal')
-    with patch.object(news,'_data',data):
+    with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path):
         s = api.open_area(bpy.context)
         p = s.surface.news
         check('offline empty news button',p.button.visible and not p.button.unread and not p.visible)
@@ -464,7 +485,7 @@ def news_controls(feed):
         press(p.close)
         s.request_close()
         data.feed = feed
-        ids = [card.id for card in news.cards(None,include_dismissed=True)]
+        ids = [card.id for card in news.cards(data,None,include_dismissed=True)]
         data.dismissed = ids[1:]
         s = api.open_area(bpy.context)
         p = s.surface.news
@@ -478,7 +499,7 @@ def news_controls(feed):
 
     restored = news.Feed(data.path)
     restored.feed = feed
-    with patch.object(news,'_data',restored):
+    with patch.object(news,'_data',restored), patch.object(news,'storage',return_value=restored.path):
         s = api.open_area(bpy.context)
         p = s.surface.news
         yield from settle(s)
@@ -514,8 +535,8 @@ def layouts():
         yield from settle(s)
         report['initial_seconds'] = time.perf_counter()-first
         check('tiles in data directory',(folder/'Blosm data/map/tiles.sqlite3').is_file())
-        check('news stays in config',(runtime.storage()/'news-v1.cache').is_file()
-              and not (runtime.storage()/'tiles.sqlite3').exists())
+        check('news shares map cache directory',(folder/'Blosm data/map/news-v1.cache').is_file()
+              and not runtime.storage().exists())
         check_storage()
         check('fresh feed stays compact until click or reopen',data.feed and not s.surface.news.visible)
         m = s.surface

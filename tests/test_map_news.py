@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import tomllib
 
 from map_fixture import ROOT, Transport
@@ -11,7 +12,7 @@ from fixture.downloads import Response
 from fixture.downloads.preview import Queue
 from fixture.viewport_content.model import (parse, eligible, thumbnail, version, CHANNELS,
                                              LIMIT, link)
-from fixture.viewport_content.feed import Feed, URL, DAY
+from fixture.viewport_content.feed import Feed, URL, DAY, writable
 from fixture.viewport.cards import lines
 
 sample = (ROOT/'docs/map_overlay/feed.example.json').read_bytes()
@@ -111,6 +112,34 @@ class News(unittest.TestCase):
             q.step()
             self.assertTrue(data.retry)
             self.assertEqual(Feed(Path(path)).body,sample)
+
+    def test_news_storage(self):
+        with tempfile.TemporaryDirectory() as path:
+            config = Path(path)/'config'
+            preferred = Path(path)/'map'
+            self.assertFalse(writable(None))
+            self.assertTrue(writable(preferred))
+            with patch('tempfile.TemporaryFile',side_effect=PermissionError):
+                self.assertFalse(writable(preferred))
+            (preferred/'news-state.json').mkdir()
+            self.assertFalse(writable(preferred))
+            (preferred/'news-state.json').rmdir()
+
+            old = Feed(config)
+            old.mark(['read'])
+            old.mark(['hidden'],True)
+            old.save_feed(1234,{'ETag':'old'},sample)
+            Feed(preferred,legacy=config)
+            new = Feed(preferred)
+            self.assertEqual((new.read,new.dismissed),(['read'],['hidden']))
+            self.assertEqual((new.checked,new.headers,new.body),(1234,{'If-None-Match':'old'},sample))
+            new.mark(['another'],True)
+            new.save_feed(4321,{'ETag':'new'},sample)
+            reopened = Feed(preferred,legacy=config)
+            self.assertEqual(reopened.dismissed,['hidden','another'])
+            self.assertEqual(reopened.checked,4321)
+            self.assertEqual(Feed(config).dismissed,['hidden'])
+            self.assertEqual(Feed(config).checked,1234)
 
     def test_missing_body_and_cancel(self):
         with tempfile.TemporaryDirectory() as path:

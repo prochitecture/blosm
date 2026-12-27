@@ -165,7 +165,13 @@ directory share the tile cache. If the directory is unset or unavailable,
 or the database cannot be opened for writing, Blosm falls back to
 `blosm/map/tiles.sqlite3` under Blender's configuration directory.
 Existing databases stay in place when you change the data directory.
-News, read status and dismissals stay in the configuration directory.
+The news feed (`news-v1.cache`) and read/dismissed state (`news-state.json`)
+also prefer `<dataDir>/map/` and fall back together to `blosm/map/` under
+Blender's configuration directory if the preferred location is unavailable.
+When either file is missing in the data directory, Blosm imports its valid
+configuration copy and leaves the original in place. Blender versions using
+the same data directory share news and dismissals. A change to the directory
+takes effect the next time the map opens or a new update check starts.
 
 The private SQLite tile cache limits the database to 32,768 pages (normally
 128 MiB), with up to 1,800 entries plus journaling overhead. Expired tiles use
