@@ -10,6 +10,8 @@ from ..viewport.ui import Button, Rect
 from .model import CHANNELS,enabled,thumbnail
 from .runtime import current,cards
 
+READ_SECONDS = 10.
+
 
 def placement(r, font):
     column = max(280, 20*font)
@@ -38,7 +40,8 @@ class News(Scroll):
         self.button = NewsButton('news','',self.toggle,icon='NEWS')
         self.data = current()
         self.stories = cards(self.data,host.prefs)
-        self.collapsed = not self.stories
+        # Point picking keeps its own layout and never counts as area selection.
+        self.collapsed = host.point is None or not self.stories
         self.popup = False
         self.images = OrderedDict()
         self.broken = set()
@@ -71,6 +74,9 @@ class News(Scroll):
             self.rows,self.actions = [],[]
             return r
         canvas = r
+        if self.host.auto_news and self.has_updates():
+            self.popup = self.style=='compact'
+            self.collapsed = self.popup
         if self.style=='column':
             if self.popup:
                 # Keep an explicitly opened compact list visible across resize.
@@ -96,8 +102,11 @@ class News(Scroll):
             self.reflow()
         return canvas
 
+    def has_updates(self):
+        return any(c.severity or c.id not in self.data.read for c in self.stories)
+
     def badge(self):
-        unseen = any(c.severity or c.id not in self.data.read for c in self.stories)
+        unseen = self.has_updates()
         self.button.unread = unseen
         self.hint = 'Unread news or update available' if unseen else "What's new"
 
@@ -203,7 +212,7 @@ class News(Scroll):
             h.session.invalidate()
         if not self.visible:
             return False
-        if self.since and monotonic()-self.since>1:
+        if self.since and monotonic()-self.since>=READ_SECONDS:
             self.data.mark([c.id for c,box,*_ in self.rows
                             if box.y+box.height/2>=self.body.y and box.y+box.height/2<=self.body.y+self.body.height])
             self.since = None

@@ -181,6 +181,12 @@ An offline OpenStreetMap view can use previously cached tiles.
 
 ## News and updates
 
+The first area selection in each Blender session opens **What's new** if
+an undismissed update is available or any eligible story is still unread.
+When everything has been read and there is no pending update, the panel
+stays collapsed. Later area selections in the same session always start
+collapsed. Point picking does not count as an area selection.
+
 News fills the left edge of the map viewport from top to bottom,
 alongside the map and its footer. Use the left arrow at the top left of
 **What's new** to collapse it. The **News** button to the left of the search field
@@ -192,9 +198,11 @@ list when space permits and returns when you collapse it.
 The × on an individual card dismisses that story by ID or that release
 by version. Collapsing the panel leaves the stories available. When no
 eligible items remain, both the panel and **News** button disappear.
-When new content arrives while the map is open, the button returns with
-an orange dot for unread stories or a pending release. The panel stays
-collapsed until you open it or reopen the selector.
+If the first download finishes before you interact with the map, the panel
+can still open automatically. Once you start working, a late update leaves
+the map in place. The orange dot indicates unread stories or a pending
+release. Blosm marks a story read when its center stays visible for
+10 seconds or when you follow its link.
 Scroll the column, drag its scrollbar or drag the contents.
 Only a deliberate link click opens the browser.
 

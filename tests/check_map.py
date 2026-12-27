@@ -294,6 +294,8 @@ def latency():
     for mode in ('cold','disk'):
         s = api.open_area(bpy.context)
         m = s.surface
+        if m.news.visible:
+            m.news.activate(('close',))
         yield from settle(s)
         helper = m.queue.parked
         r = m.view.rect
@@ -466,6 +468,77 @@ def google_maps(s):
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
 
 
+def first_news(feed):
+    """Exercise the first area opening with an empty and a populated cache."""
+    data = news.Feed(folder/'first-news')
+    with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path):
+        with patch.object(api,'_area_opened',False):
+            point = api.open_point(bpy.context,lambda *_:None)
+            point.request_close()
+            check('point picker leaves first area opening available',not api._area_opened)
+            s = api.open_area(bpy.context)
+            m = s.surface
+            yield from settle(s)
+            r = m.view.rect
+            center = m.view.center
+            dispatch(s,'MIDDLEMOUSE','PRESS',r.x+200,r.y+125)
+            dispatch(s,'MOUSEMOVE','NOTHING',r.x+235,r.y+160)
+            dispatch(s,'MIDDLEMOUSE','RELEASE',r.x+235,r.y+160)
+            check('panning cancels automatic expansion',center!=m.view.center and not m.auto_news)
+            before = m.view.rect,m.view.center,m.view.zoom
+            data.feed = feed
+            data.revision += 1
+            s.next_poll = 0
+            yield from settle(s)
+            check('delayed feed shows only the badge after a pan',not m.news.visible
+                  and m.news.button.visible and m.news.button.unread)
+            check('delayed feed leaves active selection undisturbed',(m.view.rect,m.view.center,m.view.zoom)==before)
+            s.request_close()
+        with patch.object(api,'_area_opened',False):
+            s = api.open_area(bpy.context)
+            yield from settle(s)
+            check('first area opening shows cached column',s.surface.news.visible
+                  and s.surface.news.style=='column')
+            panel = s.surface.news
+            panel.since = time.monotonic()-2
+            s.next_poll = 0
+            yield from settle(s)
+            check('short view leaves all stories unread',not data.read)
+            panel.since = time.monotonic()-11
+            s.next_poll = 0
+            yield from settle(s)
+            check('only visible stories read after ten seconds',0<len(data.read)<len(panel.stories))
+            s.request_close()
+            s = api.open_area(bpy.context)
+            check('next area opening stays collapsed',not s.surface.news.visible
+                  and s.surface.news.button.visible)
+            s.request_close()
+    # Simulate restarting Blender by loading the saved state into a new Feed
+    # and resetting the in-memory area flag only.
+    restored = news.Feed(data.path)
+    restored.feed = feed
+    with patch.object(news,'_data',restored), patch.object(news,'storage',return_value=data.path):
+        with patch.object(api,'_area_opened',False):
+            s = api.open_area(bpy.context)
+            p = s.surface.news
+            check('unread story opens unchanged list after restart',p.visible
+                  and restored.read==data.read and len(restored.read)<len(p.stories))
+            restored.mark([c.id for c in p.stories])
+            s.request_close()
+        with patch.object(api,'_area_opened',False):
+            s = api.open_area(bpy.context)
+            p = s.surface.news
+            check('all read stays collapsed on restart',not p.visible and p.button.visible
+                  and not p.button.unread)
+            restored.feed = dict(feed[0],version='99.0.0'),feed[1]
+            restored.mark(['release:99.0.0'])
+            restored.revision += 1
+            s.next_poll = 0
+            yield from settle(s)
+            check('new release after refresh opens first panel',p.visible and p.stories[0].id=='release:99.0.0')
+            s.request_close()
+
+
 def news_controls(feed):
     from dataclasses import replace
 
@@ -476,6 +549,7 @@ def news_controls(feed):
     bpy.context.preferences.view.ui_scale = .75
     for _ in range(5):
         yield
+    yield from first_news(feed)
     data = news.Feed(folder/'dismissal')
     with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path):
         s = api.open_area(bpy.context)
@@ -489,6 +563,8 @@ def news_controls(feed):
         s = api.open_area(bpy.context)
         p = s.surface.news
         yield from settle(s)
+        check('later area opening stays collapsed',not p.visible and p.button.visible and p.button.unread)
+        press(p.button.rect)
         check('only remaining story shown',[c.id for c in p.stories]==ids[:1] and p.visible)
         press(p.close)
         check('collapse keeps story and button',not p.visible and p.button.visible and data.dismissed==ids[1:])
@@ -525,7 +601,7 @@ def news_controls(feed):
         yield from settle(s)
         check('new story opens without dismissed items',p.visible and p.stories==[fresh]
               and set(restored.dismissed)==set(ids))
-        p.since = time.monotonic()-2
+        p.since = time.monotonic()-11
         s.next_poll = 0
         yield from settle(s)
         press(p.close)
@@ -578,9 +654,11 @@ def layouts():
         check('news shares map cache directory',(folder/'Blosm data/map/news-v1.cache').is_file()
               and not runtime.storage().exists())
         check_storage()
-        check('fresh feed stays compact until click or reopen',data.feed and not s.surface.news.visible
-              and s.surface.news.button.visible and s.surface.news.button.unread)
         m = s.surface
+        check('first area opening shows downloaded news',data.feed and m.news.visible)
+        screenshot('first-download')
+        press(m.news.close)
+        check('first panel can be collapsed',not m.news.visible and m.news.button.visible)
         m.search.input.set('Berlin')
         m.search.submit()
         yield from settle(s)
@@ -594,6 +672,8 @@ def layouts():
         yield from news_controls(data.feed)
     s = api.open_area(bpy.context)
     m = s.surface
+    check('reopening area requires manual news expansion',not m.news.visible and m.news.button.visible)
+    press(m.news.button.rect)
     report['layouts'] = []
     for name,scale in (('wide',.75),('tall',.9),('medium',.95),('compact',1.1),('hidpi',1.45)):
         bpy.context.preferences.view.ui_scale = scale

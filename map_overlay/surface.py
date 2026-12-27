@@ -39,11 +39,12 @@ class Map(Surface):
     layer = ''
     blocked = False
 
-    def __init__(self, *, source='osm', layer='', point=None, provider=None, center=None):
+    def __init__(self, *, source='osm', layer='', point=None, provider=None, center=None, auto_news=False):
         if source not in maps.entries:
             raise ValueError('Map provider unavailable')
         self.source = maps.entries[source]
         self.point,self.provider,self.center = point,provider,center
+        self.auto_news = auto_news
         self.requires_object_mode = provider is not None
         self.layer = layer
         self.view = None
@@ -125,6 +126,7 @@ class Map(Surface):
     def panel_edit(self, settings):
         if self.writing:
             return
+        self.auto_news = False
         self.draft.bounds = read(settings)
         # Paste and From active write four properties in a row. Reframe once
         # after all of them have arrived, outside the RNA update callback.
@@ -242,7 +244,12 @@ class Map(Surface):
         if isinstance(self.source,Google) and self.footer and canvas.height>=224:
             self.copyright = Rect(canvas.x,canvas.y,canvas.width,44)
             canvas = Rect(canvas.x,canvas.y+44,canvas.width,canvas.height-44)
-        if self.view is None:
+        # On the first opening an uncached feed can arrive after the initial
+        # fit. Fit to the remaining canvas just as for a cached column.
+        showing_news = self.auto_news and self.news.visible
+        if showing_news:
+            self.auto_news = False
+        if self.view is None or (showing_news and not self.news.popup):
             self.view = View(canvas)
             self.view.configure(self.source)
             if self.center and self.center.valid():
@@ -451,6 +458,9 @@ class Map(Surface):
         key = event.type
         if key.startswith('TIMER'):
             return PASS_THROUGH
+        # A late feed must not shift the map once work on the selection has begun.
+        if event.value=='PRESS' or key.startswith('TRACKPAD'):
+            self.auto_news = False
         if self.panel_pending:
             self.show_panel_edit()
         x,y = event.x,event.y

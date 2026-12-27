@@ -2,11 +2,17 @@
 from .geo import GeoBounds, GeoPoint
 from .sources import register_source, unregister_source, sources, register_layer, unregister_layer
 
+# Shared by all windows and .blend files in this Blender session.
+_area_opened = False
+
 
 def open_area(context, **options):
+    global _area_opened
     from .. import viewport
     from .surface import Map
-    return viewport.open(context, Map(**options))
+    session = viewport.open(context, Map(auto_news=not _area_opened,**options))
+    _area_opened = True
+    return session
 
 
 def open_point(context, deliver, *, resolve=None, source='osm', layer='', provider=None, center=None):
