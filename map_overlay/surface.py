@@ -20,8 +20,9 @@ from .sources import maps, layers, unavailable
 from .tiles import Tiles
 from .search import Bar
 
-# None until the first area picker closes. Shared across windows and .blend files.
-_area_news_open = None
+# Allow a docked column by default. Only restore a popup left open by the user.
+# None means collapsed. Shared across windows and .blend files for this session.
+_area_news_layout = 'column'
 
 
 def upload(data, side):
@@ -96,7 +97,7 @@ class Map(Surface):
         self.apply = button('apply','OK',self.commit,'CHECK')
         self.cancel = button('cancel','Cancel',session.request_close)
         # A previous picker may have been replaced during viewport.open().
-        self.auto_news = self.point is None and _area_news_open is not False
+        self.pending_news_layout = _area_news_layout if self.point is None else None
         self.news = News(self)
         self.root.children.append(self.news.button)
         self.menu = Choices('sources', self.choose)
@@ -130,7 +131,7 @@ class Map(Surface):
     def panel_edit(self, settings):
         if self.writing:
             return
-        self.auto_news = False
+        self.pending_news_layout = None
         self.draft.bounds = read(settings)
         # Paste and From active write four properties in a row. Reframe once
         # after all of them have arrived, outside the RNA update callback.
@@ -240,7 +241,8 @@ class Map(Surface):
         cw = self.measure(self.credit.label)+22
         # Compact news shares the full-width footer, but reserves map space.
         self.footer = footer(frame.available,cw) if self.draft else None
-        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,expand=self.auto_news)
+        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,
+                             restore=self.pending_news_layout)
         if self.draft and r != frame.available:
             self.footer = footer(r,cw)
         canvas = self.footer.canvas if self.footer else r
@@ -253,9 +255,9 @@ class Map(Surface):
             canvas = Rect(canvas.x,canvas.y+44,canvas.width,canvas.height-44)
         # On the first opening an uncached feed can arrive after the initial
         # fit. Fit to the remaining canvas just as for a cached column.
-        showing_news = self.auto_news and self.news.visible
-        if showing_news:
-            self.auto_news = False
+        showing_news = self.pending_news_layout is not None and self.news.visible
+        if showing_news or self.news.button.visible:
+            self.pending_news_layout = None
         if self.view is None or showing_news:
             self.view = View(canvas)
             self.view.configure(self.source)
@@ -467,7 +469,7 @@ class Map(Surface):
             return PASS_THROUGH
         # A late feed must not shift the map once work on the selection has begun.
         if event.value=='PRESS' or key.startswith('TRACKPAD'):
-            self.auto_news = False
+            self.pending_news_layout = None
         if self.panel_pending:
             self.show_panel_edit()
         x,y = event.x,event.y
@@ -590,9 +592,9 @@ class Map(Surface):
         painter.rect(Rect(box.x+6,box.y+3,step/m,2),painter.theme.panel.text)
 
     def detach(self, reason):
-        global _area_news_open
+        global _area_news_layout
         if self.draft and reason!='START_FAILED':
-            _area_news_open = self.news.visible
+            _area_news_layout = self.news.style if self.news.visible else None
         if self.draft and reason != 'APPLIED':
             try:
                 write(self.session.scene.blosm,self.draft.original)

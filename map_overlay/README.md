@@ -181,10 +181,13 @@ An offline OpenStreetMap view can use previously cached tiles.
 
 ## News and updates
 
-The first area selection in each Blender session opens **What's new** if
-there is an eligible story or Blosm release you haven't dismissed. Later
-area selections in the same session restore the panel as you left it,
-open or collapsed. Point picking does not change this setting.
+On the first area selection in each Blender session, eligible stories and
+releases open **What's new** when there is room for a docked column.
+Compact views start with the **News** button so the map keeps its full
+width. Click it to open the list. Leaving that popup open restores it on
+the next area selection in the same session. A previously docked column
+never opens a popup automatically. Collapsing the list keeps it closed
+on subsequent openings. Point picking does not change this setting.
 
 News fills the left edge of the map viewport from top to bottom,
 alongside the map and its footer. Use the left arrow at the top left of
@@ -200,8 +203,8 @@ beside the title when there's no image. Action buttons sit directly below
 the description. The × at the top right dismisses that story by ID or that release
 by version. Collapsing the panel leaves the stories available. When no
 eligible items remain, both the panel and **News** button disappear.
-If the first download finishes before you interact with the map, the panel
-can still open automatically. Once you start working, a late update leaves
+If the first download finishes before you interact with the map, the same
+layout rules apply. Once you start working, a late update leaves
 the map in place. The **News** button shows an orange dot only when
 an undismissed Blosm release is available. Blosm saves dismissals only.
 Viewing a story or following its link does not change its visibility.

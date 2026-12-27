@@ -484,10 +484,10 @@ def first_news(feed):
     """Exercise the first area opening with an empty and a populated cache."""
     data = news.Feed(folder/'first-news')
     with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path):
-        with patch.object(surface,'_area_news_open',None):
+        with patch.object(surface,'_area_news_layout','column'):
             point = api.open_point(bpy.context,lambda *_:None)
             point.request_close()
-            check('point picker leaves first area opening available',surface._area_news_open is None)
+            check('point picker leaves first area opening available',surface._area_news_layout=='column')
             s = api.open_area(bpy.context)
             m = s.surface
             yield from settle(s)
@@ -496,7 +496,7 @@ def first_news(feed):
             dispatch(s,'MIDDLEMOUSE','PRESS',r.x+200,r.y+125)
             dispatch(s,'MOUSEMOVE','NOTHING',r.x+235,r.y+160)
             dispatch(s,'MIDDLEMOUSE','RELEASE',r.x+235,r.y+160)
-            check('panning cancels automatic expansion',center!=m.view.center and not m.auto_news)
+            check('panning cancels automatic expansion',center!=m.view.center and m.pending_news_layout is None)
             before = m.view.rect,m.view.center,m.view.zoom
             data.feed = feed
             data.revision += 1
@@ -506,7 +506,7 @@ def first_news(feed):
                   and m.news.button.visible and not m.news.button.release_available)
             check('delayed feed leaves active selection undisturbed',(m.view.rect,m.view.center,m.view.zoom)==before)
             s.request_close()
-        with patch.object(surface,'_area_news_open',None):
+        with patch.object(surface,'_area_news_layout','column'):
             s = api.open_area(bpy.context)
             yield from settle(s)
             check('first area opening shows cached column',s.surface.news.visible
@@ -543,13 +543,13 @@ def first_news(feed):
     restored = news.Feed(data.path)
     restored.feed = feed
     with patch.object(news,'_data',restored), patch.object(news,'storage',return_value=data.path):
-        with patch.object(surface,'_area_news_open',None):
+        with patch.object(surface,'_area_news_layout','column'):
             s = api.open_area(bpy.context)
             p = s.surface.news
             check('legacy read history cannot suppress first opening',p.visible
                   and [c.id for c in p.stories]==ids)
             s.request_close()
-        with patch.object(surface,'_area_news_open',None):
+        with patch.object(surface,'_area_news_layout','column'):
             release = dict(feed[0],version='99.0.0',image='')
             restored.feed = release,[]
             s = api.open_area(bpy.context)
@@ -579,13 +579,45 @@ def first_news(feed):
 
 def news_controls(feed):
     from dataclasses import replace
-    # Exercise stories without an update before showing the full sample feed.
-    feed = dict(feed[0],version='2.9.0'),feed[1]
 
     def press(rect):
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
 
+    bpy.context.preferences.view.ui_scale = 1.25
+    for _ in range(5):
+        yield
+    for cached in (True,False):
+        data = news.Feed(folder/'first-compact')
+        with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path), \
+                patch.object(surface,'_area_news_layout','column'):
+            if cached:
+                data.feed = feed
+            s = api.open_area(bpy.context)
+            m = s.surface
+            yield from settle(s)
+            if not cached:
+                before = m.view.rect,m.view.center,m.view.zoom
+                data.feed = feed
+                data.revision += 1
+                s.next_poll = 0
+                yield from settle(s)
+                check('late compact news preserves map fit',before==(m.view.rect,m.view.center,m.view.zoom))
+            p = m.news
+            check('compact button only '+('cached' if cached else 'delayed'),
+                  p.style=='compact' and not p.visible and not p.popup and p.button.visible
+                  and p.button.release_available and m.view.rect.width==s.frame.available.width)
+            if cached:
+                screenshot('first-compact')
+                press(p.button.rect)
+                check('compact button opens list on demand',p.visible and p.popup)
+                press(p.close)
+                check('closing popup restores full width',m.view.rect.width==s.frame.available.width)
+            s.request_close()
+            yield  # Re-enter the viewport context after the screenshot redraw.
+
+    # Exercise stories without an update before showing the full sample feed.
+    feed = dict(feed[0],version='2.9.0'),feed[1]
     bpy.context.preferences.view.ui_scale = .75
     for _ in range(5):
         yield
@@ -717,11 +749,23 @@ def layouts():
     press(m.news.button.rect)
     report['layouts'] = []
     for name,scale in (('wide',.75),('tall',.9),('medium',1.025),('compact',1.25),('hidpi',1.45)):
+        # Cover both resizing a live picker and reopening in a narrower view.
+        reopen = args.local and name=='compact'
+        if reopen:
+            s.request_close()
         bpy.context.preferences.view.ui_scale = scale
-        s.invalidate()
+        if not reopen:
+            s.invalidate()
         for _ in range(5):
             yield
+        if reopen:
+            s = api.open_area(bpy.context)
+            m = s.surface
         yield from settle(s)
+        if reopen:
+            check('docked news does not force a compact popup',m.news.button.visible
+                  and not m.news.popup and m.view.rect.width==s.frame.available.width)
+            bpy.ops.screen.screenshot(filepath=str(folder/'compact-window.png'))
         if name=='medium':
             s.request_close()
             s = api.open_area(bpy.context)

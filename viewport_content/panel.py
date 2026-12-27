@@ -70,7 +70,7 @@ class News(Scroll):
             self.collapsed = not self.collapsed
         self.host.layout(self.host.session.frame)
 
-    def layout(self,r,footer_height=0,*,expand=False):
+    def layout(self,r,footer_height=0,*,restore=None):
         self.style,size = placement(r,self.host.font)
         self.visible = False
         self.button.visible = False
@@ -81,9 +81,9 @@ class News(Scroll):
             self.rows,self.actions = [],[]
             return r
         canvas = r
-        if expand:
-            self.popup = self.style=='compact'
-            self.collapsed = self.popup
+        if restore:
+            self.collapsed = self.style=='compact'
+            self.popup = self.collapsed and restore=='compact'
         if self.style=='column':
             if self.popup:
                 # Keep an explicitly opened compact list visible across resize.
