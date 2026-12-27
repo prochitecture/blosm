@@ -280,12 +280,12 @@ class Painter:
         r,s=self.clip_rect,self.frame.scale
         return (x+r.x*s,y+r.y*s,x+(r.x+r.width)*s,y+(r.y+r.height)*s)
 
-    def backdrop(self, color):
-        """Cover the scene under translucent sidebars of a standalone surface."""
+    def backdrop(self, color, rect=None):
+        """Paint a background under overlapping Blender regions, without moving controls."""
         old = self.clip_rect
         try:
             self.clip_rect = self.frame.region
-            self.rect(self.frame.region, color)
+            self.rect(rect if rect is not None else self.frame.region, color)
         finally:
             self.clip_rect = old
 

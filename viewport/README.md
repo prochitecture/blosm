@@ -235,6 +235,9 @@ The host creates `draw.Painter` while a graphics context is available. It provid
 * `image(image_ref, rect, fit='contain', opacity=1)`; `cover` and explicit
   `stretch` are also supported.
 * Nested `clip(rect)` and `pixel_clip()` for custom shaders.
+* `backdrop(color, rect=None)` paints behind overlapping Blender headers and
+  sidebars. The optional rectangle limits the fill within the WINDOW region.
+  Keep interactive controls inside `Frame.available`.
 
 `assets.ImageRef(image)` borrows a Blender image/texture and records its dimensions
 and alpha convention. Construct it during preparation, not during drawing.

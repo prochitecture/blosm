@@ -89,11 +89,13 @@ class News(Scroll):
                 canvas = Rect(r.x+size,r.y,r.width-size,r.height)
                 self.visible = True
         elif self.popup:
-            w = min(r.width-28,338)
+            # Keep the map exit accessible even on the narrowest supported view.
+            w = min(r.width-52,338)
             bottom = footer_height or 60
-            self.rect = Rect(r.x,r.y+bottom,w,r.height-bottom-50)
+            self.rect = Rect(r.x,r.y+bottom,w,r.height-bottom)
+            self.host.news_width = w
             self.visible = True
-        if self.popup or not self.visible:
+        if not self.visible:
             self.button.visible = True
             self.host.news_width = 37
             self.button.rect = Rect(canvas.x+10,canvas.y+canvas.height-43,32,32)
@@ -244,7 +246,11 @@ class News(Scroll):
 
     def draw(self,painter,router):
         r = self.rect
-        painter.rect(r,(*painter.theme.panel.background[:3],1))
+        # Only the background extends behind Blender's header. Keep the title,
+        # collapse arrow and scroll targets inside the interactive area.
+        region = painter.frame.region
+        painter.backdrop((*painter.theme.panel.background[:3],1),
+                         Rect(r.x,r.y,r.width,region.y+region.height-r.y))
         painter.label(Rect(r.x+44,r.y+r.height-38,r.width-54,34),self.title,center=False)
         with painter.clip(self.body):
             if not self.stories:

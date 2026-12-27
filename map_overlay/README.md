@@ -184,8 +184,10 @@ An offline OpenStreetMap view can use previously cached tiles.
 News fills the left edge of the map viewport from top to bottom,
 alongside the map and its footer. Use the left arrow at the top left of
 **What's new** to collapse it. The **News** button to the left of the search field
-reopens it. In smaller views the same button opens a left-aligned list
-between the search row and the footer.
+reopens it. The background continues behind Blender's header, with the
+collapse arrow just below the header. In smaller views the list extends
+from the top of the viewport to the footer. Search moves alongside the
+list when space permits and returns when you collapse it.
 The × on an individual card dismisses that story. After the last dismissal
 the panel collapses. Use **News** to review dismissed stories that are
 still current and enabled. Reviewing them keeps the dismissals in place.

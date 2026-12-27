@@ -88,7 +88,8 @@ class Bar(Container):
     def layout(self):
         h = self.host
         r = self.rect = h.view.rect
-        self.visible = not h.blocked and r.width>=235 and r.height>=180
+        inset = getattr(h,'news_width',0)
+        self.visible = not h.blocked and r.width-inset>=235 and r.height>=180
         if not self.visible:
             return
         p = self.service.provider
@@ -99,7 +100,6 @@ class Bar(Container):
         self.provider.enabled = True
         self.provider.action = self.providers if dropdown else self.focus
         self.input.measure = h.measure
-        inset = getattr(h,'news_width',0)
         x,y = r.x+10+inset,r.y+r.height-43
         w = min(462,r.width-65-inset)
         left = min(h.measure(self.provider.label)+(38 if dropdown else 20),w*.42)

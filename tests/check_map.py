@@ -535,6 +535,19 @@ def layouts():
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
 
+    def check_news_edges(pixels,name):
+        scale = s.frame.scale
+        x = round(panel.rect.x*scale)
+        edge = round((panel.rect.x+panel.rect.width)*scale)-1
+        y = round(panel.rect.y*scale)
+        top = round((panel.rect.y+panel.rect.height)*scale)-1
+        background = pixels[top-3,x+4,:3]
+        check('square panel corners '+name,all((pixels[row,col,:3]==background).all()
+              for row in (y,top) for col in (x,edge)))
+        # The framebuffer includes the space behind Blender's header.
+        check('news reaches viewport top '+name,(pixels[top:,x:edge+1,:3]==background).all()
+              and available.contains(panel.close.x,panel.close.y+panel.close.height))
+
     before = state()
     initial_images = set(bpy.data.images.keys())
     initial_objects = set(bpy.data.objects.keys())
@@ -597,14 +610,21 @@ def layouts():
         dispatch(s,'LEFTMOUSE','RELEASE',d.x+80,d.y+90)
         check('footer ignores gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
         pixels = screenshot(name)
+        if name=='wide':
+            # Include Blender's composited headers above the map draw handler.
+            bpy.ops.screen.screenshot(filepath=str(folder/'news-window.png'))
         if panel.visible:
-            x = round(panel.rect.x*s.frame.scale)
-            y = round(panel.rect.y*s.frame.scale)
-            top = round((panel.rect.y+panel.rect.height)*s.frame.scale)-1
-            edge = round(m.view.rect.x*s.frame.scale)-1
-            background = pixels[top-3,x+4,:3]
-            check('square panel corners '+name,all((pixels[row,col,:3]==background).all()
-                  for row in (y,top) for col in (x,edge)))
+            check_news_edges(pixels,name)
+        elif name=='compact':
+            press(panel.button.rect)
+            yield
+            check('compact search beside news',panel.popup and m.search.visible
+                  and not panel.button.visible and not panel.rect.overlaps(m.search.provider.rect)
+                  and not m.search.go.rect.overlaps(m.exit.rect))
+            check_news_edges(screenshot('compact-search'),name)
+            press(panel.close)
+            check('collapse restores search row',m.search.visible and panel.button.visible
+                  and not panel.button.rect.overlaps(m.search.provider.rect))
         if args.local and name=='wide':
             check_tile_colors(m,pixels)
         r = m.view.rect
@@ -638,8 +658,8 @@ def layouts():
     yield
     check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
           and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
-          and not panel.rect.overlaps(m.exit.rect) and not panel.rect.overlaps(m.search.input.rect))
-    screenshot('compact-news')
+          and not panel.rect.overlaps(m.exit.rect) and not m.search.visible)
+    check_news_edges(screenshot('compact-news'),'hidpi')
     links = []
     original = panel.activate
     panel.activate = links.append
@@ -659,7 +679,8 @@ def layouts():
             break
     panel.activate = original
     press(panel.close)
-    check('compact close leaves map open',not panel.visible and not s.closed and panel.button.visible)
+    check('compact close leaves map open',not panel.visible and not s.closed and panel.button.visible
+          and m.search.visible)
     check('link reached by scrolling',links)
     inputs = []
     sent = m.queue.submissions
