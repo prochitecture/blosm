@@ -1,4 +1,4 @@
-"""Responsive news column, single horizontal story, or explicit compact popup."""
+"""Right-side news column or compact popup inside the map viewport."""
 from collections import OrderedDict
 from datetime import datetime, timezone
 from time import monotonic
@@ -13,11 +13,10 @@ from .runtime import current,cards
 
 def placement(r, font):
     column = max(280, 20*font)
-    strip = max(100, 5*font+32)
-    if r.width>=640+column and r.height>=420:
+    # A taller map can spare more horizontal space for the news column.
+    min_map_width = 520 if r.height>=520 else 640
+    if r.width>=min_map_width+column and r.height>=420:
         return 'column',column
-    if r.width>=640 and r.height>=420+strip:
-        return 'strip',strip
     return 'compact',0
 
 
@@ -44,7 +43,6 @@ class News(Scroll):
         self.images = OrderedDict()
         self.broken = set()
         self.rows = []
-        self.horizontal = False
         self.snapshot = self.identity()
         self.check_due = True
         self.since = monotonic()
@@ -56,10 +54,8 @@ class News(Scroll):
                 tuple(enabled(self.host.prefs,k) for k in CHANNELS))
 
     def toggle(self):
-        if self.popup:
-            self.popup = False
-        elif self.style in ('compact','strip') and not (self.style=='strip' and self.collapsed):
-            self.popup = True
+        if self.style=='compact':
+            self.popup = not self.popup
         else:
             self.collapsed = not self.collapsed
         self.host.layout(self.host.session.frame)
@@ -74,23 +70,18 @@ class News(Scroll):
             self.rows = []
             return r
         canvas = r
-        if not self.collapsed and self.style=='column':
-            self.rect = Rect(r.x,r.y,size,r.height)
-            canvas = Rect(r.x+size,r.y,r.width-size,r.height)
-            self.visible = True
+        if self.style=='column':
             self.popup = False
-        elif not self.collapsed and self.style=='strip':
-            self.rect = Rect(r.x,r.y+r.height-size,r.width,size)
-            canvas = Rect(r.x,r.y,r.width,r.height-size)
-            self.visible = True
-        if self.popup:
-            canvas = r
+            if not self.collapsed:
+                canvas = Rect(r.x,r.y,r.width-size,r.height)
+                self.rect = Rect(canvas.x+canvas.width,r.y,size,r.height)
+                self.visible = True
+        elif self.popup:
             w = min(r.width-28,338)
             bottom = max(60,footer_height+4)
             self.rect = Rect(r.x+r.width-w-12,r.y+bottom,w,r.height-bottom-57)
             self.visible = True
-        self.horizontal = self.style=='strip' and not self.popup
-        if self.popup or not self.visible or self.horizontal:
+        if self.popup or not self.visible:
             self.button.visible = True
             self.host.news_width = 37
             self.button.rect = Rect(canvas.x+canvas.width-79,canvas.y+canvas.height-42,32,32)
@@ -110,14 +101,9 @@ class News(Scroll):
         self.rows,self.actions = [],[]
         self.since = monotonic()
         self.line = max(17,h.font+4)
-        head = 0 if self.horizontal else 42
-        self.body = Rect(r.x,r.y,r.width,r.height-head)
+        self.body = Rect(r.x,r.y,r.width,r.height-42)
         self.close = Rect(r.x+r.width-36,r.y+r.height-35,28,28)
         self.actions.append((self.close,('close',)))
-        if self.horizontal:
-            self.maximum = 0
-            self.prepare(self.stories[0],Rect(r.x+8,r.y+6,r.width-52,r.height-12))
-            return
         sizes = []
         for c in self.stories:
             picture = 122 if c.image and c.id not in self.broken else 0
@@ -139,32 +125,22 @@ class News(Scroll):
         x,y,w,height = box.x+9,box.y+6,box.width-18,box.height-12
         picture = None
         if c.image and c.id not in self.broken:
-            if self.horizontal:
-                picture = Rect(x,y,140,height)
-                x,w = x+152,w-152
-            else:
-                picture = Rect(x,y+height-118,w,118)
-                height -= 122
+            picture = Rect(x,y+height-118,w,118)
+            height -= 122
         measure = self.host.measure
         line = self.line
         text = []
         top = y+height
-        if self.horizontal:
-            w -= 134
-            buttons = [Rect(x+w+10,y+height/2-13+(len(c.links)-1)*16-i*32,124,27)
-                       for i in range(len(c.links))]
-            close = None
-        else:
-            buttons = [Rect(x+i*(w+4)/len(c.links),y,(w+4)/len(c.links)-4,26)
-                       for i in range(len(c.links))]
-            close = Rect(x+w-24,top-23,24,24)
-            if self.body.contains(close.x,close.y) and self.body.contains(close.x,top-1):
-                self.actions.append((close,('dismiss',c.id)))
-            y += 30
+        buttons = [Rect(x+i*(w+4)/len(c.links),y,(w+4)/len(c.links)-4,26)
+                   for i in range(len(c.links))]
+        close = Rect(x+w-24,top-23,24,24)
+        if self.body.contains(close.x,close.y) and self.body.contains(close.x,top-1):
+            self.actions.append((close,('dismiss',c.id)))
+        y += 30
         kind = c.severity+' update' if c.severity else c.kind.replace('_',' ').title()
-        for value,count,small in ((kind,1,True),(c.title,1 if self.horizontal or c.severity=='Patch' else 2,False),
+        for value,count,small in ((kind,1,True),(c.title,1 if c.severity=='Patch' else 2,False),
                                   (c.description,3,True)):
-            for s in lines(value,measure,w-10-(26 if close and value==kind else 0),count):
+            for s in lines(value,measure,w-10-(26 if value==kind else 0),count):
                 if top-line<y-2:
                     break
                 top -= line
@@ -204,7 +180,7 @@ class News(Scroll):
             self.data.cancel(h.queue)
         if self.snapshot!=state and not h.capturing:
             self.snapshot = state
-            if self.rows and not self.horizontal:
+            if self.rows:
                 self.anchor = self.rows[0][0].id
             self.stories = cards(h.prefs)
             for ref in self.images.values():
@@ -246,8 +222,7 @@ class News(Scroll):
     def draw(self,painter,router):
         r = self.rect
         painter.rounded_rect(r,(*painter.theme.panel.background[:3],1),6)
-        if not self.horizontal:
-            painter.label(Rect(r.x+10,r.y+r.height-38,r.width-54,34),"What's new",center=False)
+        painter.label(Rect(r.x+10,r.y+r.height-38,r.width-54,34),"What's new",center=False)
         with painter.clip(self.body):
             for c,box,picture,text,buttons,close in self.rows:
                 painter.rounded_rect(box,(*painter.theme.button['NORMAL'].background[:3],.48),6)
@@ -257,8 +232,7 @@ class News(Scroll):
                     painter.label(rect,label,small=small,center=False)
                 for rect,(label,url) in zip(buttons,c.links):
                     painter.button(rect,label,'HOVER' if self.hover==('link',c.id,url) else 'NORMAL')
-                if close:
-                    painter.button(close,'',icon='CLOSE')
+                painter.button(close,'',icon='CLOSE')
             self.draw_scrollbar(painter)
         painter.button(self.close,'',icon='CLOSE')
 

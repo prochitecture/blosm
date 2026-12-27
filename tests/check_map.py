@@ -446,6 +446,10 @@ def google_maps(s):
 
 
 def layouts():
+    def press(rect):
+        for value in ('PRESS','RELEASE'):
+            dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
+
     before = state()
     initial_images = set(bpy.data.images.keys())
     initial_objects = set(bpy.data.objects.keys())
@@ -482,6 +486,16 @@ def layouts():
         yield from settle(s)
         panel = m.news
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
+        available = s.frame.available
+        right = available.x+available.width
+        if name in ('wide','tall'):
+            check('right column '+name,panel.style=='column' and panel.visible
+                  and m.view.rect.x==available.x and m.view.rect.x+m.view.rect.width==panel.rect.x
+                  and abs(panel.rect.x+panel.rect.width-right)<.01
+                  and panel.close.x>right-45 and not panel.close.overlaps(m.exit.rect))
+        else:
+            check('compact news on right '+name,not panel.visible and panel.button.visible
+                  and panel.button.rect.x>right-90)
         bar = m.footer
         check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
         check('OK and Cancel outside canvas '+name,bar.apply==m.apply.rect and bar.cancel==m.cancel.rect
@@ -514,10 +528,18 @@ def layouts():
             old = m.view.zoom
             dispatch(s,'WHEELDOWNMOUSE','PRESS',r.x+28,r.y+28)
             check('scroll stays in news',m.view.zoom==old)
-    check('layouts',len(set(row[1] for row in report['layouts']))==3)
-    panel.toggle()
+            press(panel.close)
+            check('collapse news only '+name,not s.closed and not panel.visible and panel.button.visible
+                  and panel.button.rect.x>right-90 and m.view.rect.width==available.width
+                  and (m.draft.bounds,m.view.center,m.view.zoom)==original)
+            press(panel.button.rect)
+            check('reopen on right '+name,panel.visible and panel.rect==r and not panel.button.visible
+                  and (m.draft.bounds,m.view.center,m.view.zoom)==original)
+            yield from settle(s)
+    press(panel.button.rect)
     yield
-    check('temporary list',panel.popup and not panel.rect.overlaps(m.footer.bar))
+    check('temporary list on right',panel.popup and not panel.rect.overlaps(m.footer.bar)
+          and abs(panel.rect.x+panel.rect.width-right+12)<.01 and panel.close.x>right-55)
     links = []
     original = panel.activate
     panel.activate = links.append
@@ -536,7 +558,8 @@ def layouts():
             check('one deliberate link click',links==[action])
             break
     panel.activate = original
-    panel.toggle()
+    press(panel.close)
+    check('compact close leaves map open',not panel.visible and not s.closed and panel.button.visible)
     check('link reached by scrolling',links)
     inputs = []
     sent = m.queue.submissions

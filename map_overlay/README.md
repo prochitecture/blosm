@@ -175,8 +175,10 @@ An offline OpenStreetMap view can use previously cached tiles.
 
 ## News and updates
 
-A wide view reserves a left column. A tall view can show one horizontal
-story, with updates first. Compact views open the list from **News**.
+News appears in a column on the right of the map. Use the × at the top
+right of **What's new** to collapse it. The **News** button near the map's
+upper-right corner reopens it. In smaller views the same button opens a
+right-aligned list above the footer.
 A dot indicates unread content or a pending release. A newly arrived feed
 does not expand over the current map. Use the news control or reopen the
 selector. Scroll the column, drag its scrollbar or drag the contents.
