@@ -59,11 +59,12 @@ class Feed:
         try:
             state_path = source(STATE)
             with state_path.open('rb') as f:
-                state = json.loads(f.read(256<<10))
+                state = json.load(f)
             for attr in ('read','dismissed'):
                 values = state[attr]
                 if isinstance(values,list):
-                    setattr(self,attr,[s for s in values if isinstance(s,str) and len(s)<=100][-256:])
+                    ids = [s for s in values if isinstance(s,str) and len(s)<=100]
+                    setattr(self,attr,ids[-256:] if attr=='read' else ids)
             if state_path!=path/STATE:
                 self.save_state()
         except (OSError,ValueError,TypeError,KeyError,RecursionError):
@@ -96,9 +97,11 @@ class Feed:
         if not new:
             return
         items.extend(new)
-        del items[:-256]
         if dismiss:
             self.revision += 1
+        else:
+            # Read history is recent. Dismissals last for the lifetime of the ID.
+            del items[:-256]
         try:
             self.save_state()
         except OSError:

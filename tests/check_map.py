@@ -467,6 +467,8 @@ def google_maps(s):
 
 
 def news_controls(feed):
+    from dataclasses import replace
+
     def press(rect):
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
@@ -478,23 +480,26 @@ def news_controls(feed):
     with patch.object(news,'_data',data), patch.object(news,'storage',return_value=data.path):
         s = api.open_area(bpy.context)
         p = s.surface.news
-        check('offline empty news button',p.button.visible and not p.button.unread and not p.visible)
-        press(p.button.rect)
         yield from settle(s)
-        check('empty panel can be closed',p.visible and not p.rows)
-        press(p.close)
+        check('offline empty news hidden',not p.visible and not p.button.visible and not s.surface.news_width)
         s.request_close()
         data.feed = feed
-        ids = [card.id for card in news.cards(data,None,include_dismissed=True)]
-        data.dismissed = ids[1:]
+        ids = [card.id for card in news.cards(data,None)]
+        data.mark(ids[1:],True)
         s = api.open_area(bpy.context)
         p = s.surface.news
         yield from settle(s)
         check('only remaining story shown',[c.id for c in p.stories]==ids[:1] and p.visible)
+        press(p.close)
+        check('collapse keeps story and button',not p.visible and p.button.visible and data.dismissed==ids[1:])
+        press(p.button.rect)
+        check('reopen shows remaining story',p.visible and [c.id for c in p.stories]==ids[:1])
         press(next(r for r,a in p.actions if a[0]=='dismiss'))
         s.next_poll = 0
         yield from settle(s)
-        check('last dismissal leaves news button',not p.visible and p.button.visible and not p.button.unread)
+        check('last dismissal hides panel and button',not p.visible and not p.button.visible and not p.rows
+              and not p.actions and not s.surface.news_width and not p.button.unread
+              and s.surface.view.rect.width==s.frame.available.width)
         s.request_close()
 
     restored = news.Feed(data.path)
@@ -503,23 +508,35 @@ def news_controls(feed):
         s = api.open_area(bpy.context)
         p = s.surface.news
         yield from settle(s)
-        check('dismissed news starts collapsed on left',not p.visible and p.button.visible
-              and not p.button.unread and p.button.rect.x<s.surface.search.provider.rect.x)
-        screenshot('dismissed-button')
+        check('dismissals survive reopening',set(restored.dismissed)==set(ids) and not p.stories
+              and not p.visible and not p.button.visible and p.button not in s.surface.root.leaves())
+        screenshot('all-dismissed')
+        before = s.surface.view.rect,s.surface.view.center,s.surface.view.zoom
+        fresh = replace(feed[1][0],id='new-story',title='New story')
+        restored.feed = feed[0],[fresh,*feed[1]]
+        restored.revision += 1
+        s.next_poll = 0
+        yield from settle(s)
+        check('new story restores unread button only',p.button.visible and p.button.unread and not p.visible
+              and p.button.rect.x<s.surface.search.provider.rect.x
+              and (s.surface.view.rect,s.surface.view.center,s.surface.view.zoom)==before)
+        screenshot('new-story-button')
         press(p.button.rect)
         yield from settle(s)
-        check('manual review keeps dismissals',p.visible and p.reviewing and [c.id for c in p.stories]==ids
-              and set(restored.dismissed)==set(ids) and not any(a[0]=='dismiss' for _,a in p.actions))
-        screenshot('dismissed')
+        check('new story opens without dismissed items',p.visible and p.stories==[fresh]
+              and set(restored.dismissed)==set(ids))
+        p.since = time.monotonic()-2
+        s.next_poll = 0
+        yield from settle(s)
         press(p.close)
-        check('review collapses on left',not p.visible and p.button.visible and not s.closed)
+        check('read story keeps button without dot',not p.visible and p.button.visible and not p.button.unread)
         bpy.context.preferences.view.ui_scale = 1.1
         yield from settle(s)
         press(p.button.rect)
-        check('manual review opens in compact mode',p.popup and p.visible)
+        check('new story opens in compact mode',p.popup and p.visible and p.stories==[fresh])
         bpy.context.preferences.view.ui_scale = .75
         yield from settle(s)
-        check('open review docks when space returns',p.visible and not p.popup
+        check('open news docks when space returns',p.visible and not p.popup
               and p.rect.height==s.frame.available.height and p.rect.x==s.frame.available.x
               and p.rect.x+p.rect.width==s.surface.view.rect.x)
         press(p.close)
@@ -561,7 +578,8 @@ def layouts():
         check('news shares map cache directory',(folder/'Blosm data/map/news-v1.cache').is_file()
               and not runtime.storage().exists())
         check_storage()
-        check('fresh feed stays compact until click or reopen',data.feed and not s.surface.news.visible)
+        check('fresh feed stays compact until click or reopen',data.feed and not s.surface.news.visible
+              and s.surface.news.button.visible and s.surface.news.button.unread)
         m = s.surface
         m.search.input.set('Berlin')
         m.search.submit()

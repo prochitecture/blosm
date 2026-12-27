@@ -141,6 +141,24 @@ class News(unittest.TestCase):
             self.assertEqual(Feed(config).dismissed,['hidden'])
             self.assertEqual(Feed(config).checked,1234)
 
+    def test_dismissal_survives_read_history_and_feed_changes(self):
+        with tempfile.TemporaryDirectory() as path:
+            data = Feed(Path(path))
+            self.r['version'] = '2.9.1'
+            dismissed = [card.id for card in self.listed()]
+            data.mark(dismissed,True)
+            more = ['story-'+str(i) for i in range(300)]
+            data.mark(more,True)
+            data.mark(more)
+            restored = Feed(Path(path))
+            self.assertEqual(restored.read,more[-256:])
+            self.data['items'][0]['title'] = 'Edited title'
+            self.assertFalse(self.listed(dismiss=restored.dismissed))
+            self.r['version'] = '2.9.2'
+            self.data['items'][0]['id'] = 'new-story'
+            self.assertEqual([card.id for card in self.listed(dismiss=restored.dismissed)],
+                             ['release:2.9.2','new-story'])
+
     def test_missing_body_and_cancel(self):
         with tempfile.TemporaryDirectory() as path:
             data = Feed(Path(path))

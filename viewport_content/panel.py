@@ -37,8 +37,8 @@ class News(Scroll):
         self.host = host
         self.button = NewsButton('news','',self.toggle,icon='NEWS')
         self.data = current()
-        self.load_stories()
-        self.collapsed = self.reviewing or not self.stories
+        self.stories = cards(self.data,host.prefs)
+        self.collapsed = not self.stories
         self.popup = False
         self.images = OrderedDict()
         self.broken = set()
@@ -49,17 +49,8 @@ class News(Scroll):
         self.pending = []
         self.anchor = None
 
-    def load_stories(self):
-        self.stories = cards(self.data,self.host.prefs)
-        # A manual reopen can show dismissed items that still pass all other filters.
-        self.reviewing = False
-        if not self.stories and self.data.dismissed:
-            self.stories = cards(self.data,self.host.prefs,include_dismissed=True)
-            self.reviewing = bool(self.stories)
-
     def identity(self):
-        return (self.data.revision,self.data.status if not self.stories else None,
-                datetime.now(timezone.utc).date(),
+        return (self.data.revision,datetime.now(timezone.utc).date(),
                 tuple(enabled(self.host.prefs,k) for k in CHANNELS))
 
     def toggle(self):
@@ -74,9 +65,10 @@ class News(Scroll):
         self.visible = False
         self.button.visible = False
         self.host.news_width = 0
-        if not any(self.snapshot[-1]) or r.width<365 or r.height<270:
+        if not self.stories or r.width<365 or r.height<270:
             self.popup = False
-            self.rows = []
+            self.button.unread = False
+            self.rows,self.actions = [],[]
             return r
         canvas = r
         if self.style=='column':
@@ -105,13 +97,9 @@ class News(Scroll):
         return canvas
 
     def badge(self):
-        unseen = not self.reviewing and any(c.severity or c.id not in self.data.read for c in self.stories)
+        unseen = any(c.severity or c.id not in self.data.read for c in self.stories)
         self.button.unread = unseen
-        self.hint = 'Unread news or update available' if unseen else self.title
-
-    @property
-    def title(self):
-        return 'Dismissed news' if self.reviewing else "What's new"
+        self.hint = 'Unread news or update available' if unseen else "What's new"
 
     def reflow(self):
         r = self.rect
@@ -151,14 +139,14 @@ class News(Scroll):
         top = y+height
         buttons = [Rect(x+i*(w+4)/len(c.links),y,(w+4)/len(c.links)-4,26)
                    for i in range(len(c.links))]
-        close = None if self.reviewing else Rect(x+w-24,top-23,24,24)
-        if close and self.body.contains(close.x,close.y) and self.body.contains(close.x,top-1):
+        close = Rect(x+w-24,top-23,24,24)
+        if self.body.contains(close.x,close.y) and self.body.contains(close.x,top-1):
             self.actions.append((close,('dismiss',c.id)))
         y += 30
         kind = c.severity+' update' if c.severity else c.kind.replace('_',' ').title()
         for value,count,small in ((kind,1,True),(c.title,1 if c.severity=='Patch' else 2,False),
                                   (c.description,3,True)):
-            for s in lines(value,measure,w-10-(26 if close and value==kind else 0),count):
+            for s in lines(value,measure,w-10-(26 if value==kind else 0),count):
                 if top-line<y-2:
                     break
                 top -= line
@@ -199,13 +187,11 @@ class News(Scroll):
         if self.snapshot!=state and not h.capturing:
             if self.rows:
                 self.anchor = self.rows[0][0].id
-            had_news = self.stories and not self.reviewing
-            self.load_stories()
-            self.snapshot = self.identity()
-            if had_news and (self.reviewing or not self.stories):
-                # Dismissing the last card must not immediately show it again.
+            self.stories = cards(self.data,h.prefs)
+            self.snapshot = state
+            if not self.stories:
+                # When a new story arrives, show the badge without moving the map.
                 self.collapsed = True
-                self.popup = False
                 self.offset = 0
                 self.anchor = None
             for ref in self.images.values():
@@ -217,7 +203,7 @@ class News(Scroll):
             h.session.invalidate()
         if not self.visible:
             return False
-        if self.stories and not self.reviewing and self.since and monotonic()-self.since>1:
+        if self.since and monotonic()-self.since>1:
             self.data.mark([c.id for c,box,*_ in self.rows
                             if box.y+box.height/2>=self.body.y and box.y+box.height/2<=self.body.y+self.body.height])
             self.since = None
@@ -251,15 +237,8 @@ class News(Scroll):
         region = painter.frame.region
         painter.backdrop((*painter.theme.panel.background[:3],1),
                          Rect(r.x,r.y,r.width,region.y+region.height-r.y))
-        painter.label(Rect(r.x+44,r.y+r.height-38,r.width-54,34),self.title,center=False)
+        painter.label(Rect(r.x+44,r.y+r.height-38,r.width-54,34),"What's new",center=False)
         with painter.clip(self.body):
-            if not self.stories:
-                message = 'No news available'
-                if self.data.owner:
-                    message = 'Checking for updates…'
-                elif not self.data.feed:
-                    message = 'News unavailable' if self.host.online else 'No news cached offline'
-                painter.label(Rect(r.x,self.body.y+self.body.height-42,r.width,32),message)
             for c,box,picture,text,buttons,close in self.rows:
                 painter.rounded_rect(box,(*painter.theme.button['NORMAL'].background[:3],.48),6)
                 if picture and self.images.get(c.id):
@@ -268,8 +247,7 @@ class News(Scroll):
                     painter.label(rect,label,small=small,center=False)
                 for rect,(label,url) in zip(buttons,c.links):
                     painter.button(rect,label,'HOVER' if self.hover==('link',c.id,url) else 'NORMAL')
-                if close:
-                    painter.button(close,'',icon='CLOSE')
+                painter.button(close,'',icon='CLOSE')
             self.draw_scrollbar(painter)
         painter.button(self.close,'',icon='LEFT')
 

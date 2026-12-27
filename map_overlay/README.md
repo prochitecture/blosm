@@ -188,14 +188,14 @@ reopens it. The background continues behind Blender's header, with the
 collapse arrow just below the header. In smaller views the list extends
 from the top of the viewport to the footer. Search moves alongside the
 list when space permits and returns when you collapse it.
-The × on an individual card dismisses that story. After the last dismissal
-the panel collapses. Use **News** to review dismissed stories that are
-still current and enabled. Reviewing them keeps the dismissals in place.
-The button remains available even without a cached feed, unless all news
-categories are disabled or the viewport is too small for the control.
-A dot indicates unread content or a pending release. A newly arrived feed
-does not expand over the current map. Use the news control or reopen the
-selector. Scroll the column, drag its scrollbar or drag the contents.
+
+The × on an individual card dismisses that story by ID or that release
+by version. Collapsing the panel leaves the stories available. When no
+eligible items remain, both the panel and **News** button disappear.
+When new content arrives while the map is open, the button returns with
+an orange dot for unread stories or a pending release. The panel stays
+collapsed until you open it or reopen the selector.
+Scroll the column, drag its scrollbar or drag the contents.
 Only a deliberate link click opens the browser.
 
 The [public feed](https://prochitecture.com/blosm/news/v1/feed.json) supplies

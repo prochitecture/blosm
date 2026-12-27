@@ -22,9 +22,8 @@ def current():
     return _data
 
 
-def cards(data, prefs, *, include_dismissed=False):
-    return eligible(data.feed,_manifest['version'],bpy.app.version,prefs,
-                    () if include_dismissed else data.dismissed)
+def cards(data, prefs):
+    return eligible(data.feed,_manifest['version'],bpy.app.version,prefs,data.dismissed)
 
 
 def status():
