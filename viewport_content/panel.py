@@ -1,4 +1,4 @@
-"""Right-side news column or compact popup inside the map viewport."""
+"""Left-side news column or compact popup inside the map viewport."""
 from collections import OrderedDict
 from datetime import datetime, timezone
 from time import monotonic
@@ -73,18 +73,18 @@ class News(Scroll):
         if self.style=='column':
             self.popup = False
             if not self.collapsed:
-                canvas = Rect(r.x,r.y,r.width-size,r.height)
-                self.rect = Rect(canvas.x+canvas.width,r.y,size,r.height)
+                self.rect = Rect(r.x,r.y,size,r.height)
+                canvas = Rect(r.x+size,r.y,r.width-size,r.height)
                 self.visible = True
         elif self.popup:
             w = min(r.width-28,338)
             bottom = max(60,footer_height+4)
-            self.rect = Rect(r.x+r.width-w-12,r.y+bottom,w,r.height-bottom-57)
+            self.rect = Rect(r.x+12,r.y+bottom,w,r.height-bottom-57)
             self.visible = True
         if self.popup or not self.visible:
             self.button.visible = True
             self.host.news_width = 37
-            self.button.rect = Rect(canvas.x+canvas.width-79,canvas.y+canvas.height-42,32,32)
+            self.button.rect = Rect(canvas.x+10,canvas.y+canvas.height-43,32,32)
             self.badge()
         if self.visible:
             self.reflow()
@@ -102,7 +102,7 @@ class News(Scroll):
         self.since = monotonic()
         self.line = max(17,h.font+4)
         self.body = Rect(r.x,r.y,r.width,r.height-42)
-        self.close = Rect(r.x+r.width-36,r.y+r.height-35,28,28)
+        self.close = Rect(r.x+8,r.y+r.height-35,28,28)
         self.actions.append((self.close,('close',)))
         sizes = []
         for c in self.stories:
@@ -222,7 +222,7 @@ class News(Scroll):
     def draw(self,painter,router):
         r = self.rect
         painter.rounded_rect(r,(*painter.theme.panel.background[:3],1),6)
-        painter.label(Rect(r.x+10,r.y+r.height-38,r.width-54,34),"What's new",center=False)
+        painter.label(Rect(r.x+44,r.y+r.height-38,r.width-54,34),"What's new",center=False)
         with painter.clip(self.body):
             for c,box,picture,text,buttons,close in self.rows:
                 painter.rounded_rect(box,(*painter.theme.button['NORMAL'].background[:3],.48),6)

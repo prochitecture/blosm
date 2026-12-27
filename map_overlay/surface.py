@@ -559,10 +559,10 @@ class Map(Surface):
             if self.scale_box:
                 self.draw_scale(painter)
         self.root.draw(painter,self.router)
-        if self.news.button.visible and (self.router.hover is self.news.button or
+        if self.news.button.visible and not self.news.popup and (self.router.hover is self.news.button or
                 self.router.keyboard_focus and self.router.focus is self.news.button):
             b = self.news.button.rect
-            painter.tooltip(Rect(b.x-191,b.y-32,223,28),self.news.hint)
+            painter.tooltip(Rect(b.x,b.y-32,223,28),self.news.hint)
 
     def draw_scale(self,painter):
         box = self.scale_box

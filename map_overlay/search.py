@@ -99,8 +99,9 @@ class Bar(Container):
         self.provider.enabled = True
         self.provider.action = self.providers if dropdown else self.focus
         self.input.measure = h.measure
-        x,y = r.x+10,r.y+r.height-43
-        w = min(462,r.width-65-getattr(h,'news_width',0))
+        inset = getattr(h,'news_width',0)
+        x,y = r.x+10+inset,r.y+r.height-43
+        w = min(462,r.width-65-inset)
         left = min(h.measure(self.provider.label)+(38 if dropdown else 20),w*.42)
         self.provider.rect = Rect(x,y,left,32)
         clear = 27 if w>242 else 0

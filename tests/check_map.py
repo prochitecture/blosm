@@ -487,15 +487,15 @@ def layouts():
         panel = m.news
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
         available = s.frame.available
-        right = available.x+available.width
+        left = available.x
         if name in ('wide','tall'):
-            check('right column '+name,panel.style=='column' and panel.visible
-                  and m.view.rect.x==available.x and m.view.rect.x+m.view.rect.width==panel.rect.x
-                  and abs(panel.rect.x+panel.rect.width-right)<.01
-                  and panel.close.x>right-45 and not panel.close.overlaps(m.exit.rect))
+            check('left column '+name,panel.style=='column' and panel.visible
+                  and panel.rect.x==left and panel.rect.x+panel.rect.width==m.view.rect.x
+                  and abs(m.view.rect.width+panel.rect.width-available.width)<.01
+                  and left<=panel.close.x<left+16 and not panel.close.overlaps(m.exit.rect))
         else:
-            check('compact news on right '+name,not panel.visible and panel.button.visible
-                  and panel.button.rect.x>right-90)
+            check('compact news on left '+name,not panel.visible and panel.button.visible
+                  and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.provider.rect))
         bar = m.footer
         check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
         check('OK and Cancel outside canvas '+name,bar.apply==m.apply.rect and bar.cancel==m.cancel.rect
@@ -530,16 +530,17 @@ def layouts():
             check('scroll stays in news',m.view.zoom==old)
             press(panel.close)
             check('collapse news only '+name,not s.closed and not panel.visible and panel.button.visible
-                  and panel.button.rect.x>right-90 and m.view.rect.width==available.width
+                  and left<=panel.button.rect.x<left+16 and m.view.rect.width==available.width
+                  and not panel.button.rect.overlaps(m.search.provider.rect)
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             press(panel.button.rect)
-            check('reopen on right '+name,panel.visible and panel.rect==r and not panel.button.visible
+            check('reopen on left '+name,panel.visible and panel.rect==r and not panel.button.visible
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             yield from settle(s)
     press(panel.button.rect)
     yield
-    check('temporary list on right',panel.popup and not panel.rect.overlaps(m.footer.bar)
-          and abs(panel.rect.x+panel.rect.width-right+12)<.01 and panel.close.x>right-55)
+    check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
+          and panel.rect.x==left+12 and panel.rect.x<=panel.close.x<left+28)
     links = []
     original = panel.activate
     panel.activate = links.append
