@@ -640,8 +640,11 @@ def live_bounds(settings, original):
     s = api.open_area(bpy.context)
     check('replacement starts at original coordinates',read(settings)==s.surface.draft.bounds==original)
     s.surface.use_view()
+    edited = read(settings)
+    check('select preserves open selection',bpy.ops.blosm.select_extent()=={'FINISHED'}
+          and viewport.current() is s and read(settings)==edited!=original)
     bpy.ops.blosm.close_viewport()
-    check('sidebar Cancel restores original coordinates',s.closed and read(settings)==original)
+    check('closing the viewport restores original coordinates',s.closed and read(settings)==original)
 
     s = api.open_area(bpy.context)
     settings.minLat += .0001

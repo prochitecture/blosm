@@ -190,6 +190,8 @@ class BLOSM_OT_SelectExtent(bpy.types.Operator):
     
     def execute(self, context):
         from ..map_overlay import open_area
+        if area_session(context.scene):
+            return {'FINISHED'}  # Reopening would discard the current edits.
         try:
             open_area(context)
         except RuntimeError as error:
@@ -414,35 +416,25 @@ class BLOSM_PT_Extent(bpy.types.Panel):
         
         browsing = addon.dataType == 'mapillary'
         provider = imagery.active_provider(addon) if browsing else None
-        selection = area_session(context.scene)
         if extent_target(addon):
             box = layout.box()
             row = box.row()
             row.alignment = "CENTER"
             row.label(text="Extent:")
             row = box.row(align=True)
-            if not selection:
-                row.operator("blosm.select_extent")
-            row.operator("blosm.web_extent")
+            row.operator("blosm.select_extent")
             row.operator("blosm.paste_extent")
             row.operator("blosm.extent_from_active")
             
             split = box.split(factor=0.25)
             split.label(text="")
-            split.split(factor=0.67).prop(addon, "maxLat", text="N" if selection else "max lat")
+            split.split(factor=0.67).prop(addon, "maxLat")
             row = box.row()
-            row.prop(addon, "minLon", text="W" if selection else "min lon")
-            row.prop(addon, "maxLon", text="E" if selection else "max lon")
+            row.prop(addon, "minLon")
+            row.prop(addon, "maxLon")
             split = box.split(factor=0.25)
             split.label(text="")
-            split.split(factor=0.67).prop(addon, "minLat", text="S" if selection else "min lat")
-
-        if selection:
-            row = layout.row(align=True)
-            ok = row.row(align=True)
-            ok.enabled = selection.surface.apply.enabled
-            ok.operator('blosm.apply_map_extent', text='OK', icon='CHECKMARK')
-            row.operator('blosm.close_viewport', text='Cancel', icon='X')
+            split.split(factor=0.67).prop(addon, "minLat")
         
         box = layout.box()
         if addon.dataType in ('3d-tiles', 'osm'):
@@ -476,7 +468,7 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             cancel_label = getattr(progressiveImport.active.adapter, 'cancel_label', 'Cancel import')
             box.operator('blosm.cancel_progressive', text=cancel_label, icon='CANCEL')
         # Keep the shared session exit accessible for other import types.
-        if not selection and addon.dataType != 'mapillary':
+        if addon.dataType != 'mapillary' and not area_session(context.scene):
             from .. import viewport
             session = viewport.current()
             if session is not None and session.area == context.area:
