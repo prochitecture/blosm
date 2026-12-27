@@ -1,5 +1,6 @@
 """Left-side news column or compact popup inside the map viewport."""
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import bpy
 
@@ -8,6 +9,16 @@ from ..viewport.raster import Raster
 from ..viewport.ui import Button, Rect
 from .model import CHANNELS,enabled,thumbnail
 from .runtime import current,cards
+
+
+@dataclass
+class CardLayout:
+    kind: str
+    tag_width: float
+    picture_height: int
+    title: list
+    description: list
+    height: float
 
 
 def placement(r, font):
@@ -96,21 +107,39 @@ class News(Scroll):
             self.button.release_available = any(c.kind=='update' for c in self.stories)
             self.hint = 'Blosm update available' if self.button.release_available else "What's new"
         if self.visible:
-            self.reflow()
+            self.reflow(rewrap=True)
         return canvas
 
-    def reflow(self):
-        r = self.rect
+    def wrap(self,c,width):
         h = self.host
+        scale = h.session.frame.scale
+        def small(value):
+            return h.session.painter.measure(value,scale,h.font-1)
+
+        kind = c.severity+' update' if c.severity else c.kind.replace('_',' ').title()
+        tag_width = small(kind)+14
+        picture_height = 118 if c.image and c.id not in self.broken else 0
+        # Without a thumbnail, the tag and dismiss button flank the title.
+        title_width = width if picture_height else width-tag_width-28
+        title = lines(c.title,h.measure,title_width-12,2)
+        description = lines(c.description,small,width-12,3)
+        heading = (picture_height+5+self.line if picture_height else max(24,self.line))
+        heading += (len(title)-1)*self.line
+        # Vertical padding, heading, body copy, gap above actions and buttons.
+        height = 12+heading+2+len(description)*self.line+6+26
+        return CardLayout(kind,tag_width,picture_height,title,description,height)
+
+    def reflow(self,*,rewrap=False):
+        r = self.rect
         self.rows,self.actions = [],[]
-        self.line = max(17,h.font+4)
         self.body = Rect(r.x,r.y,r.width,r.height-42)
         self.close = Rect(r.x+8,r.y+r.height-35,28,28)
         self.actions.append((self.close,('close',)))
-        sizes = []
-        for c in self.stories:
-            picture = 122 if c.image and c.id not in self.broken else 0
-            sizes.append(61+picture+self.line*(3 if c.severity=='Patch' else 6))
+        # Scrolling only moves cards. Reuse the measured lines and heights.
+        if rewrap:
+            self.line = max(17,self.host.font+5)
+            self.layouts = [self.wrap(c,r.width-21-18) for c in self.stories]
+        sizes = [layout.height+8 for layout in self.layouts]
         self.maximum = max(0,sum(sizes)+5-self.body.height)
         if self.anchor:
             index = next((i for i,c in enumerate(self.stories) if c.id==self.anchor),0)
@@ -118,40 +147,39 @@ class News(Scroll):
             self.anchor = None
         self.offset = min(self.maximum,self.offset)
         top = self.body.y+self.body.height+self.offset
-        for c,size in zip(self.stories,sizes):
-            box = Rect(r.x+8,top-size+5,r.width-21,size-8)
+        for c,layout in zip(self.stories,self.layouts):
+            box = Rect(r.x+8,top-3-layout.height,r.width-21,layout.height)
             if box.overlaps(self.body):
-                self.prepare(c,box)
-            top -= size
+                self.prepare(c,box,layout)
+            top -= layout.height+8
 
-    def prepare(self, c, box):
+    def prepare(self, c, box, layout):
         x,y,w,height = box.x+9,box.y+6,box.width-18,box.height-12
-        picture = None
-        if c.image and c.id not in self.broken:
-            picture = Rect(x,y+height-118,w,118)
-            height -= 122
-        measure = self.host.measure
-        line = self.line
-        text = []
         top = y+height
-        buttons = [Rect(x+i*(w+4)/len(c.links),y,(w+4)/len(c.links)-4,26)
-                   for i in range(len(c.links))]
-        close = Rect(x+w-24,top-23,24,24)
+        tag = Rect(x,top-23,layout.tag_width,22)
+        close = Rect(x+w-24,top-24,24,24)
         if self.body.contains(close.x,close.y) and self.body.contains(close.x,top-1):
             self.actions.append((close,('dismiss',c.id)))
-        y += 30
-        kind = c.severity+' update' if c.severity else c.kind.replace('_',' ').title()
-        for value,count,small in ((kind,1,True),(c.title,1 if c.severity=='Patch' else 2,False),
-                                  (c.description,3,True)):
-            for s in lines(value,measure,w-10-(26 if value==kind else 0),count):
-                if top-line<y-2:
-                    break
-                top -= line
-                text.append((Rect(x,top,w,line),s,small))
+        picture = None
+        if layout.picture_height:
+            picture = Rect(x,top-layout.picture_height,w,layout.picture_height)
+            top = picture.y-5
+        text = []
+        for i,label in enumerate(layout.title):
+            line = self.line if picture or i else max(24,self.line)
+            top -= line
+            rect = Rect(x,top,w,line) if picture else Rect(x+tag.width,top,w-tag.width-28,line)
+            text.append((rect,label,False))
+        top -= 2
+        for label in layout.description:
+            top -= self.line
+            text.append((Rect(x,top,w,self.line),label,True))
+        buttons = [Rect(x+i*(w+4)/len(c.links),y,(w+4)/len(c.links)-4,26)
+                   for i in range(len(c.links))]
         for button,(_,url) in zip(buttons,c.links):
             if button.y>=self.body.y and button.y+button.height<=self.body.y+self.body.height:
                 self.actions.append((button,('link',c.id,url)))
-        self.rows.append((c,box,picture,text,buttons,close))
+        self.rows.append((c,box,picture,text,buttons,close,tag,layout.kind))
 
     def activate(self,action):
         if action[0]=='link':
@@ -215,7 +243,7 @@ class News(Scroll):
                     self.images[c.id] = Raster(*thumbnail(c.image))
                 except Exception:
                     self.broken.add(c.id)
-                    self.reflow()
+                    self.reflow(rewrap=True)
                 h.session.invalidate()
                 return True
         return False
@@ -229,10 +257,12 @@ class News(Scroll):
                          Rect(r.x,r.y,r.width,region.y+region.height-r.y))
         painter.label(Rect(r.x+44,r.y+r.height-38,r.width-54,34),"What's new",center=False)
         with painter.clip(self.body):
-            for c,box,picture,text,buttons,close in self.rows:
+            for c,box,picture,text,buttons,close,tag,kind in self.rows:
                 painter.rounded_rect(box,(*painter.theme.button['NORMAL'].background[:3],.48),6)
                 if picture and self.images.get(c.id):
                     painter.image(self.images[c.id],picture)
+                painter.rounded_rect(tag,(*painter.theme.panel.background[:3],.96),5)
+                painter.label(tag,kind,small=True)
                 for rect,label,small in text:
                     painter.label(rect,label,small=small,center=False)
                 for rect,(label,url) in zip(buttons,c.links):

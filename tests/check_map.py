@@ -468,6 +468,18 @@ def google_maps(s):
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
 
 
+def check_news_cards(panel,name):
+    check('cards visible '+name,bool(panel.rows))
+    for c,box,picture,text,buttons,close,tag,kind in panel.rows:
+        label = name+' '+c.id
+        check('actions follow last line '+label,all(
+            4 <= text[-1][0].y-(button.y+button.height) <= 8 for button in buttons))
+        heading = picture or text[0][0]
+        check('tag and dismiss share heading '+label,
+              heading.y <= tag.y < heading.y+heading.height and not tag.overlaps(close)
+              and all(not rect.overlaps(tag) and not rect.overlaps(close) for rect,_,_ in text))
+
+
 def first_news(feed):
     """Exercise the first area opening with an empty and a populated cache."""
     data = news.Feed(folder/'first-news')
@@ -528,11 +540,14 @@ def first_news(feed):
                   and [c.id for c in p.stories]==ids)
             s.request_close()
         with patch.object(surface,'_area_news_open',None):
-            release = dict(feed[0],version='99.0.0')
+            release = dict(feed[0],version='99.0.0',image='')
             restored.feed = release,[]
             s = api.open_area(bpy.context)
             p = s.surface.news
             check('release alone opens first panel',p.visible and p.stories[0].id=='release:99.0.0')
+            yield from settle(s)
+            check_news_cards(p,'release without artwork')
+            screenshot('release-no-image')
             p.activate(('close',))
             yield from settle(s)
             check('available release shows dot',p.button.visible and p.button.release_available)
@@ -726,6 +741,7 @@ def layouts():
             # Include Blender's composited headers above the map draw handler.
             bpy.ops.screen.screenshot(filepath=str(folder/'news-window.png'))
         if panel.visible:
+            check_news_cards(panel,name)
             check_news_edges(pixels,name)
         elif name=='compact':
             press(panel.button.rect)
@@ -733,6 +749,7 @@ def layouts():
             check('compact search beside news',panel.popup and m.search.visible
                   and not panel.button.visible and not panel.rect.overlaps(m.search.provider.rect)
                   and not m.search.go.rect.overlaps(m.exit.rect))
+            check_news_cards(panel,name)
             check_news_edges(screenshot('compact-search'),name)
             press(panel.close)
             check('collapse restores search row',m.search.visible and panel.button.visible
@@ -771,6 +788,7 @@ def layouts():
     check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
           and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
           and not panel.rect.overlaps(m.exit.rect) and not m.search.visible)
+    check_news_cards(panel,'hidpi')
     check_news_edges(screenshot('compact-news'),'hidpi')
     links = []
     original = panel.activate

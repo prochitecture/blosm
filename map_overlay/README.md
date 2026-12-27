@@ -194,7 +194,9 @@ collapse arrow just below the header. In smaller views the list extends
 from the top of the viewport to the footer. Search moves alongside the
 list when space permits and returns when you collapse it.
 
-The × on an individual card dismisses that story by ID or that release
+Each card places its category tag at the top left of the thumbnail or
+beside the title when there's no image. Action buttons sit directly below
+the description. The × at the top right dismisses that story by ID or that release
 by version. Collapsing the panel leaves the stories available. When no
 eligible items remain, both the panel and **News** button disappear.
 If the first download finishes before you interact with the map, the panel
