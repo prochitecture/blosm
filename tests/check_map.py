@@ -24,7 +24,7 @@ from blosm.map_overlay.runtime import target
 from blosm.map_overlay import runtime
 from blosm.viewport.ui import InputEvent
 from blosm.viewport_content import runtime as news
-from blosm.viewport_content.model import parse
+from blosm.viewport_content.model import CHANNELS,parse
 from blosm.map_overlay.sources import Standard
 from blosm.downloads import Request
 from blosm.downloads.transport import _live,reap
@@ -445,6 +445,60 @@ def google_maps(s):
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
 
 
+def news_controls(feed):
+    def press(rect):
+        for value in ('PRESS','RELEASE'):
+            dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
+
+    bpy.context.preferences.view.ui_scale = .75
+    for _ in range(5):
+        yield
+    data = news.Feed(folder/'dismissal')
+    with patch.object(news,'_data',data):
+        s = api.open_area(bpy.context)
+        p = s.surface.news
+        check('offline empty news button',p.button.visible and not p.button.unread and not p.visible)
+        press(p.button.rect)
+        yield from settle(s)
+        check('empty panel can be closed',p.visible and not p.rows)
+        press(p.close)
+        s.request_close()
+        data.feed = feed
+        ids = [card.id for card in news.cards(None,include_dismissed=True)]
+        data.dismissed = ids[1:]
+        s = api.open_area(bpy.context)
+        p = s.surface.news
+        yield from settle(s)
+        check('only remaining story shown',[c.id for c in p.stories]==ids[:1] and p.visible)
+        press(next(r for r,a in p.actions if a[0]=='dismiss'))
+        s.next_poll = 0
+        yield from settle(s)
+        check('last dismissal leaves news button',not p.visible and p.button.visible and not p.button.unread)
+        s.request_close()
+
+    restored = news.Feed(data.path)
+    restored.feed = feed
+    with patch.object(news,'_data',restored):
+        s = api.open_area(bpy.context)
+        p = s.surface.news
+        yield from settle(s)
+        check('dismissed news starts collapsed on left',not p.visible and p.button.visible
+              and not p.button.unread and p.button.rect.x<s.surface.search.provider.rect.x)
+        screenshot('dismissed-button')
+        press(p.button.rect)
+        yield from settle(s)
+        check('manual review keeps dismissals',p.visible and p.reviewing and [c.id for c in p.stories]==ids
+              and set(restored.dismissed)==set(ids) and not any(a[0]=='dismiss' for _,a in p.actions))
+        screenshot('dismissed')
+        press(p.close)
+        check('review collapses on left',not p.visible and p.button.visible and not s.closed)
+        s.surface.prefs = SimpleNamespace(**{'news'+key:False for key in CHANNELS})
+        s.next_poll = 0
+        yield from settle(s)
+        check('disabled news stays hidden',not p.visible and not p.button.visible)
+        s.request_close()
+
+
 def layouts():
     def press(rect):
         for value in ('PRESS','RELEASE'):
@@ -475,6 +529,7 @@ def layouts():
         s.request_close()
     else:
         data.feed = parse((root/'docs/map_overlay/feed.example.json').read_bytes())
+        yield from news_controls(data.feed)
     s = api.open_area(bpy.context)
     m = s.surface
     report['layouts'] = []

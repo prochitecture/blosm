@@ -179,6 +179,11 @@ News appears in a column on the left of the map. Use the × at the top
 left of **What's new** to collapse it. The **News** button to the left of
 the search field reopens it. In smaller views the same button opens a
 left-aligned list above the footer.
+The × on an individual card dismisses that story. After the last dismissal
+the panel collapses. Use **News** to review dismissed stories that are
+still current and enabled. Reviewing them keeps the dismissals in place.
+The button remains available even without a cached feed, unless all news
+categories are disabled or the viewport is too small for the control.
 A dot indicates unread content or a pending release. A newly arrived feed
 does not expand over the current map. Use the news control or reopen the
 selector. Scroll the column, drag its scrollbar or drag the contents.
