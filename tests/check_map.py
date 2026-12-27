@@ -569,6 +569,8 @@ def first_news(feed):
 
 def news_controls(feed):
     from dataclasses import replace
+    # Exercise stories without an update before showing the full sample feed.
+    feed = dict(feed[0],version='2.9.0'),feed[1]
 
     def press(rect):
         for value in ('PRESS','RELEASE'):

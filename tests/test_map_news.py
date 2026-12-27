@@ -35,7 +35,10 @@ class News(unittest.TestCase):
         release,cards = parse(sample)
         self.assertEqual(len(cards),3)
         self.assertEqual(len(self.data['asset_releases']),0)
-        self.assertEqual(len(self.listed(version_number)),3)
+        patch = self.listed()[0]
+        self.assertEqual((patch.id,patch.severity,patch.image),('release:2.9.1','Patch',''))
+        self.assertEqual(len(self.listed('2.9.1')),3)
+        self.assertEqual(len(self.listed(version_number)),3+int(version_number < (2,9,1)))
         for value in [release['image']]+[c.image for c in cards]:
             body,info = thumbnail(value)
             self.assertLessEqual(info[0]*info[1],1000000)
@@ -192,10 +195,10 @@ class News(unittest.TestCase):
         self.data['items'].append(self.data['items'][0])
         self.data['items'][2]['image'] = 'data:image/jpeg;base64,invalid'
         visible = self.listed()
-        self.assertEqual(len(visible),3)
-        self.assertEqual(visible[0].kind,'video')
+        self.assertEqual(len(visible),4)
+        self.assertEqual([c.kind for c in visible[:2]],['update','video'])
         self.data['items'][1]['description'] = '<script>alert(1)</script>'
-        self.assertEqual(len(self.listed()),2)
+        self.assertEqual(len(self.listed()),3)
 
 
 if __name__ == '__main__':
