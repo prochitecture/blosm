@@ -423,7 +423,6 @@ class BLOSM_PT_Extent(bpy.types.Panel):
             row.label(text="Extent:")
             row = box.row(align=True)
             row.operator("blosm.select_extent")
-            row.operator("blosm.paste_extent")
             row.operator("blosm.extent_from_active")
             
             split = box.split(factor=0.25)

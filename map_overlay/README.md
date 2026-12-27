@@ -1,8 +1,9 @@
 # Native map selection
 
 The Blosm sidebar's **select** button opens a map in that 3D View.
-Manual fields, paste and extent from the active
-object remain available. A supported import must be selected. The native map
+Manual fields and extent from the active object remain available. The paste
+operator (`blosm.paste_extent`) remains registered without a sidebar button.
+A supported import must be selected. The native map
 uses the shared [viewport](../viewport/README.md) from the `mapillary` reference
 at `f30f28dc685f3ec6852e47f979a932c3313039fb`. The [design](../docs/MAP_OVERLAY_AND_NEWS_PROPOSAL.md)
 describes the workflows. [Validation](VALIDATION.md) records the release checks.
@@ -23,7 +24,7 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   in the current view. An invalid starting extent opens a fallback view at
   40° N, 0° E, zoom 2. Draw a valid rectangle before applying.
 - Drawing, moving or resizing the rectangle updates the four Blosm coordinates
-  as you drag. Editing the fields, pasting coordinates or using **from active**
+  as you drag. Editing the fields or using **from active**
   updates the rectangle. The map refits if the new area falls outside the view.
 - **OK** keeps the current coordinates and closes the map. **Cancel** restores
   all four coordinates from when you opened the map, including any you edited
