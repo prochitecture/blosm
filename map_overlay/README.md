@@ -190,9 +190,10 @@ News fills the left edge of the map viewport from top to bottom,
 alongside the map and its footer. Use the left arrow at the top left of
 **What's new** to collapse it. The **News** button to the left of the search field
 reopens it. The background continues behind Blender's header, with the
-collapse arrow just below the header. In smaller views the list extends
-from the top of the viewport to the footer. Search moves alongside the
-list when space permits and returns when you collapse it.
+collapse arrow just below the header. The column narrows toward 30% of
+the available width, down to 228 logical pixels. In smaller views the
+list stops above the shared footer. Initial selection and Fit use the
+map space to the right of the list in both layouts.
 
 Each card places its category tag at the top left of the thumbnail or
 beside the title when there's no image. Action buttons sit directly below

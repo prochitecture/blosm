@@ -22,12 +22,12 @@ class CardLayout:
 
 
 def placement(r, font):
-    column = max(280, 20*font)
+    column = min(max(280,20*font),max(228,round(.30*r.width)))
     # Leave room for the map controls and a 224-high canvas even with the
     # two-row footer (72) and Google attribution (44).
-    if r.width>=520+column and r.height>=340:
+    if r.width>=440+column and r.height>=340:
         return 'column',column
-    return 'compact',0
+    return 'compact',column
 
 
 class NewsButton(Button):
@@ -95,10 +95,9 @@ class News(Scroll):
                 self.visible = True
         elif self.popup:
             # Keep the map exit accessible even on the narrowest supported view.
-            w = min(r.width-52,338)
+            w = min(r.width-140,size)
             bottom = footer_height or 60
             self.rect = Rect(r.x,r.y+bottom,w,r.height-bottom)
-            self.host.news_width = w
             self.visible = True
         if not self.visible:
             self.button.visible = True
@@ -120,6 +119,9 @@ class News(Scroll):
         tag_width = small(kind)+14
         picture_height = 118 if c.image and c.id not in self.broken else 0
         # Without a thumbnail, the tag and dismiss button flank the title.
+        if c.severity and not picture_height and h.measure(c.title)>width-tag_width-40:
+            kind = c.severity
+            tag_width = small(kind)+14
         title_width = width if picture_height else width-tag_width-28
         title = lines(c.title,h.measure,title_width-12,2)
         description = lines(c.description,small,width-12,3)
@@ -209,7 +211,8 @@ class News(Scroll):
         if not any(state[-1]) and not getattr(self.data,'manual',False):
             self.data.cancel(h.queue)
         if self.snapshot!=state and not h.capturing:
-            if self.rows:
+            # At the top, show newly arrived releases above cached stories.
+            if self.rows and self.offset>0:
                 self.anchor = self.rows[0][0].id
             self.stories = cards(self.data,h.prefs)
             self.snapshot = state

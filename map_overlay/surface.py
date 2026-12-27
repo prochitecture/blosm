@@ -238,12 +238,15 @@ class Map(Surface):
         services = self.identity()
         self.credit.label = self.source.attribution[0]
         cw = self.measure(self.credit.label)+22
-        # A floating news list uses the full width above the area controls.
+        # Compact news shares the full-width footer, but reserves map space.
         self.footer = footer(frame.available,cw) if self.draft else None
         r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,expand=self.auto_news)
         if self.draft and r != frame.available:
             self.footer = footer(r,cw)
         canvas = self.footer.canvas if self.footer else r
+        if self.news.popup:
+            inset = self.news.rect.width
+            canvas = Rect(canvas.x+inset,canvas.y,canvas.width-inset,canvas.height)
         self.copyright = None
         if isinstance(self.source,Google) and self.footer and canvas.height>=224:
             self.copyright = Rect(canvas.x,canvas.y,canvas.width,44)
@@ -253,7 +256,7 @@ class Map(Surface):
         showing_news = self.auto_news and self.news.visible
         if showing_news:
             self.auto_news = False
-        if self.view is None or (showing_news and not self.news.popup):
+        if self.view is None or showing_news:
             self.view = View(canvas)
             self.view.configure(self.source)
             if self.center and self.center.valid():
@@ -522,10 +525,8 @@ class Map(Surface):
 
     def draw_google_credit(self,painter):
         # Never show imagery under truncated, absent or obscured attribution.
-        if self.news.popup:
-            return False
         bar = self.copyright
-        if not bar:
+        if not bar or (self.news.visible and self.news.rect.overlaps(bar)):
             painter.label(self.view.rect,'Enlarge view for Google Maps')
             return False
         text = self.source.credit

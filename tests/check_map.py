@@ -512,6 +512,16 @@ def first_news(feed):
             check('first area opening shows cached column',s.surface.news.visible
                   and s.surface.news.style=='column')
             panel = s.surface.news
+            data.feed = dict(feed[0],version='2.9.1'),feed[1]
+            data.revision += 1
+            s.next_poll = 0
+            yield from settle(s)
+            check('refreshed patch appears above cached stories',panel.offset==0
+                  and panel.rows[0][0].id=='release:2.9.1')
+            data.feed = feed
+            data.revision += 1
+            s.next_poll = 0
+            yield from settle(s)
             link = next(action for _,action in panel.actions if action[0]=='link')
             with patch.object(sys.modules[type(panel).__module__],'bpy') as mock:
                 panel.activate(link)
@@ -633,7 +643,7 @@ def news_controls(feed):
               and set(restored.dismissed)==set(ids))
         press(p.close)
         check('ordinary story keeps button without dot',not p.visible and p.button.visible and not p.button.release_available)
-        bpy.context.preferences.view.ui_scale = 1.1
+        bpy.context.preferences.view.ui_scale = 1.25
         yield from settle(s)
         press(p.button.rect)
         check('new story opens in compact mode',p.popup and p.visible and p.stories==[fresh])
@@ -706,12 +716,24 @@ def layouts():
     check('previously collapsed news stays collapsed',not m.news.visible and m.news.button.visible)
     press(m.news.button.rect)
     report['layouts'] = []
-    for name,scale in (('wide',.75),('tall',.9),('medium',.95),('compact',1.1),('hidpi',1.45)):
+    for name,scale in (('wide',.75),('tall',.9),('medium',1.025),('compact',1.25),('hidpi',1.45)):
         bpy.context.preferences.view.ui_scale = scale
         s.invalidate()
         for _ in range(5):
             yield
         yield from settle(s)
+        if name=='medium':
+            s.request_close()
+            s = api.open_area(bpy.context)
+            m = s.surface
+            yield from settle(s)
+            selection = m.draft.geometry(m.view)[0]
+            canvas = m.view.rect
+            check('selection centered beside narrower news column',
+                  m.news.rect.width<=.31*s.frame.available.width
+                  and selection.x>canvas.x and selection.x+selection.width<canvas.x+canvas.width
+                  and abs(selection.x+selection.width/2-canvas.x-canvas.width/2)<.01)
+            bpy.ops.screen.screenshot(filepath=str(folder/'news-centered.png'))
         panel = m.news
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
         available = s.frame.available
@@ -789,7 +811,7 @@ def layouts():
     yield
     check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
           and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
-          and not panel.rect.overlaps(m.exit.rect) and not m.search.visible)
+          and not panel.rect.overlaps(m.exit.rect) and not panel.rect.overlaps(m.view.rect))
     check_news_cards(panel,'hidpi')
     check_news_edges(screenshot('compact-news'),'hidpi')
     links = []
