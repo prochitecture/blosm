@@ -520,7 +520,8 @@ def news_controls(feed):
         bpy.context.preferences.view.ui_scale = .75
         yield from settle(s)
         check('open review docks when space returns',p.visible and not p.popup
-              and p.rect.height==s.frame.available.height and p.rect.x>s.surface.view.rect.x)
+              and p.rect.height==s.frame.available.height and p.rect.x==s.frame.available.x
+              and p.rect.x+p.rect.width==s.surface.view.rect.x)
         press(p.close)
         s.surface.prefs = SimpleNamespace(**{'news'+key:False for key in CHANNELS})
         s.next_poll = 0
@@ -575,11 +576,11 @@ def layouts():
         left = available.x
         right = left+available.width
         if name in ('wide','tall','medium'):
-            check('full-height right column '+name,panel.style=='column' and panel.visible
-                  and m.view.rect.x==left and m.view.rect.x+m.view.rect.width==panel.rect.x
-                  and abs(panel.rect.x+panel.rect.width-right)<.01
+            check('full-height left column '+name,panel.style=='column' and panel.visible
+                  and panel.rect.x==left and panel.rect.x+panel.rect.width==m.view.rect.x
+                  and abs(m.view.rect.x+m.view.rect.width-right)<.01
                   and panel.rect.y==available.y and panel.rect.height==available.height
-                  and m.footer.bar.x+m.footer.bar.width==panel.rect.x
+                  and m.footer.bar.x==m.view.rect.x
                   and panel.rect.x<=panel.close.x<panel.rect.x+16 and not panel.close.overlaps(m.exit.rect))
         else:
             check('compact news on left '+name,not panel.visible and panel.button.visible
@@ -600,7 +601,7 @@ def layouts():
             x = round(panel.rect.x*s.frame.scale)
             y = round(panel.rect.y*s.frame.scale)
             top = round((panel.rect.y+panel.rect.height)*s.frame.scale)-1
-            edge = round(right*s.frame.scale)-1
+            edge = round(m.view.rect.x*s.frame.scale)-1
             background = pixels[top-3,x+4,:3]
             check('square panel corners '+name,all((pixels[row,col,:3]==background).all()
                   for row in (y,top) for col in (x,edge)))
@@ -630,13 +631,13 @@ def layouts():
                   and not panel.button.rect.overlaps(m.search.provider.rect)
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             press(panel.button.rect)
-            check('reopen on right '+name,panel.visible and panel.rect==r and not panel.button.visible
+            check('reopen on left '+name,panel.visible and panel.rect==r and not panel.button.visible
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             yield from settle(s)
     press(panel.button.rect)
     yield
-    check('temporary list on right',panel.popup and not panel.rect.overlaps(m.footer.bar)
-          and abs(panel.rect.x+panel.rect.width-right)<.01 and panel.rect.y==m.footer.bar.y+m.footer.bar.height
+    check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
+          and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
           and not panel.rect.overlaps(m.exit.rect) and not panel.rect.overlaps(m.search.input.rect))
     screenshot('compact-news')
     links = []

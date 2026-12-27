@@ -1,4 +1,4 @@
-"""Right-side news column or compact popup inside the map viewport."""
+"""Left-side news column or compact popup inside the map viewport."""
 from collections import OrderedDict
 from datetime import datetime, timezone
 from time import monotonic
@@ -85,13 +85,13 @@ class News(Scroll):
                 self.popup = False
                 self.collapsed = False
             if not self.collapsed:
-                canvas = Rect(r.x,r.y,r.width-size,r.height)
-                self.rect = Rect(canvas.x+canvas.width,r.y,size,r.height)
+                self.rect = Rect(r.x,r.y,size,r.height)
+                canvas = Rect(r.x+size,r.y,r.width-size,r.height)
                 self.visible = True
         elif self.popup:
             w = min(r.width-28,338)
             bottom = footer_height or 60
-            self.rect = Rect(r.x+r.width-w,r.y+bottom,w,r.height-bottom-50)
+            self.rect = Rect(r.x,r.y+bottom,w,r.height-bottom-50)
             self.visible = True
         if self.popup or not self.visible:
             self.button.visible = True
@@ -265,7 +265,7 @@ class News(Scroll):
                 if close:
                     painter.button(close,'',icon='CLOSE')
             self.draw_scrollbar(painter)
-        painter.button(self.close,'',icon='RIGHT')
+        painter.button(self.close,'',icon='LEFT')
 
     def dispose(self):
         self.flush()
