@@ -2,22 +2,24 @@
 from .ui import Widget, ClickDrag, Rect, HANDLED, PASS_THROUGH
 
 
-def lines(value, measure, width, limit):
+def lines(value, measure, width, limit=None):
+    """Wrap the complete text unless a maximum line count is supplied."""
     rows = []
     rest = value
-    while rest and len(rows)<limit:
+    while rest and (limit is None or len(rows)<limit):
         if measure(rest)<=width:
             rows.append(rest)
             break
+        suffix = '…' if len(rows)+1==limit else ''
         lo,hi = 1,len(rest)
         while lo+1<hi:
             mid = (lo+hi)//2
-            if measure(rest[:mid]+'…')<=width:
+            if measure(rest[:mid]+suffix)<=width:
                 lo = mid
             else:
                 hi = mid
-        if len(rows)+1==limit:
-            rows.append(rest[:lo]+'…')
+        if suffix:
+            rows.append(rest[:lo]+suffix)
             break
         n = rest.rfind(' ',0,lo+1)
         n = n if n>0 else lo

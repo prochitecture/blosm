@@ -124,7 +124,7 @@ class News(Scroll):
             tag_width = small(kind)+14
         title_width = width if picture_height else width-tag_width-28
         title = lines(c.title,h.measure,title_width-12,2)
-        description = lines(c.description,small,width-12,3)
+        description = lines(c.description,small,width-12)
         heading = (picture_height+5+self.line if picture_height else max(24,self.line))
         heading += (len(title)-1)*self.line
         # Vertical padding, heading, body copy, gap above actions and buttons.

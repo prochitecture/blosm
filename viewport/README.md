@@ -100,7 +100,8 @@ use the router's focus and capture. Supply clipboard access, font measurement,
 change, submit and navigation callbacks. `InputEvent.text` carries committed
 Blender Unicode input, and `oskey` covers platform edit shortcuts. Both new
 fields are trailing and optional. [Scroll and lines](cards.py) provide
-clipped lists with drag thresholds and measured, bounded wrapping.
+clipped lists with drag thresholds and measured text wrapping. Omit
+`limit` to wrap all text or supply a line count to truncate with an ellipsis.
 
 ### Themed controls
 

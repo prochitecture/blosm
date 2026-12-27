@@ -199,8 +199,9 @@ list stops above the shared footer. Initial selection and Fit use the
 map space to the right of the list in both layouts.
 
 Each card places its category tag at the top left of the thumbnail or
-beside the title when there's no image. Action buttons sit directly below
-the description. The × at the top right dismisses that story by ID or that release
+beside the title when there's no image. Descriptions wrap in full. Scroll
+to reach the action buttons below longer descriptions. The × at the top
+right dismisses that story by ID or that release
 by version. Collapsing the panel leaves the stories available. When no
 eligible items remain, both the panel and **News** button disappear.
 If the first download finishes before you interact with the map, the same

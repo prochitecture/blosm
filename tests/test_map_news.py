@@ -46,6 +46,14 @@ class News(unittest.TestCase):
         self.assertEqual(lines('One two three',len,8,2),['One two','three'])
         self.assertEqual(len(lines('long'*100,len,40,2)),2)
 
+    def test_full_description(self):
+        body = 'Test release only. Preview the patch notification and its buttons.'
+        wrapped = lines(body,len,16)
+        self.assertGreater(len(wrapped),3)
+        self.assertEqual(' '.join(wrapped),body)
+        self.assertEqual(lines('x'*500,len,25),['x'*25]*20)
+        self.assertTrue(lines(body,len,16,2)[-1].endswith('…'))
+
     def test_updates(self):
         for v,level in (('3.0.0','Major'),('2.10.0','Minor'),('2.9.1','Patch')):
             self.r['version'] = v

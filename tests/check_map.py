@@ -472,6 +472,8 @@ def check_news_cards(panel,name):
     check('cards visible '+name,bool(panel.rows))
     for c,box,picture,text,buttons,close,tag,kind in panel.rows:
         label = name+' '+c.id
+        description = ' '.join(value for _,value,small in text if small)
+        check('complete description '+label,description==c.description)
         check('actions follow last line '+label,all(
             4 <= text[-1][0].y-(button.y+button.height) <= 8 for button in buttons))
         heading = picture or text[0][0]
@@ -611,6 +613,16 @@ def news_controls(feed):
                 screenshot('first-compact')
                 press(p.button.rect)
                 check('compact button opens list on demand',p.visible and p.popup)
+                data.feed = dict(feed[0],description=('Release notes. '*33)+'Done.'),[]
+                data.revision += 1
+                s.next_poll = 0
+                yield from settle(s)
+                check_news_cards(p,'500-character patch')
+                check('long patch exceeds compact panel',p.maximum>0 and
+                      not any(a[0]=='link' for _,a in p.actions))
+                p.scroll(p.maximum)
+                check('all patch links reachable after scrolling',
+                      sum(a[0]=='link' for _,a in p.actions)==len(p.stories[0].links))
                 press(p.close)
                 check('closing popup restores full width',m.view.rect.width==s.frame.available.width)
             s.request_close()
