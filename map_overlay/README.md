@@ -18,9 +18,12 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   the map locally. The rectangle stays where you left it.
 - Wheel zooms around the pointer. The vertical zoom control at the top right
   zooms about the map center. Click **+** above the divider or **−** below it.
-  Drag with the middle button, or press **Pan** for left-button panning. Choose
-  **Draw** to resume editing. Drag outside the rectangle to redraw, inside to
-  move, or anywhere along an edge to resize. Left and right edges show a
+  Drag the map with the left button inside or outside the selection. The open
+  hand closes during panning on supported Blender versions. Middle-drag pans
+  even over selection handles. **Shift-drag** draws a new rectangle.
+- Drag the blue four-way arrow in the center to move the selection. On tiny
+  selections it sits just outside the rectangle to leave room for resizing.
+  Drag anywhere along an edge to resize. Left and right edges show a
   horizontal resize arrow. Top and bottom edges show a vertical one.
   At a corner, the four-way arrow indicates that dragging resizes both dimensions.
 - The footer shows the selected width, height and area alongside the map

@@ -78,7 +78,7 @@ class Area(unittest.TestCase):
         d.drag(GeoPoint(2,3))
         self.assertAlmostEqual(d.bounds.north,3)
         self.assertAlmostEqual(d.bounds.west,2)
-        d.begin(v,*v.screen(GeoPoint(0,0)))
+        d.begin(v,*v.screen(GeoPoint(0,0)),draw=True)
         d.drag(GeoPoint(-1,-1))
         self.assertAlmostEqual(d.bounds.north,0)
         self.assertAlmostEqual(d.bounds.west,-1)
@@ -105,11 +105,26 @@ class Area(unittest.TestCase):
                 d.drag(GeoPoint(.3,.2))
                 self.assertEqual(d.bounds,expected)
         d = Draft(b)
-        self.assertEqual(d.hit(v,r.x+10,y),'move')
-        self.assertEqual(d.hit(v,r.x-10,y),'new')
-        self.assertEqual(d.hit(v,r.x,r.y-20),'new')
-        self.assertEqual(d.hit(v,r.x-20,r.y),'new')
-        self.assertEqual(Draft(GeoBounds(0,0,0,0)).hit(v,x,y),'new')
+        self.assertEqual(d.hit(v,r.x+10,y),'pan')
+        self.assertEqual(d.hit(v,r.x-10,y),'pan')
+        self.assertEqual(d.hit(v,r.x,r.y-20),'pan')
+        self.assertEqual(d.hit(v,r.x-20,r.y),'pan')
+        self.assertEqual(Draft(GeoBounds(0,0,0,0)).hit(v,x,y),'pan')
+
+    def test_move_handle_and_redraw(self):
+        d = Draft(GeoBounds(0,0,1,1))
+        v = View(Rect(15,10,600,410))
+        v.fit(d.bounds)
+        for zoom in (v.zoom,4):
+            v.zoom = zoom
+            r,corners = d.geometry(v)
+            grip = d.move_handle(r,v.rect)
+            x,y = grip.x+12,grip.y+12
+            self.assertEqual(r.contains(x,y),r.width>=42)
+            self.assertEqual(d.hit(v,x,y),'move')
+            self.assertEqual(d.hit(v,x,y,draw=True),'new')
+            for name,p in corners.items():
+                self.assertEqual(d.hit(v,*p),name)
 
 
 class Foundation(unittest.TestCase):

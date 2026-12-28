@@ -736,7 +736,7 @@ def layouts():
             check('expanded search field '+name,mid.x==m.view.rect.x+10+m.news_width
                   and field.corners==(1,0,0,1) and 'Nominatim' in bar.input_hint)
             check('hint clears map controls '+name,not any(b.visible and b.rect.overlaps(bar.hint_rect)
-                  for b in (m.mode,m.fit,m.use,m.zoom_in,m.zoom_out,m.source_button)))
+                  for b in (m.fit,m.use,m.zoom_in,m.zoom_out,m.source_button)))
         for widget in widgets:
             r = widget.rect
             check('search hit '+widget.key+' '+name,m.root.hit(r.x+r.width/2,r.y+16) is widget)
@@ -942,6 +942,8 @@ def layouts():
                       m.router.state(action)=='HOVER' and m.router.state(other)=='NORMAL')
                 screenshot('segment-'+action.key)
         if panel.visible:
+            dispatch(s,'MOUSEMOVE','NOTHING',panel.rect.x+30,panel.rect.y+60)
+            check('no hand on news '+name,m.cursor is None)
             check_news_cards(panel,name)
             check_news_edges(pixels,name)
         elif name=='compact':
@@ -958,7 +960,8 @@ def layouts():
         if args.local and name=='wide':
             check_tile_colors(m,pixels)
         r = m.view.rect
-        dispatch(s,'LEFTMOUSE','PRESS',r.x+42,r.y+95)
+        m.handle(InputEvent('LEFTMOUSE','PRESS',r.x+42,r.y+95,shift=True))
+        check('Shift draws '+name,m.cursor=='CROSSHAIR' and m.draft.action=='new')
         dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y+5)
         check('stable while dragging '+name,m.footer==bar and m.draft.bounds!=original[0]
               and m.draft.bounds==read(window.scene.blosm) and m.draft.geometry(m.view)[0].y>=r.y+4.99)
@@ -1087,35 +1090,42 @@ def check_resize(s,settings):
     check('four corner markers',set(corners)=={'nw','ne','sw','se'})
     for name,(x,y) in corners.items():
         dispatch(s,'MOUSEMOVE','NOTHING',x,y)
-        check('four-way arrow '+name,m.resize_cursor=='SCROLL_XY')
+        check('four-way arrow '+name,m.cursor=='SCROLL_XY')
     x,y = r.x+r.width*.28,r.y+r.height*.33
     for side,i,j,shape,field in (
             ('w',r.x,y,'MOVE_X','west'),('e',r.x+r.width,y,'MOVE_X','east'),
             ('n',x,r.y+r.height,'MOVE_Y','north'),('s',x,r.y,'MOVE_Y','south')):
         dispatch(s,'MOUSEMOVE','NOTHING',i,j)
-        check('edge hover '+side,m.resize_cursor==shape)
+        check('edge hover '+side,m.cursor==shape)
         dispatch(s,'LEFTMOUSE','PRESS',i,j)
         dispatch(s,'MOUSEMOVE','NOTHING',x,y)
         after = read(settings)
-        check('drag one boundary '+side,m.draft.action==side and m.resize_cursor==shape
+        check('drag one boundary '+side,m.draft.action==side and m.cursor==shape
               and after==m.draft.bounds and after!=before
               and all(getattr(before,k)==getattr(after,k) for k in ('west','south','east','north') if k!=field))
         m.escape()
-        check('cancel edge drag '+side,m.resize_cursor is None and read(settings)==before)
+        check('cancel edge drag '+side,m.cursor is None and read(settings)==before)
     dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
     m.pointer_leave()
-    check('cursor restored on leave',m.resize_cursor is None)
-    m.toggle()
-    dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
-    check('no resize in Pan mode',m.resize_cursor is None)
-    m.toggle()
+    check('cursor restored on leave',m.cursor is None)
+    closed = 'HAND_CLOSED' if bpy.app.version>=(5,3,0) else m.grab_cursor
     dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
     dispatch(s,'MIDDLEMOUSE','PRESS',r.x,y)
-    check('middle press suppresses resize',m.resize_cursor is None)
+    check('middle button grabs map over edge',m.cursor==closed)
     dispatch(s,'MIDDLEMOUSE','RELEASE',r.x,y)
-    check('resize after releasing middle button',m.resize_cursor=='MOVE_X')
-    dispatch(s,'MOUSEMOVE','NOTHING',x,y)
-    check('no resize inside',m.resize_cursor is None)
+    check('resize after releasing middle button',m.cursor=='MOVE_X')
+    check('no Pan or Draw switch',all(w.key!='mode' for w in m.root.leaves()))
+    for label,i,delta in (('inside',x,20),('outside',r.x-25,-20)):
+        center = m.view.center
+        dispatch(s,'MOUSEMOVE','NOTHING',i,y)
+        check('open hand '+label,m.cursor=='HAND')
+        dispatch(s,'LEFTMOUSE','PRESS',i,y)
+        dispatch(s,'MOUSEMOVE','NOTHING',i+delta,y)
+        check('grab '+label,m.cursor==closed and m.panning and m.view.center!=center)
+        dispatch(s,'LEFTMOUSE','RELEASE',i+delta,y)
+        check('pan preserves bounds '+label,m.cursor=='HAND' and read(settings)==m.draft.bounds==before)
+    dispatch(s,'MOUSEMOVE','NOTHING',m.fit.rect.x+10,m.fit.rect.y+10)
+    check('no hand on controls',m.cursor is None)
 
 
 def live_bounds(settings, original):
@@ -1132,7 +1142,7 @@ def live_bounds(settings, original):
     x,y = handles['ne']
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
     dispatch(s,'MOUSEMOVE','NOTHING',x-24,y-25)
-    check('four-way arrow during corner drag',m.resize_cursor=='SCROLL_XY')
+    check('four-way arrow during corner drag',m.cursor=='SCROLL_XY')
     check('live resize',read(settings)==m.draft.bounds!=before and settings.minLon==before.west)
     m.escape()
     check('gesture Escape restores only this resize',read(settings)==m.draft.bounds==before)
@@ -1169,13 +1179,13 @@ def live_bounds(settings, original):
     s.surface.use_view()
     r,_ = s.surface.draft.geometry(s.surface.display)
     dispatch(s,'MOUSEMOVE','NOTHING',r.x+r.width*.4,r.y)
-    check('edge cursor before Escape',s.surface.resize_cursor=='MOVE_Y')
+    check('edge cursor before Escape',s.surface.cursor=='MOVE_Y')
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value,x=region.x+region.width//2,y=region.y+region.height//2)
     yield
     yield
     check('Escape closes and restores coordinates and cursor',
-          s.closed and read(settings)==original and s.surface.resize_cursor is None)
+          s.closed and read(settings)==original and s.surface.cursor is None)
 
     s = api.open_area(bpy.context)
     settings.maxLat += .001
@@ -1290,11 +1300,15 @@ def scenario():
     area.spaces.active.show_region_ui = False
     for _ in range(4):
         yield
-    r = m.view.rect
+    r,_ = m.draft.geometry(m.display)
     x,y = r.x+r.width*.5,r.y+r.height*.5
+    dispatch(s,'MOUSEMOVE','NOTHING',x,y)
+    check('selection move handle',m.cursor=='SCROLL_XY')
+    center = m.view.center
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
     dispatch(s,'MOUSEMOVE','NOTHING',x+32,y+30)
-    check('live move updates all fields',read(settings)==m.draft.bounds!=b)
+    check('live move updates all fields',read(settings)==m.draft.bounds!=b and m.view.center==center
+          and m.draft.action=='move' and m.cursor=='SCROLL_XY')
     dispatch(s,'LEFTMOUSE','RELEASE',x+32,y+30)
     check('moved selection stays synchronized',read(settings)==m.draft.bounds!=b)
     bpy.ops.screen.screenshot(filepath=str(folder/'area.png'))

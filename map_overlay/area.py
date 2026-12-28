@@ -80,7 +80,6 @@ def footer(r, credit_width):
 class Draft:
     def __init__(self, original):
         self.original = self.bounds = original
-        self.mode = 'Draw'
         self.action = ''
 
     def error(self):
@@ -94,11 +93,24 @@ class Draft:
         u,v = view.screen(GeoPoint(b.north,b.east))
         return Rect(x,y,u-x,v-y),{'sw':(x,y),'nw':(x,v),'se':(u,y),'ne':(u,v)}
 
-    def hit(self, view, x, y):
+    @staticmethod
+    def move_handle(rect, canvas):
+        x = rect.x+rect.width/2
+        y = rect.y+rect.height/2
+        # Leave space for the edge and corner targets on tiny selections.
+        if min(rect.width,rect.height)<42:
+            y = rect.y+rect.height+23
+            if y+12>canvas.y+canvas.height:
+                y = rect.y-23
+        return Rect(x-12,y-12,24,24)
+
+    def hit(self, view, x, y, *, draw=False):
         """Resolve hover and press against the same finite edges in logical pixels."""
+        if draw:
+            return 'new'
         rect,corners = self.geometry(view)
         if not rect:
-            return 'new'
+            return 'pan'
         left,bottom = corners['sw']
         right,top = corners['ne']
         # Pick the nearer side when small selections have overlapping targets.
@@ -110,12 +122,14 @@ class Draft:
             return side
         if dy<=5 and left<=x<=right:
             return end
-        return 'move' if rect.contains(x,y) else 'new'
+        return 'move' if self.move_handle(rect,view.rect).contains(x,y) else 'pan'
 
-    def begin(self, view, x, y):
+    def begin(self, view, x, y, *, draw=False):
+        self.action = self.hit(view,x,y,draw=draw)
+        if self.action=='pan':
+            return
         self.before = self.bounds
         self.start = view.point(x,y)
-        self.action = self.hit(view,x,y)
 
     def drag(self, p):
         a,b = self.start,self.before
@@ -149,3 +163,8 @@ class Draft:
         for i,j in handles.values():
             if view.rect.contains(i,j):
                 painter.rounded_rect(Rect(i-5,j-5,10,10),(1,1,1,1),2,outline=ink)
+        grip = self.move_handle(rect,view.rect)
+        if view.rect.overlaps(grip):
+            white = (1,1,1,1)
+            painter.rounded_rect(grip,ink,12,outline=white)
+            painter.icon(Rect(grip.x+2,grip.y+2,20,20),'MOVE',white)

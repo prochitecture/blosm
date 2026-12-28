@@ -74,7 +74,7 @@ def widget_shader():
 
 
 _ICONS = {'CLOSE':0, 'EXTERNAL':1, 'LEFT':2, 'RIGHT':3, 'UP':4, 'DOWN':5, 'CHECK':6,
-          'SEARCH':7, 'NEWS':8, 'LAYERS':9}
+          'SEARCH':7, 'NEWS':8, 'LAYERS':9, 'MOVE':10}
 
 
 def icon_shader():
@@ -101,6 +101,11 @@ def icon_shader():
                     segment(q, vec2(-0.74,0.54), vec2(-0.20,0.54)));
             d = min(d, segment(q, vec2(0.12,0.74), vec2(0.74)));
             d = min(d, segment(q, vec2(-0.08), vec2(0.74))) - 0.082;
+        } else if (symbol == 10) {
+            // Reflect one half of an arrow across both axes and the diagonal.
+            vec2 q = vec2(min(abs(p.x),abs(p.y)), max(abs(p.x),abs(p.y)));
+            d = min(segment(q, vec2(0.), vec2(0.,.78)),
+                    segment(q, vec2(0.,.78), vec2(.25,.53))) - .085;
         } else if (symbol == 9) {
             // A diamond above two exposed edges of the sheets below it.
             vec2 q = vec2(abs(p.x), p.y);

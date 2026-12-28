@@ -24,7 +24,8 @@ from .search import Bar
 # None means collapsed. Shared across windows and .blend files for this session.
 _area_news_layout = 'column'
 
-RESIZE_CURSORS = {
+AREA_CURSORS = {
+    'pan':'HAND', 'move':'SCROLL_XY', 'new':'CROSSHAIR',
     'w':'MOVE_X', 'e':'MOVE_X', 's':'MOVE_Y', 'n':'MOVE_Y',
     'sw':'SCROLL_XY', 'se':'SCROLL_XY', 'nw':'SCROLL_XY', 'ne':'SCROLL_XY',
 }
@@ -57,7 +58,7 @@ class Map(Surface):
         self.layer = layer
         self.view = None
         self.motion = None
-        self.pointer = self.resize_cursor = None
+        self.pointer = self.cursor = None
 
     @property
     def display(self):
@@ -79,6 +80,9 @@ class Map(Surface):
         if not self.point and not target(settings):
             raise RuntimeError('Choose an import that uses an extent')
         self.draft = None if self.point else Draft(read(settings))
+        if self.draft:
+            cursors = bpy.types.Window.bl_rna.functions['cursor_modal_set'].parameters['cursor'].enum_items
+            self.grab_cursor = 'HAND_CLOSED' if 'HAND_CLOSED' in cursors else 'HAND'
         self.prefs = preferences()
         self.google = ()
         self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
@@ -99,7 +103,6 @@ class Map(Surface):
         self.retry = button('retry','Retry',self.retry_map)
         self.source_button = (button('source','',self.source_menu,'LAYERS') if self.draft else
                               button('source','Map',self.source_menu,'DOWN'))
-        self.mode = button('mode','Pan',self.toggle)
         self.fit = button('fit','Fit',self.fit_draft)
         self.use = button('use','Use view',self.use_view)
         self.apply = button('apply','OK',self.commit,'CHECK',primary=True)
@@ -181,10 +184,6 @@ class Map(Surface):
         if self.draft and not self.validation():
             with self.session.context():
                 bpy.ops.blosm.apply_map_extent()
-
-    def toggle(self):
-        self.draft.mode = self.mode.label
-        self.mode.label = 'Draw' if self.draft.mode == 'Pan' else 'Pan'
 
     def fit_draft(self):
         if not self.draft.error():
@@ -320,16 +319,15 @@ class Map(Surface):
             self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
             self.scale_box = Rect(x+16+cw,y+10,112,27) if w>cw+320 else None
         self.credit.visible = not self.blocked
-        self.mode.rect = Rect(x+10,top-71,62,29)
-        self.fit.rect = Rect(x+75,top-71,50,29)
-        self.use.rect = Rect(x+128,top-71,86,29)
-        for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
+        self.fit.rect = Rect(x+10,top-71,50,29)
+        self.use.rect = Rect(x+63,top-71,86,29)
+        for b in (self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
         self.source_button.visible &= bool(self.google or len(maps.all())>1 or layers.all())
         self.zoom_in.rect = Rect(right-32,top-74,32,31)
         self.zoom_out.rect = Rect(right-32,self.zoom_in.rect.y-31,32,31)
         if self.point:
-            self.mode.visible = self.fit.visible = self.use.visible = False
+            self.fit.visible = self.use.visible = False
             self.source_button.visible &= w>=360 and self.provider is None
             self.source_button.rect = Rect(x+218,top-71,75,29)
         elif self.source_button.visible:
@@ -487,37 +485,37 @@ class Map(Surface):
             self.session.invalidate()
 
     def set_cursor(self, cursor):
-        if self.resize_cursor==cursor:
+        if self.cursor==cursor:
             return
         window = self.session.window
-        if self.resize_cursor:
+        if self.cursor:
             try:
                 window.cursor_modal_restore()
             except ReferenceError:
                 pass  # The owning window may already be gone during teardown.
-            self.resize_cursor = None
+            self.cursor = None
         if cursor:
             window.cursor_modal_set(cursor)
-            self.resize_cursor = cursor
+            self.cursor = cursor
 
     def over_control(self, x, y):
         return (any(w.contains(x,y) for w in self.root.leaves())
+                or self.message and (self.footer or self.view.rect.height>235) and self.notice.contains(x,y)
                 or self.search.hint and self.search.info.contains(x,y))
 
     def update_cursor(self):
         if not self.pointer:
             return
-        x,y = self.pointer
-        action = None
+        x,y,shift = self.pointer
+        cursor = None
         if self.drag:
-            # Keep the original axis even if the pointer crosses another edge.
-            if not self.panning:
-                action = self.draft.action
-        elif (self.draft.mode=='Draw' and not self.blocked and self.view.rect.contains(x,y)
+            # Keep the press action even when crossing a handle or control.
+            cursor = self.grab_cursor if self.panning else AREA_CURSORS[self.draft.action]
+        elif (not self.blocked and self.view.rect.contains(x,y)
               and not self.router.capture and not self.menu.visible and not self.news.popup
               and not self.search.popup.visible and not self.search.hint and not self.over_control(x,y)):
-            action = self.draft.hit(self.display,x,y)
-        self.set_cursor(RESIZE_CURSORS.get(action))
+            cursor = AREA_CURSORS[self.draft.hit(self.display,x,y,draw=shift)]
+        self.set_cursor(cursor)
 
     def escape(self):
         if self.capturing:
@@ -538,8 +536,8 @@ class Map(Surface):
 
     def handle(self, event):
         result = self.route(event)
-        if self.draft and 'MOUSE' in event.type and not self.session.closed:
-            self.pointer = (event.x,event.y)
+        if self.draft and not self.session.closed and ('MOUSE' in event.type or event.type in ('LEFT_SHIFT','RIGHT_SHIFT')):
+            self.pointer = (event.x,event.y,event.shift)
             self.update_cursor()
         return result
 
@@ -596,9 +594,10 @@ class Map(Surface):
         elif key in ('LEFTMOUSE','MIDDLEMOUSE') and event.value=='PRESS':
             threshold = bpy.context.preferences.inputs.drag_threshold_mouse/self.session.frame.scale
             self.drag = ClickDrag(event,threshold)
-            self.panning = key=='MIDDLEMOUSE' or self.point is not None or self.draft.mode=='Pan'
+            self.panning = key=='MIDDLEMOUSE' or self.point is not None
             if not self.panning:
-                self.draft.begin(self.display,x,y)
+                self.draft.begin(self.display,x,y,draw=event.shift)
+                self.panning = self.draft.action=='pan'
         elif 'MOUSE' not in key and not key.startswith(('TRACKPAD','NDOF')):
             return PASS_THROUGH
         return HANDLED
@@ -649,7 +648,7 @@ class Map(Surface):
                                   self.message,center=False,small=True)
             if self.footer:
                 painter.rect(self.footer.bar,(*painter.theme.panel.background[:3],1))
-                text = 'Draw an area on the map' if self.draft.error() else dimensions(self.draft.bounds)
+                text = 'Shift-drag to draw an area' if self.draft.error() else dimensions(self.draft.bounds)
                 painter.label(self.footer.details,text)
             if self.scale_box:
                 self.draw_scale(painter)
