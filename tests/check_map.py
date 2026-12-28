@@ -1087,7 +1087,7 @@ def check_resize(s,settings):
     check('four corner markers',set(corners)=={'nw','ne','sw','se'})
     for name,(x,y) in corners.items():
         dispatch(s,'MOUSEMOVE','NOTHING',x,y)
-        check('crosshair '+name,m.resize_cursor=='CROSSHAIR')
+        check('four-way arrow '+name,m.resize_cursor=='SCROLL_XY')
     x,y = r.x+r.width*.28,r.y+r.height*.33
     for side,i,j,shape,field in (
             ('w',r.x,y,'MOVE_X','west'),('e',r.x+r.width,y,'MOVE_X','east'),
@@ -1132,6 +1132,7 @@ def live_bounds(settings, original):
     x,y = handles['ne']
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
     dispatch(s,'MOUSEMOVE','NOTHING',x-24,y-25)
+    check('four-way arrow during corner drag',m.resize_cursor=='SCROLL_XY')
     check('live resize',read(settings)==m.draft.bounds!=before and settings.minLon==before.west)
     m.escape()
     check('gesture Escape restores only this resize',read(settings)==m.draft.bounds==before)

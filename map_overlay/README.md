@@ -22,7 +22,7 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   **Draw** to resume editing. Drag outside the rectangle to redraw, inside to
   move, or anywhere along an edge to resize. Left and right edges show a
   horizontal resize arrow. Top and bottom edges show a vertical one.
-  Drag a corner handle with the crosshair to resize both dimensions.
+  At a corner, the four-way arrow indicates that dragging resizes both dimensions.
 - The footer shows the selected width, height and area alongside the map
   scale and attribution. They share one row in wide views and two in
   narrower views. The Blosm sidebar shows the coordinates.

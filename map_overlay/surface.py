@@ -26,7 +26,7 @@ _area_news_layout = 'column'
 
 RESIZE_CURSORS = {
     'w':'MOVE_X', 'e':'MOVE_X', 's':'MOVE_Y', 'n':'MOVE_Y',
-    'sw':'CROSSHAIR', 'se':'CROSSHAIR', 'nw':'CROSSHAIR', 'ne':'CROSSHAIR',
+    'sw':'SCROLL_XY', 'se':'SCROLL_XY', 'nw':'SCROLL_XY', 'ne':'SCROLL_XY',
 }
 
 
