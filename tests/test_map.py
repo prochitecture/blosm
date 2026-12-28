@@ -70,7 +70,7 @@ class Area(unittest.TestCase):
         v = View(Rect(15,10,600,410))
         v.fit(b)
         r,handles = d.geometry(v)
-        self.assertEqual(len(handles),8)
+        self.assertEqual(set(handles),{'nw','ne','sw','se'})
         d.begin(v,*handles['ne'])
         d.drag(GeoPoint(2,2))
         self.assertEqual(d.bounds,GeoBounds(0,0,2,2))
@@ -83,6 +83,33 @@ class Area(unittest.TestCase):
         self.assertAlmostEqual(d.bounds.north,0)
         self.assertAlmostEqual(d.bounds.west,-1)
         self.assertEqual(d.original,b)
+
+    def test_entire_edges_resize_one_axis(self):
+        b = GeoBounds(0,0,1,1)
+        v = View(Rect(15,10,600,410))
+        v.fit(b)
+        d = Draft(b)
+        r,corners = d.geometry(v)
+        for name,(x,y) in corners.items():
+            self.assertEqual(d.hit(v,x+4,y-4),name)
+        for t in (.15,.5,.75):
+            x,y = r.x+t*r.width,r.y+t*r.height
+            for edge,i,j,expected in (
+                    ('w',r.x-4,y,GeoBounds(.2,0,1,1)),
+                    ('e',r.x+r.width-3,y,GeoBounds(0,0,.2,1)),
+                    ('s',x,r.y+4,GeoBounds(0,.3,1,1)),
+                    ('n',x,r.y+r.height+2,GeoBounds(0,0,1,.3))):
+                d = Draft(b)
+                self.assertEqual(d.hit(v,i,j),edge)
+                d.begin(v,i,j)
+                d.drag(GeoPoint(.3,.2))
+                self.assertEqual(d.bounds,expected)
+        d = Draft(b)
+        self.assertEqual(d.hit(v,r.x+10,y),'move')
+        self.assertEqual(d.hit(v,r.x-10,y),'new')
+        self.assertEqual(d.hit(v,r.x,r.y-20),'new')
+        self.assertEqual(d.hit(v,r.x-20,r.y),'new')
+        self.assertEqual(Draft(GeoBounds(0,0,0,0)).hit(v,x,y),'new')
 
 
 class Foundation(unittest.TestCase):

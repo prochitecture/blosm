@@ -1080,6 +1080,44 @@ def click(session, b):
             x=region.x+round(s*(r.x+r.width/2)),y=region.y+round(s*(r.y+r.height/2)))
 
 
+def check_resize(s,settings):
+    m = s.surface
+    r,corners = m.draft.geometry(m.display)
+    before = read(settings)
+    check('four corner markers',set(corners)=={'nw','ne','sw','se'})
+    for name,(x,y) in corners.items():
+        dispatch(s,'MOUSEMOVE','NOTHING',x,y)
+        check('crosshair '+name,m.resize_cursor=='CROSSHAIR')
+    x,y = r.x+r.width*.28,r.y+r.height*.33
+    for side,i,j,shape,field in (
+            ('w',r.x,y,'MOVE_X','west'),('e',r.x+r.width,y,'MOVE_X','east'),
+            ('n',x,r.y+r.height,'MOVE_Y','north'),('s',x,r.y,'MOVE_Y','south')):
+        dispatch(s,'MOUSEMOVE','NOTHING',i,j)
+        check('edge hover '+side,m.resize_cursor==shape)
+        dispatch(s,'LEFTMOUSE','PRESS',i,j)
+        dispatch(s,'MOUSEMOVE','NOTHING',x,y)
+        after = read(settings)
+        check('drag one boundary '+side,m.draft.action==side and m.resize_cursor==shape
+              and after==m.draft.bounds and after!=before
+              and all(getattr(before,k)==getattr(after,k) for k in ('west','south','east','north') if k!=field))
+        m.escape()
+        check('cancel edge drag '+side,m.resize_cursor is None and read(settings)==before)
+    dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
+    m.pointer_leave()
+    check('cursor restored on leave',m.resize_cursor is None)
+    m.toggle()
+    dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
+    check('no resize in Pan mode',m.resize_cursor is None)
+    m.toggle()
+    dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
+    dispatch(s,'MIDDLEMOUSE','PRESS',r.x,y)
+    check('middle press suppresses resize',m.resize_cursor is None)
+    dispatch(s,'MIDDLEMOUSE','RELEASE',r.x,y)
+    check('resize after releasing middle button',m.resize_cursor=='MOVE_X')
+    dispatch(s,'MOUSEMOVE','NOTHING',x,y)
+    check('no resize inside',m.resize_cursor is None)
+
+
 def live_bounds(settings, original):
     s = api.open_area(bpy.context)
     m = s.surface
@@ -1089,6 +1127,7 @@ def live_bounds(settings, original):
     yield from settle(s)
     _,handles = m.draft.geometry(m.display)
     check('distant panel edits brought into view',all(m.view.rect.contains(*p) for p in handles.values()))
+    check_resize(s,settings)
     before = read(settings)
     x,y = handles['ne']
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
@@ -1127,11 +1166,15 @@ def live_bounds(settings, original):
 
     s = api.open_area(bpy.context)
     s.surface.use_view()
+    r,_ = s.surface.draft.geometry(s.surface.display)
+    dispatch(s,'MOUSEMOVE','NOTHING',r.x+r.width*.4,r.y)
+    check('edge cursor before Escape',s.surface.resize_cursor=='MOVE_Y')
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value,x=region.x+region.width//2,y=region.y+region.height//2)
     yield
     yield
-    check('Escape closes and restores coordinates',s.closed and read(settings)==original)
+    check('Escape closes and restores coordinates and cursor',
+          s.closed and read(settings)==original and s.surface.resize_cursor is None)
 
     s = api.open_area(bpy.context)
     settings.maxLat += .001

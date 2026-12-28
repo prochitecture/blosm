@@ -92,22 +92,30 @@ class Draft:
             return None,{}
         x,y = view.screen(GeoPoint(b.south,b.west))
         u,v = view.screen(GeoPoint(b.north,b.east))
-        handles = {end+side:(i,j) for side,i in (('w',x),('',(x+u)/2),('e',u))
-                   for end,j in (('s',y),('',(y+v)/2),('n',v)) if side or end}
-        return Rect(x,y,u-x,v-y),handles
+        return Rect(x,y,u-x,v-y),{'sw':(x,y),'nw':(x,v),'se':(u,y),'ne':(u,v)}
+
+    def hit(self, view, x, y):
+        """Resolve hover and press against the same finite edges in logical pixels."""
+        rect,corners = self.geometry(view)
+        if not rect:
+            return 'new'
+        left,bottom = corners['sw']
+        right,top = corners['ne']
+        # Pick the nearer side when small selections have overlapping targets.
+        dx,side = min((abs(x-left),'w'),(abs(x-right),'e'))
+        dy,end = min((abs(y-bottom),'s'),(abs(y-top),'n'))
+        if dx<=8 and dy<=8:
+            return end+side
+        if dx<=5 and bottom<=y<=top:
+            return side
+        if dy<=5 and left<=x<=right:
+            return end
+        return 'move' if rect.contains(x,y) else 'new'
 
     def begin(self, view, x, y):
         self.before = self.bounds
         self.start = view.point(x,y)
-        rect,handles = self.geometry(view)
-        self.action = 'new'
-        if rect:
-            for name,(i,j) in handles.items():
-                if abs(i-x)<=8 and abs(j-y)<=8:
-                    self.action = name
-                    return
-            if rect.contains(x,y):
-                self.action = 'move'
+        self.action = self.hit(view,x,y)
 
     def drag(self, p):
         a,b = self.start,self.before

@@ -24,6 +24,11 @@ from .search import Bar
 # None means collapsed. Shared across windows and .blend files for this session.
 _area_news_layout = 'column'
 
+RESIZE_CURSORS = {
+    'w':'MOVE_X', 'e':'MOVE_X', 's':'MOVE_Y', 'n':'MOVE_Y',
+    'sw':'CROSSHAIR', 'se':'CROSSHAIR', 'nw':'CROSSHAIR', 'ne':'CROSSHAIR',
+}
+
 
 def upload(data, side):
     info = image_info(data)
@@ -52,6 +57,7 @@ class Map(Surface):
         self.layer = layer
         self.view = None
         self.motion = None
+        self.pointer = self.resize_cursor = None
 
     @property
     def display(self):
@@ -154,6 +160,7 @@ class Map(Surface):
                     or box.y+box.height > r.y+r.height-self.fit_top() or max(box.width,box.height) < 20):
                 self.fit_draft()
         self.refresh()
+        self.update_cursor()
         self.session.invalidate()
 
     def validation(self):
@@ -335,6 +342,7 @@ class Map(Surface):
         if self.router.focus not in self.root.leaves():
             self.router.focus = None
         self.plan()
+        self.update_cursor()
 
     def identity(self):
         key_changed = not self.point and api_key(self.prefs)!=(self.google[0].key if self.google else '')
@@ -414,6 +422,7 @@ class Map(Surface):
                 self.motion = None
             if not self.motion or elapsed < self.zoom_delay <= self.motion.elapsed:
                 self.session.next_poll = 0.
+            self.update_cursor()
         self.tiles.advance(seconds)
         self.tiles.compose(self.display,self.motion)
         self.session.invalidate()
@@ -468,11 +477,47 @@ class Map(Surface):
         if self.drag:
             self.end_drag()
         self.router.reset_capture()
+        self.pointer_leave()
 
     def pointer_leave(self):
+        self.pointer = None
+        self.set_cursor(None)
         if self.router.hover:
             self.router.hover = None
             self.session.invalidate()
+
+    def set_cursor(self, cursor):
+        if self.resize_cursor==cursor:
+            return
+        window = self.session.window
+        if self.resize_cursor:
+            try:
+                window.cursor_modal_restore()
+            except ReferenceError:
+                pass  # The owning window may already be gone during teardown.
+            self.resize_cursor = None
+        if cursor:
+            window.cursor_modal_set(cursor)
+            self.resize_cursor = cursor
+
+    def over_control(self, x, y):
+        return (any(w.contains(x,y) for w in self.root.leaves())
+                or self.search.hint and self.search.info.contains(x,y))
+
+    def update_cursor(self):
+        if not self.pointer:
+            return
+        x,y = self.pointer
+        action = None
+        if self.drag:
+            # Keep the original axis even if the pointer crosses another edge.
+            if not self.panning:
+                action = self.draft.action
+        elif (self.draft.mode=='Draw' and not self.blocked and self.view.rect.contains(x,y)
+              and not self.router.capture and not self.menu.visible and not self.news.popup
+              and not self.search.popup.visible and not self.search.hint and not self.over_control(x,y)):
+            action = self.draft.hit(self.display,x,y)
+        self.set_cursor(RESIZE_CURSORS.get(action))
 
     def escape(self):
         if self.capturing:
@@ -492,6 +537,13 @@ class Map(Surface):
         return HANDLED
 
     def handle(self, event):
+        result = self.route(event)
+        if self.draft and 'MOUSE' in event.type and not self.session.closed:
+            self.pointer = (event.x,event.y)
+            self.update_cursor()
+        return result
+
+    def route(self, event):
         key = event.type
         if key.startswith('TIMER'):
             return PASS_THROUGH
@@ -535,9 +587,7 @@ class Map(Surface):
             return HANDLED
         if self.router.handle(event)==HANDLED:
             return HANDLED
-        if self.router.capture or ((any(w.contains(x,y) for w in self.root.leaves())
-                                   or self.search.hint and self.search.info.contains(x,y))
-                                   and ('MOUSE' in key or key.startswith('TRACKPAD'))):
+        if self.router.capture or (('MOUSE' in key or key.startswith('TRACKPAD')) and self.over_control(x,y)):
             return HANDLED
         if self.blocked or not self.view.rect.contains(x,y):
             return HANDLED if 'MOUSE' in key else PASS_THROUGH
@@ -636,6 +686,7 @@ class Map(Surface):
 
     def detach(self, reason):
         global _area_news_layout
+        self.set_cursor(None)
         if self.draft and reason!='START_FAILED':
             _area_news_layout = self.news.style if self.news.visible else None
         if self.draft and reason != 'APPLIED':
