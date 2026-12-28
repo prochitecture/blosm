@@ -10,7 +10,9 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
 
 ## Selecting an area
 
-- The search bar combines the service selector, text field and magnifier.
+- The search bar shows a selector when more than one service is available.
+  With one service, hover over the field to see its name. With no available
+  service, the field accepts coordinates only.
   Enter a place name and submit with Enter or the magnifier. Use the arrow keys
   and Enter or click a result. Entering decimal **latitude, longitude** centers
   the map locally. The rectangle stays where you left it.

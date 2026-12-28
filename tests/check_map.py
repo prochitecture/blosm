@@ -388,6 +388,9 @@ def google_maps(s):
         check('display '+style,m.source.name=='Google '+style and m.source.credit=='Map data © Test provider'
               and m.copyright and not m.search.service.provider and m.tiles.frame
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
+        check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
+              and m.search.input.placeholder=='Latitude, longitude' and m.search.input.corners==(1,0,0,1)
+              and list(m.search.leaves())==[m.search.input,m.search.go])
         if i==1:
             b = m.source_button.rect
             dispatch(s,'MOUSEMOVE','NOTHING',b.x+16,b.y+16)
@@ -682,7 +685,7 @@ def news_controls(feed):
         s.next_poll = 0
         yield from settle(s)
         check('new story restores plain button only',p.button.visible and not p.button.release_available and not p.visible
-              and p.button.rect.x<s.surface.search.provider.rect.x
+              and p.button.rect.x<s.surface.search.input.rect.x
               and (s.surface.view.rect,s.surface.view.center,s.surface.view.zoom)==before)
         screenshot('new-story-button')
         press(p.button.rect)
@@ -717,15 +720,24 @@ def layouts():
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
 
-    def check_search(name):
+    def check_search(name, multiple=False):
         bar = m.search
         provider,field,go = bar.provider,bar.input,bar.go
         left,mid,right = provider.rect,field.rect,go.rect
-        check('joined search bar '+name,bar.visible and list(bar.leaves())==[provider,field,go]
-              and left.y==mid.y==right.y and left.height==mid.height==right.height
-              and abs(left.x+left.width-mid.x)<.01 and abs(mid.x+mid.width-right.x)<.01
-              and provider.corners==(1,0,0,1) and not any(field.corners) and go.corners==(0,1,1,0))
-        for widget in (provider,field,go):
+        widgets = [provider,field,go] if multiple else [field,go]
+        check('joined search bar '+name,bar.visible and list(bar.leaves())==widgets
+              and mid.y==right.y and mid.height==right.height and abs(mid.x+mid.width-right.x)<.01
+              and go.corners==(0,1,1,0) and provider.visible==multiple)
+        if multiple:
+            check('selector attached '+name,left.y==mid.y and left.height==mid.height
+                  and abs(left.x+left.width-mid.x)<.01 and provider.corners==(1,0,0,1)
+                  and not any(field.corners) and not bar.input_hint)
+        else:
+            check('expanded search field '+name,mid.x==m.view.rect.x+10+m.news_width
+                  and field.corners==(1,0,0,1) and 'Nominatim' in bar.input_hint)
+            check('hint clears map controls '+name,not any(b.visible and b.rect.overlaps(bar.hint_rect)
+                  for b in (m.mode,m.fit,m.use,m.zoom_in,m.zoom_out,m.source_button)))
+        for widget in widgets:
             r = widget.rect
             check('search hit '+widget.key+' '+name,m.root.hit(r.x+r.width/2,r.y+16) is widget)
 
@@ -786,8 +798,19 @@ def layouts():
         alternate.id,alternate.name = 'test_search','Test search'
         register_provider(alternate)
         try:
+            alternate.unavailable = lambda prefs,source:'Missing credentials'
             m.layout(s.frame)
-            check_search('multiple providers')
+            check_search('one usable provider')
+            expanded = m.search.input.rect
+            dispatch(s,'MOUSEMOVE','NOTHING',expanded.x+10,expanded.y+16)
+            check('single provider hover',m.router.hover is m.search.input
+                  and m.router.focus is not m.search.input)
+            screenshot('search-hint')
+            del alternate.unavailable
+            m.layout(s.frame)
+            check_search('multiple providers',multiple=True)
+            check('field gives space to selector',abs(expanded.width-m.search.input.rect.width
+                  -m.search.provider.rect.width)<.01)
             press(m.search.input.rect)
             for char in 'Berlin':
                 m.handle(InputEvent(char.upper(),'PRESS',text=char))
@@ -802,6 +825,8 @@ def layouts():
         finally:
             unregister_provider(alternate.id)
             m.layout(s.frame)
+        check('removing alternate restores field',m.search.input.rect==expanded
+              and not m.search.provider.visible and m.search.input.value=='Berlin')
         press(m.search.go.rect)
         yield from settle(s)
         check('local geocoder',len(m.search.rows)==1)
@@ -853,6 +878,13 @@ def layouts():
             bpy.ops.screen.screenshot(filepath=str(folder/'news-centered.png'))
         panel = m.news
         check_search(name)
+        if name=='hidpi':
+            field = m.search.input.rect
+            check('short hint fits beside controls',m.search.hint_rect.x>=m.use.rect.x+m.use.rect.width
+                  and m.search.hint_rect.y>=m.use.rect.y)
+            dispatch(s,'MOUSEMOVE','NOTHING',field.x+10,field.y+16)
+            screenshot('search-hint-hidpi')
+            m.pointer_leave()
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
         available = s.frame.available
         left = available.x
@@ -866,7 +898,7 @@ def layouts():
                   and panel.rect.x<=panel.close.x<panel.rect.x+16 and not panel.close.overlaps(m.apply.rect))
         else:
             check('compact news on left '+name,not panel.visible and panel.button.visible
-                  and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.provider.rect))
+                  and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.input.rect))
         bar = m.footer
         check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
         ok,cancel = m.apply.rect,m.cancel.rect
@@ -916,13 +948,13 @@ def layouts():
             press(panel.button.rect)
             yield
             check('compact search beside news',panel.popup and m.search.visible
-                  and not panel.button.visible and not panel.rect.overlaps(m.search.provider.rect)
+                  and not panel.button.visible and not panel.rect.overlaps(m.search.input.rect)
                   and not m.search.go.rect.overlaps(m.apply.rect))
             check_news_cards(panel,name)
             check_news_edges(screenshot('compact-search'),name)
             press(panel.close)
             check('collapse restores search row',m.search.visible and panel.button.visible
-                  and not panel.button.rect.overlaps(m.search.provider.rect))
+                  and not panel.button.rect.overlaps(m.search.input.rect))
         if args.local and name=='wide':
             check_tile_colors(m,pixels)
         r = m.view.rect
@@ -946,7 +978,7 @@ def layouts():
             press(panel.close)
             check('collapse news only '+name,not s.closed and not panel.visible and panel.button.visible
                   and left<=panel.button.rect.x<left+16 and m.view.rect.width==available.width
-                  and not panel.button.rect.overlaps(m.search.provider.rect)
+                  and not panel.button.rect.overlaps(m.search.input.rect)
                   and (m.draft.bounds,m.view.center,m.view.zoom)==original)
             press(panel.button.rect)
             check('reopen on left '+name,panel.visible and panel.rect==r and not panel.button.visible

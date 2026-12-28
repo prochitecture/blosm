@@ -101,6 +101,7 @@ class Search:
         self.publish, self.center = publish,center
         self.text, self.generation, self.pending = '',0,None
         self.provider = self.identity = None
+        self.multiple_providers = False
 
     def configure(self, source, requested=None):
         state = (source, getattr(self.prefs,'mapSearch',ENDPOINT),
@@ -110,6 +111,7 @@ class Search:
         self.identity = state
         preferred = requested or getattr(self.prefs,'mapGeocoder','nominatim')
         usable = [p for p,reason in state[2] if not reason]
+        self.multiple_providers = len(usable)>1
         self.provider = next((p for p in usable if p.id==preferred),usable[0] if usable else None)
         if requested and self.provider and self.prefs:
             self.prefs.mapGeocoder = self.provider.id

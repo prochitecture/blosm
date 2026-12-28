@@ -75,12 +75,14 @@ class Tests(unittest.TestCase):
         self.addCleanup(unregister_provider,p.id)
         self.s.configure(self.source,p.id)
         self.assertIsNot(self.s.provider,p)
+        self.assertFalse(self.s.multiple_providers)
         self.s.edit('Rome')
         self.s.submit()
         self.queue.step()
         t = self.queue.transport
         self.prefs.key = True
         self.s.configure(self.source,p.id)
+        self.assertTrue(self.s.multiple_providers)
         self.assertTrue(t.closed)
         self.assertEqual(self.s.text,'Rome')
         self.assertFalse(self.queue)

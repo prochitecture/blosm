@@ -18,9 +18,9 @@ class Bar(Container):
         super().__init__('search')
         self.host = host
         self.service = Search(host.session,host.queue,host.prefs,self.publish,self.center)
-        self.provider = Button('provider','',self.providers,corners=(1,0,0,1))
+        self.provider = Button('provider','',self.providers,icon='DOWN',corners=(1,0,0,1))
         self.input = TextField('place','Place or lat, lon',self.service.edit,
-                               self.submit,self.navigate,clipboard,corners=(0,0,0,0))
+                               self.submit,self.navigate,clipboard)
         self.go = Button('submit','',self.submit,icon='SEARCH',corners=(0,1,1,0))
         self.popup = Choices('places',self.pick)
         self.credit = Button('credit','',self.open_credit)
@@ -90,14 +90,12 @@ class Bar(Container):
         if not self.visible:
             return
         p = self.service.provider
-        self.provider.label = p.name if p else 'Coordinates'
+        self.provider.visible = self.service.multiple_providers
+        self.provider.label = p.name if p else ''
         self.input.placeholder = 'Place or lat, lon' if p else 'Latitude, longitude'
-        dropdown = len(self.service.identity[2])>1
-        self.provider.icon = 'DOWN' if dropdown else None
-        self.provider.enabled = True
-        self.provider.action = self.providers if dropdown else self.focus
+        self.input.corners = (0,0,0,0) if self.provider.visible else (1,0,0,1)
         self.input.measure = h.measure
-        left = min(h.measure(self.provider.label)+(38 if dropdown else 20),w*.42)
+        left = min(h.measure(self.provider.label)+38,w*.42) if self.provider.visible else 0
         self.provider.rect = Rect(x,y,left,32)
         self.go.rect = Rect(x+w-32,y,32,32)
         self.input.rect = Rect(x+left,y,w-left-self.go.rect.width,32)
@@ -107,6 +105,31 @@ class Bar(Container):
         self.credit.rect = Rect(x,self.popup.rect.y-26,w,25)
         self.credit.label = p.attribution[0] if p else ''
         self.info = Rect(x,y-33,w,31)
+        self.input_hint = ''
+        if p and not self.provider.visible:
+            self.layout_hint(p.name)
+
+    def layout_hint(self, name):
+        h = self.host
+        x,y = self.input.rect.x,self.input.rect.y-38
+        w = self.info.width
+        if h.point and h.source_button.visible:
+            w = min(w,h.source_button.rect.x-x-6)
+        elif h.use.visible:
+            b = h.use.rect
+            beside = max(x,b.x+b.width+6)
+            space = h.zoom_in.rect.x-6-beside
+            if h.measure(name)+18<=space:
+                x,w = beside,min(w,space)
+            else:
+                y = b.y-34
+        short = f'Search with {name}'
+        for hint in (short+' or enter latitude, longitude',short,name):
+            width = h.measure(hint)+18
+            if width<=w:
+                break
+        self.input_hint = hint
+        self.hint_rect = Rect(x,y,min(w,width),28)
 
     def escape(self):
         if self.popup.visible or self.hint or self.service.pending:
@@ -135,6 +158,9 @@ class Bar(Container):
         if self.hint:
             painter.panel(self.info)
             painter.label(self.info,self.hint,center=False)
+        elif (self.input_hint and router.hover is self.input and router.focus is not self.input
+              and not router.capture and not self.popup.visible):
+            painter.tooltip(self.hint_rect,self.input_hint)
         i = getattr(self,'hover',-1)
         if self.showing and self.popup.visible and i in self.popup.disabled:
             r = self.popup.rect
