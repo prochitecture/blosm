@@ -17,8 +17,9 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   Drag with the middle button, or press **Pan** for left-button panning. Choose
   **Draw** to resume editing. Drag outside the rectangle to redraw, inside to
   move, or on an edge or corner handle to resize.
-- The footer shows the selected width, height and area. The Blosm sidebar
-  shows the coordinates.
+- The footer shows the selected width, height and area alongside the map
+  scale and attribution. They share one row in wide views and two in
+  narrower views. The Blosm sidebar shows the coordinates.
   Gestures starting on the readout leave the map and selection unchanged.
   In very small views the readout is hidden to preserve drawing space.
 - **Fit** brings the draft back into view. **Use view** draws an inset rectangle
@@ -29,9 +30,10 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   updates the rectangle. The map refits if the new area falls outside the view.
 - **OK** keeps the current coordinates and closes the map. **Cancel** restores
   all four coordinates from when you opened the map, including any you edited
-  in the sidebar. Both buttons appear in the map footer.
-  The map's × also cancels. Esc first dismisses a gesture, popup or focused
-  editor. With none active, Esc over the map cancels the selection.
+  in the sidebar. Both buttons appear at the top right above the zoom
+  controls. In narrow views, **✓** keeps the selection and **×** cancels.
+  Hover over either icon for its description. Esc first dismisses a gesture,
+  popup or focused editor. With none active, Esc over the map cancels the selection.
 - **Import** accepts the current coordinates, closes the map and starts the
   selected import. Invalid bounds keep the map open so you can correct them.
   Closing the news panel leaves the map open.

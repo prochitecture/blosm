@@ -801,14 +801,21 @@ def layouts():
                   and abs(m.view.rect.x+m.view.rect.width-right)<.01
                   and panel.rect.y==available.y and panel.rect.height==available.height
                   and m.footer.bar.x==m.view.rect.x
-                  and panel.rect.x<=panel.close.x<panel.rect.x+16 and not panel.close.overlaps(m.exit.rect))
+                  and panel.rect.x<=panel.close.x<panel.rect.x+16 and not panel.close.overlaps(m.apply.rect))
         else:
             check('compact news on left '+name,not panel.visible and panel.button.visible
                   and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.provider.rect))
         bar = m.footer
         check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
-        check('OK and Cancel outside canvas '+name,bar.apply==m.apply.rect and bar.cancel==m.cancel.rect
-              and not any(b.overlaps(m.view.rect) or b.overlaps(bar.credit) for b in (bar.apply,bar.cancel)))
+        ok,cancel = m.apply.rect,m.cancel.rect
+        check('actions beside search '+name,m.apply.visible and m.cancel.visible and m.search.visible
+              and m.apply.primary and not m.cancel.primary and m.apply.icon=='CHECK'
+              and ok.y==cancel.y==m.search.go.rect.y and ok.x+ok.width<cancel.x
+              and m.search.go.rect.x+m.search.go.rect.width<ok.x
+              and abs(cancel.x+cancel.width-right+10)<.01
+              and not cancel.overlaps(m.zoom_in.rect) and not ok.overlaps(bar.bar))
+        check('labeled actions '+name,m.apply.label=='OK' and m.cancel.label=='Cancel' and not m.cancel.icon)
+        check('slim footer '+name,bar.bar.height<=60 and not bar.scale.overlaps(bar.credit))
         d = bar.details
         original = m.draft.bounds,m.view.center,m.view.zoom
         dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)
@@ -828,7 +835,7 @@ def layouts():
             yield
             check('compact search beside news',panel.popup and m.search.visible
                   and not panel.button.visible and not panel.rect.overlaps(m.search.provider.rect)
-                  and not m.search.go.rect.overlaps(m.exit.rect))
+                  and not m.search.go.rect.overlaps(m.apply.rect))
             check_news_cards(panel,name)
             check_news_edges(screenshot('compact-search'),name)
             press(panel.close)
@@ -867,9 +874,16 @@ def layouts():
     yield
     check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
           and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
-          and not panel.rect.overlaps(m.exit.rect) and not panel.rect.overlaps(m.view.rect))
+          and not panel.rect.overlaps(m.apply.rect) and not panel.rect.overlaps(m.view.rect))
+    check('narrow icon actions',not m.apply.label and not m.cancel.label and m.cancel.icon=='CLOSE'
+          and not m.apply.rect.overlaps(m.cancel.rect)
+          and not (m.search.visible and m.search.go.rect.overlaps(m.apply.rect)))
     check_news_cards(panel,'hidpi')
     check_news_edges(screenshot('compact-news'),'hidpi')
+    for action in (m.apply,m.cancel):
+        dispatch(s,'MOUSEMOVE','NOTHING',action.rect.x+15,action.rect.y+15)
+        check('icon hover '+action.key,m.router.hover is action)
+        screenshot('hint-'+action.key)
     links = []
     original = panel.activate
     panel.activate = links.append
@@ -974,12 +988,20 @@ def live_bounds(settings, original):
     yield
     check('Cancel resets map and panel edits',s.closed and read(settings)==original)
 
+    scale = bpy.context.preferences.view.ui_scale
+    bpy.context.preferences.view.ui_scale = 1.85
+    for _ in range(5):
+        yield
     s = api.open_area(bpy.context)
     settings.maxLon += .001
-    click(s,s.surface.exit)
+    check('compact cancel icon',s.surface.cancel.icon=='CLOSE' and not s.surface.cancel.label)
+    click(s,s.surface.cancel)
     yield
     yield
     check('X restores original coordinates',s.closed and read(settings)==original)
+    bpy.context.preferences.view.ui_scale = scale
+    for _ in range(5):
+        yield
 
     s = api.open_area(bpy.context)
     s.surface.use_view()
@@ -1112,7 +1134,8 @@ def scenario():
 
     s = api.open_point(bpy.context,receive)
     m = s.surface
-    check('point mode controls',m.draft is None and not m.apply.visible and not m.cancel.visible)
+    check('point mode controls',m.draft is None and not m.apply.visible and m.cancel.visible
+          and m.cancel.icon=='CLOSE' and not m.cancel.label)
     r = m.view.rect
     x,y = r.x+r.width*.5,r.y+r.height*.5
     dispatch(s,'LEFTMOUSE','PRESS',x,y)

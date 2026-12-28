@@ -24,7 +24,7 @@ class CardLayout:
 def placement(r, font):
     column = min(max(280,20*font),max(228,round(.30*r.width)))
     # Leave room for the map controls and a 224-high canvas even with the
-    # two-row footer (72) and Google attribution (44).
+    # two-row footer (60) and Google attribution (44).
     if r.width>=440+column and r.height>=340:
         return 'column',column
     return 'compact',column
@@ -102,7 +102,7 @@ class News(Scroll):
         if not self.visible:
             self.button.visible = True
             self.host.news_width = 37
-            self.button.rect = Rect(canvas.x+10,canvas.y+canvas.height-43,32,32)
+            self.button.rect = Rect(canvas.x+10,canvas.y+canvas.height-42,32,32)
             self.button.release_available = any(c.kind=='update' for c in self.stories)
             self.hint = 'Blosm update available' if self.button.release_available else "What's new"
         if self.visible:

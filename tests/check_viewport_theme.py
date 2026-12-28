@@ -40,6 +40,8 @@ class Compare(Example):
         painter.rect(self.reference_rect, painter.theme.button[state].background)
         for i, key in enumerate(('NORMAL', 'HOVER', 'PRESSED', 'DISABLED')):
             painter.button(Rect(r.x+150+i*98, r.y+42, 94, 26), key.title(), key)
+        self.primary = painter.theme.primary
+        painter.button(Rect(r.x+550,r.y+42,80,26),'OK',state,icon='CHECK',primary=True)
         self.last_draw = (frame.scale, state, painter.theme.button[state])
 
 
@@ -57,6 +59,11 @@ def capture(surface, name, state):
         yield
     scale, actual, style = surface.last_draw
     assert state == actual, (state, actual)
+    primary = surface.primary
+    assert primary['NORMAL'].background == tuple(prefs.themes[0].user_interface.wcol_tool.inner_sel)
+    assert primary['NORMAL'].background != primary['HOVER'].background
+    assert primary['PRESSED'].background != primary['NORMAL'].background
+    assert primary['DISABLED'].background == tuple(prefs.themes[0].user_interface.wcol_tool.inner)
     path = folder/(name+'.png')
     bpy.ops.screen.screenshot(filepath=str(path))
     # Read the saved display pixels, not the pre-display framebuffer. A

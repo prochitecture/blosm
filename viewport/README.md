@@ -88,7 +88,8 @@ normalizes mouse coordinates and increments `frame.revision` on layout changes.
 `ui.Container` owns ordered children, clips drawing/hit testing and disposes its
 children. Later children draw above and receive hits before earlier children.
 `ui.Router` supplies pointer capture, hover, keyboard focus and Tab navigation.
-Buttons support Enter/Space; sliders support arrows. A resize cancels an active
+Buttons support Enter/Space. Set `primary=True` on a button to use the
+theme's selected tool color for the main action. Sliders support arrows. A resize cancels an active
 gesture at its last value. Use a surface's own geometry for domain interactions;
 the router does not know about maps or cameras.
 

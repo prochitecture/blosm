@@ -88,8 +88,11 @@ class Bar(Container):
     def layout(self):
         h = self.host
         r = self.rect = h.view.rect
-        inset = getattr(h,'news_width',0)
-        self.visible = not h.blocked and r.width-inset>=235 and r.height>=180
+        x,y = r.x+10+h.news_width,r.y+r.height-42
+        actions_left = h.apply.rect.x if h.apply.visible else h.cancel.rect.x
+        w = min(462,actions_left-x-12)
+        # Retain search at the same minimum viewport size with icon actions.
+        self.visible = not h.blocked and r.width-h.news_width>=235 and r.height>=180
         if not self.visible:
             return
         p = self.service.provider
@@ -100,8 +103,6 @@ class Bar(Container):
         self.provider.enabled = True
         self.provider.action = self.providers if dropdown else self.focus
         self.input.measure = h.measure
-        x,y = r.x+10+inset,r.y+r.height-43
-        w = min(462,r.width-65-inset)
         left = min(h.measure(self.provider.label)+(38 if dropdown else 20),w*.42)
         self.provider.rect = Rect(x,y,left,32)
         clear = 27 if w>242 else 0

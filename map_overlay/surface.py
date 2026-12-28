@@ -81,11 +81,10 @@ class Map(Surface):
             self.point.attach(session,self.queue)
         self.root = Container('map')
         self.router = Router(self.root)
-        def button(key,label,fn,icon=None):
-            b = Button(key,label,fn,icon=icon)
+        def button(key,label,fn,icon=None,*,primary=False):
+            b = Button(key,label,fn,icon=icon,primary=primary)
             self.root.children.append(b)
             return b
-        self.exit = button('exit','',session.request_close,'CLOSE')
         self.credit = button('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
         self.zoom_in = button('plus','+',lambda:self.zoom(1))
         self.zoom_out = button('minus','−',lambda:self.zoom(-1))
@@ -94,7 +93,7 @@ class Map(Surface):
         self.mode = button('mode','Pan',self.toggle)
         self.fit = button('fit','Fit',self.fit_draft)
         self.use = button('use','Use view',self.use_view)
-        self.apply = button('apply','OK',self.commit,'CHECK')
+        self.apply = button('apply','OK',self.commit,'CHECK',primary=True)
         self.cancel = button('cancel','Cancel',session.request_close)
         # A previous picker may have been replaced during viewport.open().
         self.pending_news_layout = _area_news_layout if self.point is None else None
@@ -274,15 +273,22 @@ class Map(Surface):
         x,y,w,h = r.x,r.y,r.width,r.height
         right,top = x+w-10,y+h-10
         self.blocked = w < cw+20 or h < 180
-        self.exit.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
+        self.apply.visible = self.draft is not None and not self.blocked
+        if self.apply.visible:
+            self.apply.rect,self.cancel.rect,compact = actions(
+                canvas,self.news_width,max(68,self.measure('OK')+self.font+33),
+                max(78,self.measure('Cancel')+22))
+            self.apply.label = '' if compact else 'OK'
+        else:
+            compact = True
+            self.cancel.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
+        self.cancel.label = '' if compact else 'Cancel'
+        self.cancel.icon = 'CLOSE' if compact else None
         if self.footer:
             self.credit.rect = self.footer.credit
-            self.apply.rect = self.footer.apply
-            self.cancel.rect = self.footer.cancel
             self.scale_box = self.footer.scale
         else:
             self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
-            self.apply.rect,self.cancel.rect = actions(right,y+(10 if w>=cw+190 else 43),max(120,w-20))
             self.scale_box = Rect(x+16+cw,y+10,112,27) if w>cw+320 else None
         self.credit.visible = not self.blocked
         self.mode.rect = Rect(x+10,top-71,62,29)
@@ -294,7 +300,6 @@ class Map(Surface):
         self.zoom_out.rect = Rect(right-32,top-107,32,31)
         for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
-        self.apply.visible = self.cancel.visible = not self.blocked and self.draft is not None
         self.source_button.visible &= w>=360 and bool(self.google or len(maps.all())>1 or layers.all())
         if self.point:
             self.mode.visible = self.fit.visible = self.use.visible = False
@@ -495,7 +500,7 @@ class Map(Surface):
                     self.end_drag()
             return HANDLED
         if (key=='LEFTMOUSE' and event.value=='PRESS' and not self.capturing
-                and any(b.visible and b.contains(x,y) for b in (self.exit,self.apply,self.cancel))):
+                and any(b.visible and b.contains(x,y) for b in (self.apply,self.cancel))):
             return self.router.handle(event)
         if self.menu.visible and key=='LEFTMOUSE' and event.value=='PRESS' and not self.menu.contains(x,y):
             self.menu.reset([])
@@ -576,6 +581,15 @@ class Map(Surface):
             if self.scale_box:
                 self.draw_scale(painter)
         self.root.draw(painter,self.router)
+        if self.draft and not self.cancel.label:
+            for button,hint in ((self.apply,'OK · Keep current coordinates'),
+                                (self.cancel,'Cancel · Restore original coordinates')):
+                if button.visible and self.router.state(button)=='HOVER':
+                    width = min(frame.available.width,self.measure(hint)+18)
+                    # Keep the zoom buttons visible just below Cancel.
+                    b = self.cancel.rect
+                    painter.tooltip(Rect(max(frame.available.x,b.x-6-width),b.y-32,width,28),hint)
+                    break
         if self.news.button.visible and not self.news.popup and (self.router.hover is self.news.button or
                 self.router.keyboard_focus and self.router.focus is self.news.button):
             b = self.news.button.rect

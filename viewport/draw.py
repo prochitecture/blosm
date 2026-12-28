@@ -354,8 +354,8 @@ class Painter:
         self.panel(rect, tooltip=True)
         self.label(rect, text, color=self.theme.tooltip.text, small=True)
 
-    def button(self, rect, label, state='NORMAL', *, icon=None, corners=(1,1,1,1), circle=False):
-        style = self.theme.button[state]
+    def button(self, rect, label, state='NORMAL', *, icon=None, corners=(1,1,1,1), circle=False, primary=False):
+        style = (self.theme.primary if primary else self.theme.button)[state]
         radius = min(rect.width, rect.height)/2 if circle else style.radius(rect)
         self.rounded_rect(rect, style.background, radius, outline=style.outline,
                           corners=corners, shading=style.shading)

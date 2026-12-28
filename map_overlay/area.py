@@ -43,47 +43,38 @@ class Footer:
     bar: Rect
     details: Rect
     credit: Rect
-    apply: Rect
-    cancel: Rect
-    scale: Rect | None
+    scale: Rect
 
 
-def actions(right, y, width=160):
-    """Keep OK and Cancel together, including in the compact layout."""
-    width = min(160,width)
-    gap = 6
-    ok = (width-gap-12)/2
-    cancel = width-gap-ok
-    return Rect(right-width,y,ok,32), Rect(right-cancel,y,cancel,32)
+def actions(r, inset, ok_width, cancel_width):
+    """Reserve room for search before choosing labels or square icons."""
+    right,y = r.x+r.width-10,r.y+r.height-42
+    compact = r.width-inset < 320+ok_width+6+cancel_width
+    if compact:
+        ok_width = cancel_width = 32
+    cancel = Rect(right-cancel_width,y,cancel_width,32)
+    ok = Rect(cancel.x-6-ok_width,y,ok_width,32)
+    return ok,cancel,compact
 
 
 def footer(r, credit_width):
     """Reserve a stable strip outside the projection, even for an invalid draft."""
     x,y,w,h = r.x,r.y,r.width,r.height
     credit_width = max(112,credit_width)
-    if w < max(374,credit_width+165) or h < 280:
+    if w < max(374,credit_width+142) or h < 280:
         return None
     right = x+w-10
-    scale = None
-    if w >= credit_width+354+160+40:
-        height = 60
-        details = Rect(x+10,y+5,354,50)
-        apply,cancel = actions(right,y+14)
-        credit = Rect(apply.x-10-credit_width,y+29,credit_width,27)
-        scale = Rect(credit.x+(credit.width-112)/2,y+2,112,27)
-    elif w >= max(160,credit_width)+330:
-        height = 72
-        credit = Rect(right-credit_width,y+40,credit_width,27)
-        apply,cancel = actions(right,y+5)
-        details = Rect(x+10,y+11,min(354,min(credit.x,apply.x)-x-20),50)
+    if w >= credit_width+354+112+40:
+        height = 40
+        credit = Rect(right-credit_width,y+6,credit_width,28)
+        scale = Rect(x+10,y+6,112,28)
+        details = Rect(x+132,y+6,w-credit_width-152,28)
     else:
-        height = 68
-        details = Rect(x+10,y+39,w-20,28)
-        credit = Rect(x+10,y+7,credit_width,27)
-        apply,cancel = actions(right,y+5,w-credit_width-30)
-        if apply.x >= credit.x+credit.width+124:
-            scale = Rect(credit.x+credit.width+6,credit.y,112,27)
-    return Footer(Rect(x,y+height,w,h-height),Rect(x,y,w,height),details,credit,apply,cancel,scale)
+        height = 60
+        credit = Rect(right-credit_width,y+4,credit_width,26)
+        scale = Rect(x+10,y+4,112,26)
+        details = Rect(x+10,y+30,w-20,28)
+    return Footer(Rect(x,y+height,w,h-height),Rect(x,y,w,height),details,credit,scale)
 
 
 class Draft:

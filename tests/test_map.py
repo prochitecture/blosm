@@ -10,10 +10,23 @@ from fixture.map_overlay.geo import LIMIT, GeoPoint, GeoBounds, View
 from fixture.map_overlay.sources import Standard
 from fixture.map_overlay.tiles import Tiles
 from fixture.map_overlay.cache import Cache, expiry, validators
-from fixture.map_overlay.area import Draft, dimensions, footer
+from fixture.map_overlay.area import Draft, actions, dimensions, footer
 
 
 class Area(unittest.TestCase):
+    def test_top_right_actions(self):
+        for width in (140,270,440,478,510,720):
+            for inset in (0,37):
+                r = Rect(15,10,width,300)
+                ok,cancel,compact = actions(r,inset,68,78)
+                self.assertEqual(cancel.x+cancel.width,r.x+width-10)
+                self.assertEqual(ok.x+ok.width+6,cancel.x)
+                self.assertEqual(ok.y,cancel.y)
+                self.assertEqual(ok.y+ok.height,r.y+r.height-10)
+                self.assertGreaterEqual(ok.x,r.x+inset)
+                self.assertEqual((ok.width,cancel.width),(32,32) if compact else (68,78))
+                self.assertEqual(compact,width-inset<472)
+
     def test_measurements_outside_canvas(self):
         for width in (374,450,546,640,720,1056):
             for cw in (90,196,209):
@@ -21,13 +34,13 @@ class Area(unittest.TestCase):
                 f = footer(r,cw)
                 self.assertEqual(f.canvas.y+f.canvas.height,295)
                 self.assertEqual(f.canvas.y,f.bar.y+f.bar.height)
-                boxes = [f.details,f.apply,f.cancel,f.credit]+([f.scale] if f.scale else [])
-                self.assertGreaterEqual(f.apply.width,58)
-                self.assertGreaterEqual(f.cancel.width,70)
+                boxes = [f.details,f.credit,f.scale]
+                self.assertEqual(f.bar.height,40 if width>=720 or (width==640 and cw==90) else 60)
                 for i,b in enumerate(boxes):
                     self.assertFalse(f.canvas.overlaps(b))
                     self.assertTrue(f.bar.contains(b.x,b.y))
                     self.assertLessEqual(b.x+b.width,r.x+r.width)
+                    self.assertLessEqual(b.y+b.height,f.canvas.y)
                     self.assertFalse(any(b.overlaps(c) for c in boxes[:i]),f)
         self.assertIsNone(footer(Rect(0,0,350,400),196))
         self.assertIsNone(footer(Rect(0,0,600,250),196))

@@ -105,10 +105,11 @@ class Widget:
 
 class Button(Widget):
     focusable = True
-    def __init__(self, key, label, action, *, icon=None, corners=(1,1,1,1)):
+    def __init__(self, key, label, action, *, icon=None, corners=(1,1,1,1), primary=False):
         super().__init__(key)
         self.label, self.action = label, action
         self.icon, self.corners = icon, corners
+        self.primary = primary
 
     def handle(self, event, router):
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
@@ -126,7 +127,8 @@ class Button(Widget):
         return PASS_THROUGH
 
     def draw(self, painter, router):
-        painter.button(self.rect, self.label, router.state(self), icon=self.icon, corners=self.corners)
+        painter.button(self.rect, self.label, router.state(self), icon=self.icon,
+                       corners=self.corners, primary=self.primary)
 
 
 class Checkbox(Button):
