@@ -15,17 +15,19 @@ from fixture.map_overlay.area import Draft, actions, dimensions, footer
 
 class Area(unittest.TestCase):
     def test_top_right_actions(self):
-        for width in (140,270,440,478,510,720):
+        for width in (140,270,443,444,480,481,510,720):
             for inset in (0,37):
                 r = Rect(15,10,width,300)
-                ok,cancel,compact = actions(r,inset,68,78)
+                ok,cancel,compact = actions(r,inset,58,66)
                 self.assertEqual(cancel.x+cancel.width,r.x+width-10)
-                self.assertEqual(ok.x+ok.width+6,cancel.x)
+                self.assertEqual(ok.x+ok.width,cancel.x)
+                self.assertFalse(ok.contains(cancel.x,cancel.y+16))
+                self.assertTrue(cancel.contains(cancel.x,cancel.y+16))
                 self.assertEqual(ok.y,cancel.y)
                 self.assertEqual(ok.y+ok.height,r.y+r.height-10)
                 self.assertGreaterEqual(ok.x,r.x+inset)
-                self.assertEqual((ok.width,cancel.width),(32,32) if compact else (68,78))
-                self.assertEqual(compact,width-inset<472)
+                self.assertEqual((ok.width,cancel.width),(30,30) if compact else (58,66))
+                self.assertEqual(compact,width-inset<444)
 
     def test_measurements_outside_canvas(self):
         for width in (374,450,546,640,720,1056):

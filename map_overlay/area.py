@@ -47,13 +47,13 @@ class Footer:
 
 
 def actions(r, inset, ok_width, cancel_width):
-    """Reserve room for search before choosing labels or square icons."""
+    """Reserve room for search and join both segments at a shared edge."""
     right,y = r.x+r.width-10,r.y+r.height-42
-    compact = r.width-inset < 320+ok_width+6+cancel_width
+    compact = r.width-inset < 320+ok_width+cancel_width
     if compact:
-        ok_width = cancel_width = 32
+        ok_width = cancel_width = 30
     cancel = Rect(right-cancel_width,y,cancel_width,32)
-    ok = Rect(cancel.x-6-ok_width,y,ok_width,32)
+    ok = Rect(cancel.x-ok_width,y,ok_width,32)
     return ok,cancel,compact
 
 

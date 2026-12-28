@@ -30,9 +30,10 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   updates the rectangle. The map refits if the new area falls outside the view.
 - **OK** keeps the current coordinates and closes the map. **Cancel** restores
   all four coordinates from when you opened the map, including any you edited
-  in the sidebar. Both buttons appear at the top right above the zoom
-  controls. In narrow views, **✓** keeps the selection and **×** cancels.
-  Hover over either icon for its description. Esc first dismisses a gesture,
+  in the sidebar. The two actions share a segmented control at the top right
+  above the zoom buttons. In narrow views, **✓** keeps the selection and
+  **×** cancels. Hover over either segment for its description.
+  Esc first dismisses a gesture,
   popup or focused editor. With none active, Esc over the map cancels the selection.
 - **Import** accepts the current coordinates, closes the map and starts the
   selected import. Invalid bounds keep the map open so you can correct them.

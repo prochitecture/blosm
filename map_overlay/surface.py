@@ -94,6 +94,7 @@ class Map(Surface):
         self.fit = button('fit','Fit',self.fit_draft)
         self.use = button('use','Use view',self.use_view)
         self.apply = button('apply','OK',self.commit,'CHECK',primary=True)
+        self.apply.corners = (1,0,0,1)
         self.cancel = button('cancel','Cancel',session.request_close)
         # A previous picker may have been replaced during viewport.open().
         self.pending_news_layout = _area_news_layout if self.point is None else None
@@ -276,11 +277,13 @@ class Map(Surface):
         self.apply.visible = self.draft is not None and not self.blocked
         if self.apply.visible:
             self.apply.rect,self.cancel.rect,compact = actions(
-                canvas,self.news_width,max(68,self.measure('OK')+self.font+33),
-                max(78,self.measure('Cancel')+22))
+                canvas,self.news_width,max(58,self.measure('OK')+self.font+25),
+                max(66,self.measure('Cancel')+16))
             self.apply.label = '' if compact else 'OK'
+            self.cancel.corners = (0,1,1,0)
         else:
             compact = True
+            self.cancel.corners = (1,1,1,1)
             self.cancel.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
         self.cancel.label = '' if compact else 'Cancel'
         self.cancel.icon = 'CLOSE' if compact else None
@@ -581,14 +584,15 @@ class Map(Surface):
             if self.scale_box:
                 self.draw_scale(painter)
         self.root.draw(painter,self.router)
-        if self.draft and not self.cancel.label:
+        if self.draft:
             for button,hint in ((self.apply,'OK · Keep current coordinates'),
                                 (self.cancel,'Cancel · Restore original coordinates')):
                 if button.visible and self.router.state(button)=='HOVER':
                     width = min(frame.available.width,self.measure(hint)+18)
                     # Keep the zoom buttons visible just below Cancel.
                     b = self.cancel.rect
-                    painter.tooltip(Rect(max(frame.available.x,b.x-6-width),b.y-32,width,28),hint)
+                    x = max(frame.available.x,self.zoom_in.rect.x-6-width)
+                    painter.tooltip(Rect(x,b.y-32,width,28),hint)
                     break
         if self.news.button.visible and not self.news.popup and (self.router.hover is self.news.button or
                 self.router.keyboard_focus and self.router.focus is self.news.button):

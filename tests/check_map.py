@@ -810,7 +810,8 @@ def layouts():
         ok,cancel = m.apply.rect,m.cancel.rect
         check('actions beside search '+name,m.apply.visible and m.cancel.visible and m.search.visible
               and m.apply.primary and not m.cancel.primary and m.apply.icon=='CHECK'
-              and ok.y==cancel.y==m.search.go.rect.y and ok.x+ok.width<cancel.x
+              and ok.y==cancel.y==m.search.go.rect.y and abs(ok.x+ok.width-cancel.x)<.01
+              and m.apply.corners==(1,0,0,1) and m.cancel.corners==(0,1,1,0)
               and m.search.go.rect.x+m.search.go.rect.width<ok.x
               and abs(cancel.x+cancel.width-right+10)<.01
               and not cancel.overlaps(m.zoom_in.rect) and not ok.overlaps(bar.bar))
@@ -827,6 +828,11 @@ def layouts():
         if name=='wide':
             # Include Blender's composited headers above the map draw handler.
             bpy.ops.screen.screenshot(filepath=str(folder/'news-window.png'))
+            for dx,action,other in ((-1,m.apply,m.cancel),(1,m.cancel,m.apply)):
+                dispatch(s,'MOUSEMOVE','NOTHING',cancel.x+dx,cancel.y+16)
+                check('independent segment hover '+action.key,
+                      m.router.state(action)=='HOVER' and m.router.state(other)=='NORMAL')
+                screenshot('segment-'+action.key)
         if panel.visible:
             check_news_cards(panel,name)
             check_news_edges(pixels,name)
@@ -876,7 +882,8 @@ def layouts():
           and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
           and not panel.rect.overlaps(m.apply.rect) and not panel.rect.overlaps(m.view.rect))
     check('narrow icon actions',not m.apply.label and not m.cancel.label and m.cancel.icon=='CLOSE'
-          and not m.apply.rect.overlaps(m.cancel.rect)
+          and abs(m.apply.rect.x+m.apply.rect.width-m.cancel.rect.x)<.01
+          and m.apply.rect.width==m.cancel.rect.width==30
           and not (m.search.visible and m.search.go.rect.overlaps(m.apply.rect)))
     check_news_cards(panel,'hidpi')
     check_news_edges(screenshot('compact-news'),'hidpi')
@@ -983,6 +990,13 @@ def live_bounds(settings, original):
     check('gesture Escape restores only this resize',read(settings)==m.draft.bounds==before)
     m.use_view()
     check('Use view updates fields',read(settings)==m.draft.bounds!=before)
+    edge = m.cancel.rect.x
+    y = m.cancel.rect.y+16
+    for dx in (-2,2):
+        dispatch(s,'LEFTMOUSE','PRESS',edge+dx,y)
+        dispatch(s,'LEFTMOUSE','RELEASE',edge-dx,y)
+        check('release across divider leaves selection open '+str(dx),
+              not s.closed and read(settings)==m.draft.bounds)
     click(s,m.cancel)
     yield
     yield
@@ -1135,7 +1149,7 @@ def scenario():
     s = api.open_point(bpy.context,receive)
     m = s.surface
     check('point mode controls',m.draft is None and not m.apply.visible and m.cancel.visible
-          and m.cancel.icon=='CLOSE' and not m.cancel.label)
+          and m.cancel.icon=='CLOSE' and not m.cancel.label and all(m.cancel.corners))
     r = m.view.rect
     x,y = r.x+r.width*.5,r.y+r.height*.5
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
