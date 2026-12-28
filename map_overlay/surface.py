@@ -89,7 +89,8 @@ class Map(Surface):
         self.zoom_in = button('plus','+',lambda:self.zoom(1))
         self.zoom_out = button('minus','−',lambda:self.zoom(-1))
         self.retry = button('retry','Retry',self.retry_map)
-        self.source_button = button('source','Map',self.source_menu,'DOWN')
+        self.source_button = (button('source','',self.source_menu,'LAYERS') if self.draft else
+                              button('source','Map',self.source_menu,'DOWN'))
         self.mode = button('mode','Pan',self.toggle)
         self.fit = button('fit','Fit',self.fit_draft)
         self.use = button('use','Use view',self.use_view)
@@ -219,8 +220,20 @@ class Map(Surface):
 
     def layout_menu(self):
         r = self.view.rect
-        self.menu.layout(Rect(r.x+10,r.y+4,min(345,r.width-20),max(0,r.height-91)),
-                         row=30 if r.height>=211 else 22)
+        if not self.source_button.visible:
+            self.menu.reset([])
+            return
+        x,width,top = r.x+10,min(345,r.width-20),r.y+r.height-87
+        if self.draft:
+            # Open beside the layers button, leaving the zoom column clear.
+            b = self.source_button.rect
+            widest = max((self.measure(label) for label in self.menu.labels),default=0)
+            width = min(max(180,widest+24),345,b.x-6-x)
+            x = b.x-6-width
+            if x>=self.use.rect.x+self.use.rect.width+6:
+                top = b.y+b.height
+        height = max(0,top-r.y-4)
+        self.menu.layout(Rect(x,r.y+4,width,height),row=30 if height>=120 else 22)
 
     def measure(self, text):
         return self.session.painter.measure(text,self.session.frame.scale,self.font)
@@ -297,16 +310,19 @@ class Map(Surface):
         self.mode.rect = Rect(x+10,top-71,62,29)
         self.fit.rect = Rect(x+75,top-71,50,29)
         self.use.rect = Rect(x+128,top-71,86,29)
-        self.source_button.label = self.source.name if self.source in self.google and w>=445 else 'Map'
-        self.source_button.rect = Rect(x+218,top-71,158 if self.source_button.label!='Map' else 75,29)
-        self.zoom_in.rect = Rect(right-32,top-74,32,31)
-        self.zoom_out.rect = Rect(right-32,top-107,32,31)
         for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
-        self.source_button.visible &= w>=360 and bool(self.google or len(maps.all())>1 or layers.all())
+        self.source_button.visible &= bool(self.google or len(maps.all())>1 or layers.all())
+        zoom_top = top-43
         if self.point:
             self.mode.visible = self.fit.visible = self.use.visible = False
-            self.source_button.visible &= self.provider is None
+            self.source_button.visible &= w>=360 and self.provider is None
+            self.source_button.rect = Rect(x+218,top-71,75,29)
+        elif self.source_button.visible:
+            self.source_button.rect = Rect(right-32,zoom_top-32,32,32)
+            zoom_top = self.source_button.rect.y-8
+        self.zoom_in.rect = Rect(right-32,zoom_top-31,32,31)
+        self.zoom_out.rect = Rect(right-32,zoom_top-64,32,31)
         self.notice = Rect(x+10,top-109,min(365,w-60),30)
         self.retry.rect = Rect(self.notice.x+self.notice.width-68,self.notice.y+2,66,26)
         self.search.service.configure(self.source)
@@ -589,11 +605,16 @@ class Map(Surface):
                                 (self.cancel,'Cancel · Restore original coordinates')):
                 if button.visible and self.router.state(button)=='HOVER':
                     width = min(frame.available.width,self.measure(hint)+18)
-                    # Keep the zoom buttons visible just below Cancel.
+                    # Keep the controls below Cancel visible.
                     b = self.cancel.rect
                     x = max(frame.available.x,self.zoom_in.rect.x-6-width)
                     painter.tooltip(Rect(x,b.y-32,width,28),hint)
                     break
+            if self.source_button.visible and not self.menu.visible and self.router.state(self.source_button)=='HOVER':
+                b = self.source_button.rect
+                hint = 'Map layers · '+self.source.name
+                width = min(self.measure(hint)+18,b.x-frame.available.x-12)
+                painter.tooltip(Rect(b.x-6-width,b.y+2,width,28),hint)
         if self.news.button.visible and not self.news.popup and (self.router.hover is self.news.button or
                 self.router.keyboard_focus and self.router.focus is self.news.button):
             b = self.news.button.rect

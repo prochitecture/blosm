@@ -379,6 +379,7 @@ def google_maps(s):
     for i,style in enumerate(('Roadmap','Satellite','Hybrid'),1):
         press(m.source_button.rect)
         check('menu offers '+style,m.menu.visible and m.menu.labels[i]=='Google '+style)
+        check('menu marks active map before '+style,'✓ '+m.source.name in m.menu.labels)
         if i==1:
             screenshot('map_menu')
         press(m.menu.rect,i)
@@ -388,6 +389,9 @@ def google_maps(s):
               and m.copyright and not m.search.service.provider and m.tiles.frame
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
         if i==1:
+            b = m.source_button.rect
+            dispatch(s,'MOUSEMOVE','NOTHING',b.x+16,b.y+16)
+            check('layers hover after map change',m.router.hover is m.source_button)
             screenshot('roadmap_fixture')
         # Delay the destination beyond the easing interval in both directions.
         original = dict(m.tiles.textures)
@@ -713,6 +717,27 @@ def layouts():
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
 
+    def check_layers(name):
+        source = m.source_button
+        b = source.rect
+        check('compact layers icon '+name,source.visible and source.icon=='LAYERS' and not source.label
+              and b.width*b.height<75*29)
+        check('layers between actions and zoom '+name,b.x==m.zoom_in.rect.x==m.zoom_out.rect.x
+              and b.y+b.height<m.cancel.rect.y and b.y>m.zoom_in.rect.y+m.zoom_in.rect.height
+              and not b.overlaps(m.use.rect) and not b.overlaps(m.search.go.rect)
+              and m.zoom_out.rect.y>=m.view.rect.y)
+        press(b)
+        menu = m.menu.rect
+        check('layers menu beside icon '+name,m.menu.visible and m.menu.count==4
+              and menu.x+menu.width<b.x and menu.x>=m.view.rect.x
+              and not menu.overlaps(m.use.rect) and not menu.overlaps(m.footer.bar)
+              and not menu.overlaps(m.search.input.rect))
+        if name=='medium':
+            screenshot('layers-menu')
+        press(b)
+        check('layers button closes menu '+name,not m.menu.visible)
+        dispatch(s,'MOUSEMOVE','NOTHING',b.x-8,b.y+5)
+
     def check_news_edges(pixels,name):
         scale = s.frame.scale
         x = round(panel.rect.x*scale)
@@ -817,6 +842,15 @@ def layouts():
               and not cancel.overlaps(m.zoom_in.rect) and not ok.overlaps(bar.bar))
         check('labeled actions '+name,m.apply.label=='OK' and m.cancel.label=='Cancel' and not m.cancel.icon)
         check('slim footer '+name,bar.bar.height<=60 and not bar.scale.overlaps(bar.credit))
+        if args.local:
+            with patch.object(m.prefs,'googleMapsApiKey','local-key',create=True):
+                m.layout(s.frame)
+                check_layers(name)
+                if name in ('wide','hidpi'):
+                    screenshot('layers-'+name)
+            m.layout(s.frame)
+            check('no empty layers slot '+name,not m.source_button.visible
+                  and abs(m.cancel.rect.y-m.zoom_in.rect.y-m.zoom_in.rect.height-11)<.01)
         d = bar.details
         original = m.draft.bounds,m.view.center,m.view.zoom
         dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)

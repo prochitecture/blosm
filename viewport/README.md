@@ -128,7 +128,7 @@ For custom surfaces and composite controls, use these methods inside `draw`:
 * `painter.label(rect, text, small=False, center=True, icon=None)` centers
   vertically and truncates long text. A leading icon gives way to the label
   when the pair will not fit. Supported icons are `EXTERNAL`, `CLOSE`, `LEFT`,
-  `RIGHT`, `UP`, `DOWN`, `CHECK`, `SEARCH` and `NEWS`. An empty label centers the icon alone.
+  `RIGHT`, `UP`, `DOWN`, `CHECK`, `SEARCH`, `NEWS` and `LAYERS`. An empty label centers the icon alone.
 * `painter.button(rect, label, state, icon=..., corners=...)` and
   `painter.slider(rect, label, value, state)` paint a widget. A custom widget
   can use `router.state(self)` for the state and implement its own hit shape.

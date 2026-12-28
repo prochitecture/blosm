@@ -54,7 +54,9 @@ The scale approximates the center latitude.
 
 OpenStreetMap Standard remains the default. Enter a **Google Maps API key**
 in Blosm preferences with access to Google's [Map Tiles API](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
-The area picker then shows **Map** beside **Use view**. Choose **Google
+The area picker then shows a stacked layers icon below **OK** and **Cancel**,
+above the zoom buttons. Hover to see the current map. Click to open the
+menu, where a checkmark identifies the selected map. Choose **Google
 Roadmap**, **Google Satellite** or **Google Hybrid**. Each style opens
 immediately with session-only GPU and viewport caching.
 
