@@ -18,22 +18,16 @@ class Bar(Container):
         super().__init__('search')
         self.host = host
         self.service = Search(host.session,host.queue,host.prefs,self.publish,self.center)
+        self.provider = Button('provider','',self.providers,corners=(1,0,0,1))
         self.input = TextField('place','Place or lat, lon',self.service.edit,
-                               self.submit,self.navigate,clipboard)
-        self.clear = Button('clear','',self.empty,icon='CLOSE')
-        self.go = Button('submit','',self.submit,icon='SEARCH')
-        self.provider = Button('provider','',self.providers)
+                               self.submit,self.navigate,clipboard,corners=(0,0,0,0))
+        self.go = Button('submit','',self.submit,icon='SEARCH',corners=(0,1,1,0))
         self.popup = Choices('places',self.pick)
         self.credit = Button('credit','',self.open_credit)
-        self.children = [self.input,self.provider,self.clear,self.go,self.popup,self.credit]
+        self.children = [self.provider,self.input,self.go,self.popup,self.credit]
         self.popup.visible = self.credit.visible = False
         self.rows,self.hint,self.showing = [],'',False
         self.service.configure(host.source)
-
-    def empty(self):
-        self.input.set('')
-        self.service.clear()
-        self.host.router.focus = self.input
 
     def publish(self, results, hint):
         self.rows,self.hint,self.showing = results,hint,False
@@ -105,12 +99,9 @@ class Bar(Container):
         self.input.measure = h.measure
         left = min(h.measure(self.provider.label)+(38 if dropdown else 20),w*.42)
         self.provider.rect = Rect(x,y,left,32)
-        clear = 27 if w>242 else 0
-        self.input.rect = Rect(x+left+2,y,w-left-clear-38,32)
-        self.input.move(self.input.caret,True)
-        self.clear.visible = bool(clear)
-        self.clear.rect = Rect(x+w-clear-34,y,clear,32)
         self.go.rect = Rect(x+w-32,y,32,32)
+        self.input.rect = Rect(x+left,y,w-left-self.go.rect.width,32)
+        self.input.move(self.input.caret,True)
         self.popup.layout(Rect(x,r.y+72,w,max(0,y-r.y-102)))
         self.credit.visible = bool(self.popup.visible and not self.showing and p)
         self.credit.rect = Rect(x,self.popup.rect.y-26,w,25)

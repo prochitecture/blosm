@@ -717,6 +717,18 @@ def layouts():
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,rect.x+rect.width/2,rect.y+rect.height/2)
 
+    def check_search(name):
+        bar = m.search
+        provider,field,go = bar.provider,bar.input,bar.go
+        left,mid,right = provider.rect,field.rect,go.rect
+        check('joined search bar '+name,bar.visible and list(bar.leaves())==[provider,field,go]
+              and left.y==mid.y==right.y and left.height==mid.height==right.height
+              and abs(left.x+left.width-mid.x)<.01 and abs(mid.x+mid.width-right.x)<.01
+              and provider.corners==(1,0,0,1) and not any(field.corners) and go.corners==(0,1,1,0))
+        for widget in (provider,field,go):
+            r = widget.rect
+            check('search hit '+widget.key+' '+name,m.root.hit(r.x+r.width/2,r.y+16) is widget)
+
     def check_layers(name):
         source = m.source_button
         b = source.rect
@@ -769,12 +781,36 @@ def layouts():
         screenshot('first-download')
         press(m.news.close)
         check('first panel can be collapsed',not m.news.visible and m.news.button.visible)
-        m.search.input.set('Berlin')
-        m.search.submit()
+        from blosm.geocoding import Nominatim,register_provider,unregister_provider
+        alternate = Nominatim()
+        alternate.id,alternate.name = 'test_search','Test search'
+        register_provider(alternate)
+        try:
+            m.layout(s.frame)
+            check_search('multiple providers')
+            press(m.search.input.rect)
+            for char in 'Berlin':
+                m.handle(InputEvent(char.upper(),'PRESS',text=char))
+            press(m.search.provider.rect)
+            check('search selector opens',m.search.showing and m.search.popup.visible)
+            screenshot('search-services')
+            popup = m.search.popup
+            for value in ('PRESS','RELEASE'):
+                dispatch(s,'LEFTMOUSE',value,popup.rect.x+12,popup.rect.y+popup.row/2)
+            check('switching retains query',m.search.service.provider is alternate
+                  and m.search.input.value=='Berlin' and not m.search.popup.visible)
+        finally:
+            unregister_provider(alternate.id)
+            m.layout(s.frame)
+        press(m.search.go.rect)
         yield from settle(s)
         check('local geocoder',len(m.search.rows)==1)
         m.search.pick(0)
         check('selection only centers',m.draft.bounds==read(window.scene.blosm))
+        press(m.search.input.rect)
+        m.handle(InputEvent('A','PRESS',ctrl=True))
+        m.handle(InputEvent('BACK_SPACE','PRESS'))
+        check('clear search by keyboard',not m.search.input.value and not m.search.service.text)
         report['initial_requests'] = m.queue.submissions
         s.request_close()
     else:
@@ -816,6 +852,7 @@ def layouts():
                   and abs(selection.x+selection.width/2-canvas.x-canvas.width/2)<.01)
             bpy.ops.screen.screenshot(filepath=str(folder/'news-centered.png'))
         panel = m.news
+        check_search(name)
         report['layouts'].append((name,panel.style,s.frame.scale,s.frame.available.width,s.frame.available.height))
         available = s.frame.available
         left = available.x
@@ -1161,7 +1198,8 @@ def scenario():
         yield from settle(s)
         check('centered zoom '+button.key,m.view.zoom==level and m.view.center==center and read(settings)==b)
     m.search.input.set('48.86, 2.35')
-    m.search.submit()
+    m.search.focus()
+    dispatch(s,'RET','PRESS',m.search.input.rect.x+10,m.search.input.rect.y+10)
     check('local latitude, longitude',m.view.zoom==15 and m.draft.bounds==b and not m.queue)
     m.fit_draft()
     area.spaces.active.show_region_ui = True

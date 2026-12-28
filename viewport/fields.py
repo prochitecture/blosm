@@ -5,8 +5,9 @@ from .ui import Widget, Rect, HANDLED, PASS_THROUGH, ClickDrag
 class TextField(Widget):
     focusable = edits_text = True
 
-    def __init__(self, key, placeholder, changed, submit, navigate, clipboard, limit=240):
+    def __init__(self, key, placeholder, changed, submit, navigate, clipboard, limit=240, *, corners=(1,1,1,1)):
         super().__init__(key)
+        self.corners = corners
         self.placeholder, self.changed, self.submit = placeholder, changed, submit
         self.navigate, self.clipboard, self.limit = navigate, clipboard, limit
         self.value = ''
@@ -114,7 +115,7 @@ class TextField(Widget):
         r = self.rect
         focused = router.focus is self
         style = painter.theme.button['HOVER' if focused else 'NORMAL']
-        painter.rounded_rect(r, style.background, 4, outline=style.outline)
+        painter.rounded_rect(r, style.background, 4, outline=style.outline, corners=self.corners)
         with painter.clip(r):
             def pos(i):
                 return r.x+7+self.measure(self.value[self.start:max(i,self.start)])

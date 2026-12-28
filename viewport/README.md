@@ -137,7 +137,8 @@ For custom surfaces and composite controls, use these methods inside `draw`:
   uses a logical radius and display RGBA colors. Corner flags run from bottom
   left counterclockwise. For connected buttons, pass `corners=(1,0,0,1)`
   on the left and `corners=(0,1,1,0)` on the right. The same flags are
-  available on `Button`. Optional `fill` and `fraction` share the shape's
+  available on `Button` and `TextField`. Use `corners=(0,0,0,0)` for a middle
+  segment. Optional `fill` and `fraction` share the shape's
   outline, clipping and antialiasing.
 
 `painter.theme` contains plain values for this draw, including button and

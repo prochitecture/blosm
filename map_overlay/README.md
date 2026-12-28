@@ -10,7 +10,8 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
 
 ## Selecting an area
 
-- Enter a place name and submit with Enter or the magnifier. Use the arrow keys
+- The search bar combines the service selector, text field and magnifier.
+  Enter a place name and submit with Enter or the magnifier. Use the arrow keys
   and Enter or click a result. Entering decimal **latitude, longitude** centers
   the map locally. The rectangle stays where you left it.
 - Wheel zooms around the pointer. The vertical zoom control at the top right
