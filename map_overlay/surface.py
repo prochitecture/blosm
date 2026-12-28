@@ -500,6 +500,7 @@ class Map(Surface):
 
     def over_control(self, x, y):
         return (any(w.contains(x,y) for w in self.root.leaves())
+                or self.scale_box and self.scale_box.contains(x,y)
                 or self.message and (self.footer or self.view.rect.height>235) and self.notice.contains(x,y)
                 or self.search.hint and self.search.info.contains(x,y))
 
@@ -507,7 +508,9 @@ class Map(Surface):
         if not self.pointer:
             return
         x,y,shift = self.pointer
-        cursor = None
+        # Restoring Blender's previous cursor here can bring back a region
+        # resize arrow. Keep an explicit pointer until we leave the overlay.
+        cursor = 'DEFAULT' if self.root.rect.contains(x,y) else None
         if self.drag:
             # Keep the press action even when crossing a handle or control.
             cursor = self.grab_cursor if self.panning else AREA_CURSORS[self.draft.action]

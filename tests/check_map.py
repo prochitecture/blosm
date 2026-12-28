@@ -929,6 +929,7 @@ def layouts():
         original = m.draft.bounds,m.view.center,m.view.zoom
         dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)
         dispatch(s,'LEFTMOUSE','PRESS',d.x+10,d.y+10)
+        check('arrow over footer '+name,m.cursor=='DEFAULT')
         dispatch(s,'MOUSEMOVE','NOTHING',d.x+80,d.y+90)
         dispatch(s,'LEFTMOUSE','RELEASE',d.x+80,d.y+90)
         check('footer ignores gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
@@ -939,11 +940,11 @@ def layouts():
             for dx,action,other in ((-1,m.apply,m.cancel),(1,m.cancel,m.apply)):
                 dispatch(s,'MOUSEMOVE','NOTHING',cancel.x+dx,cancel.y+16)
                 check('independent segment hover '+action.key,
-                      m.router.state(action)=='HOVER' and m.router.state(other)=='NORMAL')
+                      m.router.state(action)=='HOVER' and m.router.state(other)=='NORMAL' and m.cursor=='DEFAULT')
                 screenshot('segment-'+action.key)
         if panel.visible:
             dispatch(s,'MOUSEMOVE','NOTHING',panel.rect.x+30,panel.rect.y+60)
-            check('no hand on news '+name,m.cursor is None)
+            check('arrow over news '+name,m.cursor=='DEFAULT')
             check_news_cards(panel,name)
             check_news_edges(pixels,name)
         elif name=='compact':
@@ -952,6 +953,8 @@ def layouts():
             check('compact search beside news',panel.popup and m.search.visible
                   and not panel.button.visible and not panel.rect.overlaps(m.search.input.rect)
                   and not m.search.go.rect.overlaps(m.apply.rect))
+            dispatch(s,'MOUSEMOVE','NOTHING',panel.rect.x+30,panel.rect.y+60)
+            check('arrow over compact news',m.cursor=='DEFAULT')
             check_news_cards(panel,name)
             check_news_edges(screenshot('compact-search'),name)
             press(panel.close)
@@ -1097,6 +1100,9 @@ def check_resize(s,settings):
             ('n',x,r.y+r.height,'MOVE_Y','north'),('s',x,r.y,'MOVE_Y','south')):
         dispatch(s,'MOUSEMOVE','NOTHING',i,j)
         check('edge hover '+side,m.cursor==shape)
+        dispatch(s,'MOUSEMOVE','NOTHING',m.fit.rect.x+10,m.fit.rect.y+10)
+        check('resize to arrow '+side,m.cursor=='DEFAULT')
+        dispatch(s,'MOUSEMOVE','NOTHING',i,j)
         dispatch(s,'LEFTMOUSE','PRESS',i,j)
         dispatch(s,'MOUSEMOVE','NOTHING',x,y)
         after = read(settings)
@@ -1125,7 +1131,9 @@ def check_resize(s,settings):
         dispatch(s,'LEFTMOUSE','RELEASE',i+delta,y)
         check('pan preserves bounds '+label,m.cursor=='HAND' and read(settings)==m.draft.bounds==before)
     dispatch(s,'MOUSEMOVE','NOTHING',m.fit.rect.x+10,m.fit.rect.y+10)
-    check('no hand on controls',m.cursor is None)
+    check('arrow over controls',m.cursor=='DEFAULT')
+    m.pointer_leave()
+    check('release arrow outside map',m.cursor is None)
 
 
 def live_bounds(settings, original):
