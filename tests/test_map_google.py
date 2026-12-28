@@ -397,8 +397,41 @@ class GoogleMaps(unittest.TestCase):
         self.tiles.retry()
         self.send()
         self.reply(dict(self.session,tileWidth=512))
-        self.assertTrue(self.source.error)
+        self.assertIn('session',self.source.error)
         self.assertFalse(self.source.token)
+
+    def test_satellite_attribution_formatting(self):
+        self.source = Google('Satellite',self.prefs.googleMapsApiKey)
+        self.tiles.plan(self.view,self.source,'',self.prefs)
+        self.send()
+        self.reply(self.session)
+        self.send()
+        self.reply(dict(copyright='Imagery\u202f©2026\u200e\nProvider A,\xa0Provider B',
+                        maxZoomRects=[dict(maxZoom='21',west=-180,east=180,south=-90,north=90)]))
+        self.assertEqual(self.source.credit,'Imagery ©2026 Provider A, Provider B')
+        self.assertEqual(urlsplit(self.send().url).path,'/v1/2dtiles/0/0/0')
+
+    def test_bad_metadata_blocks_only_failed_grid(self):
+        self.source.accept_session(self.session)
+        self.pan(1,credit=False)
+        self.send()
+        self.reply(dict(copyright='Test',maxZoomRects=[dict(maxZoom=20)]))
+        self.assertIn('viewport',self.source.error)
+        self.tiles.prepare(True,1)
+        self.assertFalse(self.queue)
+        self.assertFalse(self.source.coverage or self.source.viewports)
+        self.pan(2,credit=False)
+        self.assertEqual(urlsplit(self.send().url).path,'/tile/v1/viewport')
+        self.reply(dict(copyright='Test'))
+        self.assertEqual(self.source.coverage,self.source.target)
+        self.assertFalse(self.source.error)
+
+    def test_unsafe_credit_still_rejected(self):
+        self.source.accept_session(self.session)
+        for credit in ('\u200e\n','Provider\x00name',self.source.key,self.source.token):
+            with self.assertRaises(ValueError):
+                self.source.accept_viewport(dict(copyright=credit),self.source.target)
+        self.assertFalse(self.source.credit)
 
     def test_stale_credit_and_zoom_limits(self):
         self.send()

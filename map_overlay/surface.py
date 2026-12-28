@@ -14,7 +14,7 @@ from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, RADIUS, actions, dimensions, distance, footer, read, stored, write
 from .geo import View, Zoom, project, inverse
-from .google import Google, STYLES, api_key
+from .google import Google, NO_IMAGERY, STYLES, api_key
 from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
@@ -59,6 +59,7 @@ class Map(Surface):
         self.view = None
         self.motion = None
         self.pointer = self.cursor = None
+        self.previous_map = self.failed_map = None
 
     @property
     def display(self):
@@ -217,14 +218,46 @@ class Map(Surface):
     def choose(self,i):
         item = self.options[i][0]
         self.menu.reset([])
+        if item in maps.all()+self.google:
+            self.select_map(item)
+        elif item in layers.all():
+            self.failed_map = None
+            self.status = ''
+            self.layer = '' if self.layer==item.id else item.id
+            self.layout(self.session.frame)
+
+    def select_map(self,item):
         if isinstance(item,Google) and (item not in self.google or item.unavailable(self.prefs)):
             return
         self.status = ''
-        if item in maps.all()+self.google:
-            self.source = item
-        elif item in layers.all():
-            self.layer = '' if self.layer==item.id else item.id
+        self.failed_map = None
+        if not isinstance(item,Google):
+            self.previous_map = None
+        elif self.source is not item and (not isinstance(self.source,Google) or self.source.credit):
+            self.previous_map = self.source,self.layer
+        self.source = item
         self.layout(self.session.frame)
+
+    def check_map_switch(self):
+        # A failed first session or viewport must not strand the picker on
+        # an empty canvas. Consume the fallback once, even if it also fails.
+        if not self.previous_map:
+            if self.failed_map and isinstance(self.source,Google) and self.source.error:
+                # Retry must now address the visible map's own failure.
+                self.failed_map = None
+                self.status = ''
+            return
+        if self.source.credit or self.source.error==NO_IMAGERY:
+            self.previous_map = None
+            return
+        if not self.source.error:
+            return
+        self.failed_map = self.source
+        self.status = self.source.style.title()+' · '+self.source.error
+        self.source,self.layer = self.previous_map
+        self.previous_map = None
+        self.layout(self.session.frame)
+        self.session.invalidate()
 
     def layout_menu(self):
         r = self.view.rect
@@ -255,6 +288,9 @@ class Map(Surface):
         self.root.rect = frame.available
         key = '' if self.point else api_key(self.prefs)
         if key!=(self.google[0].key if self.google else ''):
+            if self.failed_map:
+                self.status = ''
+            self.previous_map = self.failed_map = None
             self.google = tuple(Google(style,key) for style in STYLES) if key else ()
             self.menu.reset([])
         if self.source not in self.google:
@@ -367,7 +403,7 @@ class Map(Surface):
         failure = next(iter(self.tiles.failed.values()),'')
         if isinstance(self.source,Google):
             failure = self.source.error or failure
-        retry = (self.point and self.point.retryable) or (failure and not self.warning)
+        retry = (self.point and self.point.retryable) or ((failure or self.failed_map) and not self.warning)
         self.retry.visible = bool(retry) and not self.blocked and self.root.rect.height>=260
         self.message = self.warning or self.status or self.services[-1] or (
             'Waiting for import…' if self.queue.waiting else failure)
@@ -380,7 +416,9 @@ class Map(Surface):
             self.session.invalidate()
 
     def retry_map(self):
-        if self.point and self.point.retryable:
+        if self.failed_map:
+            self.select_map(self.failed_map)
+        elif self.point and self.point.retryable:
             self.point.select(self.point.current)
             self.refresh()
             return
@@ -460,6 +498,7 @@ class Map(Surface):
         art = self.news.tick(not work and not self.motion)
         if not polled or (self.queue.todo and not self.queue.active):
             self.queue.step(busy)
+        self.check_map_switch()
         self.refresh()
         self.preparing = (work and (bool(self.tiles.ready) or not self.queue)) or art
         return .01 if self.preparing else .05 if self.queue or self.tiles.panning else .2

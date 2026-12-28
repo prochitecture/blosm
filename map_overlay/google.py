@@ -13,6 +13,7 @@ from .geo import inverse
 
 BASE = 'https://tile.googleapis.com'
 STYLES = ('Roadmap','Satellite','Hybrid')
+NO_IMAGERY = 'No imagery here. Zoom out'
 
 
 def api_key(prefs):
@@ -66,6 +67,7 @@ class Google:
         self.token,self.expiry = '',0
         self.pending = self.target = self.coverage = None
         self.error = self.credit = ''
+        self.failed_viewport = None
         self.regions = []
 
     def unavailable(self,prefs):
@@ -76,6 +78,7 @@ class Google:
         queue.retain('google')
         self.target = None
         self.error = ''
+        self.failed_viewport = None
         self.clear_viewports()
 
     def clear_viewports(self):
@@ -99,8 +102,9 @@ class Google:
             return
         z,x,y = zip(*(key[-3:] for key in visible))
         target = (z[0],min(x),min(y),max(x),max(y))
-        if target!=self.target and self.error=='No imagery here. Zoom out':
+        if self.failed_viewport and target!=self.failed_viewport:
             self.error = ''
+            self.failed_viewport = None
         self.target = target
 
     def session_request(self):
@@ -129,18 +133,30 @@ class Google:
 
     def accept_viewport(self,data,target,headers=None):
         text = data['copyright']
-        if (not isinstance(text,str) or not text.strip() or len(text)>1024
-                or not text.replace('\xa0',' ').isprintable() or self.key in text or self.token in text):
+        if not isinstance(text,str) or len(text)>1024:
+            raise ValueError()
+        # Attribution is rendered as single-line labels. Normalize Unicode
+        # spaces and line breaks while keeping all provider names and symbols.
+        text = ' '.join(text.replace('\u200e','').replace('\u200f','').split())
+        if not text.isprintable() or not text or self.key in text or self.token in text:
             raise ValueError()
         rects = data.get('maxZoomRects',[])
         if not isinstance(rects,list) or len(rects)>self.max_regions:
             raise ValueError()
         regions = []
         for r in rects:
-            if r['maxZoom']>=target[0]:
+            limit = r['maxZoom']
+            if isinstance(limit,str) and limit.isdecimal():
+                limit = int(limit)
+            if isinstance(limit,float) and limit.is_integer():
+                limit = int(limit)
+            if type(limit) is not int or limit<0:
+                raise ValueError()
+            if limit>=target[0]:
                 regions.append(tuple(float(r[k]) for k in ('west','south','east','north')))
         if rects and not regions:
-            self.error = 'No imagery here. Zoom out'
+            self.error = NO_IMAGERY
+            self.failed_viewport = target
             return
         self.coverage,self.credit,self.regions = target,text,regions
         self.viewports.pop(target,None)
@@ -213,7 +229,11 @@ class Google:
                     else:
                         self.accept_session(data)
                 except (KeyError,ValueError,TypeError,OverflowError,RecursionError):
-                    self.error = 'Invalid Google Maps reply'
+                    if target:
+                        self.error = 'Invalid Google viewport data'
+                        self.failed_viewport = target
+                    else:
+                        self.error = 'Invalid Google session data'
             session.invalidate()
 
         if queue.offer(key,request,done):

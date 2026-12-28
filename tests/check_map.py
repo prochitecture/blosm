@@ -376,6 +376,30 @@ def google_maps(s):
         y = rect.y+rect.height/2 if row is None else rect.y+rect.height-(row+.5)*m.menu.row
         for value in ('PRESS','RELEASE'):
             dispatch(s,'LEFTMOUSE',value,x,y)
+    satellite = m.google[1]
+    center,zoom = m.view.center,m.view.zoom
+    # Serve viewport JSON in place of session data, then the reverse on Retry.
+    with patch.object(satellite,'session_request',return_value=satellite.get('/tile/v1/viewport')):
+        press(m.source_button.rect)
+        press(m.menu.rect,2)
+        yield from settle(s)
+    check('bad session restores OSM',m.source.id=='osm' and m.tiles.frame and m.retry.visible
+          and 'session' in m.message and m.failed_map is satellite and m.search.service.provider)
+    with patch.object(satellite,'get',return_value=satellite.session_request()):
+        press(m.retry.rect)
+        yield from settle(s)
+    check('bad viewport restores OSM',m.source.id=='osm' and m.tiles.frame and m.retry.visible
+          and 'viewport' in m.message and m.failed_map is satellite and not m.tiles.transient)
+    check('failed switch retains area and view',(m.draft.bounds,m.view.center,m.view.zoom)==(old,center,zoom))
+    screenshot('satellite-recovery')
+    press(m.retry.rect)
+    yield from settle(s)
+    check('retry opens Satellite',m.source is satellite and m.tiles.frame and not m.failed_map
+          and not m.message and not m.retry.visible and m.draft.bounds==old)
+    press(m.source_button.rect)
+    press(m.menu.rect,0)
+    yield from settle(s)
+    check('map menu works after retry',m.source.id=='osm' and m.tiles.frame and m.draft.bounds==old)
     for i,style in enumerate(('Roadmap','Satellite','Hybrid'),1):
         press(m.source_button.rect)
         check('menu offers '+style,m.menu.visible and m.menu.labels[i]=='Google '+style)
@@ -470,6 +494,28 @@ def google_maps(s):
     yield from settle(s)
     check('replacement key also reuses tiles and viewport',m.queue.submissions==sent
           and all(m.tiles.textures[k] is ref for k,ref in original.items()))
+    roadmap,satellite,_ = m.google
+    with patch.object(satellite,'get',return_value=satellite.session_request()):
+        press(m.source_button.rect)
+        press(m.menu.rect,2)
+        yield from settle(s)
+    check('failed Satellite restores Roadmap',m.source is roadmap and m.tiles.frame
+          and m.failed_map is satellite and m.retry.visible and roadmap.credit)
+    # Neither Google style can load its attribution. Never bounce back and
+    # forth indefinitely, and keep the layer menu usable on the empty map.
+    with patch.object(surface.Google,'get',return_value=satellite.session_request()):
+        press(m.retry.rect)
+        for _ in range(120):
+            yield
+            if m.source is roadmap and roadmap.error and not m.queue:
+                break
+        check('double failure stops on Roadmap',m.source is roadmap and roadmap.error
+              and not m.previous_map and not m.failed_map and not m.queue and m.retry.visible)
+    press(m.source_button.rect)
+    press(m.menu.rect,0)
+    yield from settle(s)
+    check('can leave unavailable Google maps',m.source.id=='osm' and m.tiles.frame
+          and not m.message and m.draft.bounds==old)
     m.tiles.complete = complete
     check('Google tiles never written',not m.tiles.cache.db.execute(
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())
