@@ -722,10 +722,10 @@ def layouts():
         b = source.rect
         check('compact layers icon '+name,source.visible and source.icon=='LAYERS' and not source.label
               and b.width*b.height<75*29)
-        check('layers between actions and zoom '+name,b.x==m.zoom_in.rect.x==m.zoom_out.rect.x
-              and b.y+b.height<m.cancel.rect.y and b.y>m.zoom_in.rect.y+m.zoom_in.rect.height
+        check('layers below zoom '+name,b.x==m.zoom_in.rect.x==m.zoom_out.rect.x
+              and b.y+b.height<m.zoom_out.rect.y
               and not b.overlaps(m.use.rect) and not b.overlaps(m.search.go.rect)
-              and m.zoom_out.rect.y>=m.view.rect.y)
+              and b.y>=m.view.rect.y)
         press(b)
         menu = m.menu.rect
         check('layers menu beside icon '+name,m.menu.visible and m.menu.count==4
@@ -842,15 +842,20 @@ def layouts():
               and not cancel.overlaps(m.zoom_in.rect) and not ok.overlaps(bar.bar))
         check('labeled actions '+name,m.apply.label=='OK' and m.cancel.label=='Cancel' and not m.cancel.icon)
         check('slim footer '+name,bar.bar.height<=60 and not bar.scale.overlaps(bar.credit))
+        plus,minus = m.zoom_in.rect,m.zoom_out.rect
+        check('vertical zoom segments '+name,plus.x==minus.x and plus.width==minus.width
+              and abs(minus.y+minus.height-plus.y)<.01 and plus.y+plus.height<cancel.y
+              and m.zoom_in.corners==(0,0,1,1) and m.zoom_out.corners==(1,1,0,0))
         if args.local:
             with patch.object(m.prefs,'googleMapsApiKey','local-key',create=True):
                 m.layout(s.frame)
+                check('zoom stays put with selector '+name,(m.zoom_in.rect,m.zoom_out.rect)==(plus,minus))
                 check_layers(name)
                 if name in ('wide','hidpi'):
                     screenshot('layers-'+name)
             m.layout(s.frame)
-            check('no empty layers slot '+name,not m.source_button.visible
-                  and abs(m.cancel.rect.y-m.zoom_in.rect.y-m.zoom_in.rect.height-11)<.01)
+            check('zoom stays put without selector '+name,not m.source_button.visible
+                  and (m.zoom_in.rect,m.zoom_out.rect)==(plus,minus))
         d = bar.details
         original = m.draft.bounds,m.view.center,m.view.zoom
         dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)
@@ -1142,6 +1147,19 @@ def scenario():
     for _ in range(5):
         yield
     check('live map',not s.closed and not s.error)
+    plus = m.zoom_in.rect
+    x,y = plus.x+plus.width/2,plus.y
+    zoom,center = m.view.zoom,m.view.center
+    dispatch(s,'LEFTMOUSE','PRESS',x,y+2)
+    dispatch(s,'LEFTMOUSE','RELEASE',x,y-2)
+    check('release across zoom divider does nothing',m.view.zoom==zoom)
+    for dy,button,level in ((1,m.zoom_in,zoom+1),(-1,m.zoom_out,zoom)):
+        dispatch(s,'MOUSEMOVE','NOTHING',x,y+dy)
+        check('zoom segment hover '+button.key,m.router.hover is button)
+        for value in ('PRESS','RELEASE'):
+            dispatch(s,'LEFTMOUSE',value,x,y+dy)
+        yield from settle(s)
+        check('centered zoom '+button.key,m.view.zoom==level and m.view.center==center and read(settings)==b)
     m.search.input.set('48.86, 2.35')
     m.search.submit()
     check('local latitude, longitude',m.view.zoom==15 and m.draft.bounds==b and not m.queue)

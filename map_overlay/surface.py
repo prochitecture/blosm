@@ -88,6 +88,8 @@ class Map(Surface):
         self.credit = button('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
         self.zoom_in = button('plus','+',lambda:self.zoom(1))
         self.zoom_out = button('minus','−',lambda:self.zoom(-1))
+        self.zoom_in.corners = (0,0,1,1)
+        self.zoom_out.corners = (1,1,0,0)
         self.retry = button('retry','Retry',self.retry_map)
         self.source_button = (button('source','',self.source_menu,'LAYERS') if self.draft else
                               button('source','Map',self.source_menu,'DOWN'))
@@ -224,16 +226,20 @@ class Map(Surface):
             self.menu.reset([])
             return
         x,width,top = r.x+10,min(345,r.width-20),r.y+r.height-87
+        bottom = r.y+4
         if self.draft:
             # Open beside the layers button, leaving the zoom column clear.
             b = self.source_button.rect
             widest = max((self.measure(label) for label in self.menu.labels),default=0)
             width = min(max(180,widest+24),345,b.x-6-x)
             x = b.x-6-width
-            if x>=self.use.rect.x+self.use.rect.width+6:
-                top = b.y+b.height
-        height = max(0,top-r.y-4)
-        self.menu.layout(Rect(x,r.y+4,width,height),row=30 if height>=120 else 22)
+            # On short maps raise the menu above the credit without covering
+            # the toolbar. Keep it aligned to the icon when space permits.
+            if not self.footer:
+                bottom = self.credit.rect.y+self.credit.rect.height+6
+            top = min(top,max(b.y+b.height,bottom+len(self.menu.labels)*22))
+        height = max(0,top-bottom)
+        self.menu.layout(Rect(x,bottom,width,height),row=30 if height>=120 else 22)
 
     def measure(self, text):
         return self.session.painter.measure(text,self.session.frame.scale,self.font)
@@ -313,16 +319,14 @@ class Map(Surface):
         for b in (self.mode,self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
         self.source_button.visible &= bool(self.google or len(maps.all())>1 or layers.all())
-        zoom_top = top-43
+        self.zoom_in.rect = Rect(right-32,top-74,32,31)
+        self.zoom_out.rect = Rect(right-32,self.zoom_in.rect.y-31,32,31)
         if self.point:
             self.mode.visible = self.fit.visible = self.use.visible = False
             self.source_button.visible &= w>=360 and self.provider is None
             self.source_button.rect = Rect(x+218,top-71,75,29)
         elif self.source_button.visible:
-            self.source_button.rect = Rect(right-32,zoom_top-32,32,32)
-            zoom_top = self.source_button.rect.y-8
-        self.zoom_in.rect = Rect(right-32,zoom_top-31,32,31)
-        self.zoom_out.rect = Rect(right-32,zoom_top-64,32,31)
+            self.source_button.rect = Rect(right-32,self.zoom_out.rect.y-40,32,32)
         self.notice = Rect(x+10,top-109,min(365,w-60),30)
         self.retry.rect = Rect(self.notice.x+self.notice.width-68,self.notice.y+2,66,26)
         self.search.service.configure(self.source)

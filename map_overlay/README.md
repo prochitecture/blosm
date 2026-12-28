@@ -13,7 +13,8 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
 - Enter a place name and submit with Enter or the magnifier. Use the arrow keys
   and Enter or click a result. Entering decimal **latitude, longitude** centers
   the map locally. The rectangle stays where you left it.
-- Wheel zooms around the pointer. The + and − buttons zoom about the map center.
+- Wheel zooms around the pointer. The vertical zoom control at the top right
+  zooms about the map center. Click **+** above the divider or **−** below it.
   Drag with the middle button, or press **Pan** for left-button panning. Choose
   **Draw** to resume editing. Drag outside the rectangle to redraw, inside to
   move, or on an edge or corner handle to resize.
@@ -31,7 +32,7 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
 - **OK** keeps the current coordinates and closes the map. **Cancel** restores
   all four coordinates from when you opened the map, including any you edited
   in the sidebar. The two actions share a segmented control at the top right
-  above the zoom buttons. In narrow views, **✓** keeps the selection and
+  above the zoom control. In narrow views, **✓** keeps the selection and
   **×** cancels. Hover over either segment for its description.
   Esc first dismisses a gesture,
   popup or focused editor. With none active, Esc over the map cancels the selection.
@@ -54,8 +55,8 @@ The scale approximates the center latitude.
 
 OpenStreetMap Standard remains the default. Enter a **Google Maps API key**
 in Blosm preferences with access to Google's [Map Tiles API](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
-The area picker then shows a stacked layers icon below **OK** and **Cancel**,
-above the zoom buttons. Hover to see the current map. Click to open the
+The area picker then shows a stacked layers icon below the zoom control.
+Hover to see the current map. Click to open the
 menu, where a checkmark identifies the selected map. Choose **Google
 Roadmap**, **Google Satellite** or **Google Hybrid**. Each style opens
 immediately with session-only GPU and viewport caching.
