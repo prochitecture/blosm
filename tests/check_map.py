@@ -1085,10 +1085,10 @@ def layouts():
         r = m.view.rect
         m.handle(InputEvent('LEFTMOUSE','PRESS',r.x+42,r.y+95,shift=True))
         check('Shift draws '+name,m.cursor=='CROSSHAIR' and m.draft.action=='new')
-        dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y+5)
-        check('stable while dragging '+name,m.details==d and m.draft.bounds!=original[0]
+        dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y-5)
+        check('draw below bottom panes '+name,m.details==d and m.draft.bounds!=original[0]
               and m.draft.bounds==read(window.scene.blosm)
-              and m.draft.geometry(m.view)[0].y>=d.y+d.height+5)
+              and abs(m.draft.geometry(m.view)[0].y-(d.y-5))<1)
         if name=='wide':
             s.invalidate()
             yield
@@ -1232,6 +1232,22 @@ def check_resize(s,settings):
               and all(getattr(before,k)==getattr(after,k) for k in ('west','south','east','north') if k!=field))
         m.escape()
         check('cancel edge drag '+side,m.cursor is None and read(settings)==before)
+    # A captured drag can cross either pane and continue to the map edge.
+    grip = m.draft.move_handle(r,m.view.rect)
+    for action,(i,j),pane in (
+            ('sw',corners['sw'],m.details),('se',corners['se'],m.credit.rect),
+            ('s',(x,r.y),m.details),('move',(grip.x+12,grip.y+12),m.credit.rect)):
+        dispatch(s,'LEFTMOUSE','PRESS',i,j)
+        end_x = pane.x+pane.width/2
+        for end_y in (pane.y+pane.height/2,pane.y-5):
+            dispatch(s,'MOUSEMOVE','NOTHING',end_x,end_y)
+            south = m.display.point(end_x,end_y).lat
+            if action=='move':
+                south += before.south-m.display.point(i,j).lat
+            check('drag '+action+' through bottom controls '+str(end_y),m.draft.action==action
+                  and read(settings)==m.draft.bounds and abs(m.draft.bounds.south-south)<1e-5)
+        m.escape()
+        check('cancel bottom drag '+action,read(settings)==before)
     dispatch(s,'MOUSEMOVE','NOTHING',r.x,y)
     m.pointer_leave()
     check('cursor restored on leave',m.cursor is None)

@@ -653,7 +653,6 @@ class Map(Surface):
                             self.session.request_animation()
                         self.plan(panning=True)
                     else:
-                        y = max(y,self.drag_floor)
                         self.draft.drag(self.display.point(x,y))
                         self.publish()
                 if key!='MOUSEMOVE':
@@ -688,13 +687,6 @@ class Map(Surface):
             if not self.panning:
                 self.draft.begin(self.display,x,y,draw=event.shift)
                 self.panning = self.draft.action=='pan'
-                if not self.panning:
-                    # Keep lower handles accessible without snapping an already
-                    # clipped selection back into view at the start of a drag.
-                    floor_y = self.view.rect.y+PANE_CLEARANCE
-                    if self.draft.action=='move':
-                        floor_y += y-self.draft.geometry(self.display)[0].y
-                    self.drag_floor = min(y,floor_y)
         elif 'MOUSE' not in key and not key.startswith(('TRACKPAD','NDOF')):
             return PASS_THROUGH
         return HANDLED

@@ -30,6 +30,8 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   and height. Map attribution sits at the bottom right. The Blosm sidebar
   shows the coordinates.
   Gestures starting on the readout leave the map and selection unchanged.
+  Once you start drawing, moving or resizing the rectangle, you can drag
+  across both bottom controls to the edge of the map.
   The pane hides if there is too little room beside the attribution.
 - **Fit** brings the draft back into view. **Use view** draws an inset rectangle
   in the current view. An invalid starting extent opens a fallback view at
