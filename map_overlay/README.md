@@ -110,7 +110,8 @@ unsupported `Vary` headers are excluded. There is no offline Google map.
 Use **latitude, longitude** for local navigation on Google maps. The built-in
 Nominatim place search is available on OpenStreetMap. Switching back preserves
 the selection. If a Google map fails to start, the picker restores the
-previous map and **Retry** tries the requested style again. A malformed
+previous map and **Retry** tries the requested style again. Click **×** beside
+**Retry** to dismiss the message and keep working on the current map. A malformed
 viewport reply after startup can be retried by moving to another tile grid.
 If access is denied, check API enablement, billing and key restrictions.
 The map choice affects the area picker only. It does not change the import source.

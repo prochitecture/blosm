@@ -60,6 +60,7 @@ class Map(Surface):
         self.motion = None
         self.pointer = self.cursor = None
         self.previous_map = self.failed_map = None
+        self.dismissed_error = None
 
     @property
     def display(self):
@@ -102,6 +103,7 @@ class Map(Surface):
         self.zoom_in.corners = (0,0,1,1)
         self.zoom_out.corners = (1,1,0,0)
         self.retry = button('retry','Retry',self.retry_map)
+        self.dismiss = button('dismiss_error','',self.dismiss_error,'CLOSE')
         self.source_button = (button('source','',self.source_menu,'LAYERS') if self.draft else
                               button('source','Map',self.source_menu,'DOWN'))
         self.fit = button('fit','Fit',self.fit_draft)
@@ -218,6 +220,10 @@ class Map(Surface):
     def choose(self,i):
         item = self.options[i][0]
         self.menu.reset([])
+        if item is self.source and self.dismissed_error:
+            self.retry_map()
+            return
+        self.dismissed_error = None
         if item in maps.all()+self.google:
             self.select_map(item)
         elif item in layers.all():
@@ -369,7 +375,8 @@ class Map(Surface):
         elif self.source_button.visible:
             self.source_button.rect = Rect(right-32,self.zoom_out.rect.y-40,32,32)
         self.notice = Rect(x+10,top-109,min(365,w-60),30)
-        self.retry.rect = Rect(self.notice.x+self.notice.width-68,self.notice.y+2,66,26)
+        self.dismiss.rect = Rect(self.notice.x+self.notice.width-28,self.notice.y+2,26,26)
+        self.retry.rect = Rect(self.dismiss.rect.x-69,self.dismiss.rect.y,66,26)
         self.search.service.configure(self.source)
         self.search.layout()
         self.layout_menu()
@@ -404,7 +411,6 @@ class Map(Surface):
         if isinstance(self.source,Google):
             failure = self.source.error or failure
         retry = (self.point and self.point.retryable) or ((failure or self.failed_map) and not self.warning)
-        self.retry.visible = bool(retry) and not self.blocked and self.root.rect.height>=260
         self.message = self.warning or self.status or self.services[-1] or (
             'Waiting for import…' if self.queue.waiting else failure)
         if isinstance(self.source,Google) and not self.message:
@@ -412,8 +418,24 @@ class Map(Surface):
                 self.message = 'Offline in Blender'
             elif self.source.pending and self.source.coverage!=self.source.target:
                 self.message = 'Loading '+self.source.name+'…'
+        if self.dismissed_error:
+            if retry and self.dismissed_error==(self.message,self.point and self.point.generation):
+                self.message = ''
+                retry = False
+            else:
+                self.dismissed_error = None
+        self.retry.visible = self.dismiss.visible = bool(retry) and not self.blocked and self.root.rect.height>=260
         if self.message != old:
             self.session.invalidate()
+
+    def dismiss_error(self):
+        if self.failed_map:
+            self.failed_map = None
+            self.status = ''
+        else:
+            # Keep the failed request stopped while hiding its notice across ticks.
+            self.dismissed_error = (self.message,self.point and self.point.generation)
+        self.refresh()
 
     def retry_map(self):
         if self.failed_map:
@@ -686,7 +708,8 @@ class Map(Surface):
                 if self.message and (self.footer or r.height>235):
                     n = self.notice
                     painter.panel(n)
-                    painter.label(Rect(n.x,n.y,n.width-(70 if self.retry.visible else 0),n.height),
+                    width = self.retry.rect.x-n.x-2 if self.retry.visible else n.width
+                    painter.label(Rect(n.x,n.y,width,n.height),
                                   self.message,center=False,small=True)
             if self.footer:
                 painter.rect(self.footer.bar,(*painter.theme.panel.background[:3],1))

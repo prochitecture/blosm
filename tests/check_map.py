@@ -391,7 +391,25 @@ def google_maps(s):
     check('bad viewport restores OSM',m.source.id=='osm' and m.tiles.frame and m.retry.visible
           and 'viewport' in m.message and m.failed_map is satellite and not m.tiles.transient)
     check('failed switch retains area and view',(m.draft.bounds,m.view.center,m.view.zoom)==(old,center,zoom))
+    close = m.dismiss.rect
+    check('separate notice actions',m.dismiss.visible and m.dismiss.icon=='CLOSE'
+          and not close.overlaps(m.retry.rect) and close.x+close.width<=m.notice.x+m.notice.width
+          and m.root.hit(close.x+13,close.y+13) is m.dismiss)
     screenshot('satellite-recovery')
+    sent = m.queue.submissions
+    press(close)
+    yield from settle(s)
+    check('dismiss keeps restored map without retry',not m.failed_map and not m.message
+          and not m.retry.visible and not m.dismiss.visible and m.queue.submissions==sent
+          and (m.source.id,m.draft.bounds,m.view.center,m.view.zoom)==('osm',old,center,zoom)
+          and m.root.hit(close.x+13,close.y+13) is None)
+    screenshot('satellite-dismissed')
+    with patch.object(satellite,'get',return_value=satellite.session_request()):
+        press(m.source_button.rect)
+        press(m.menu.rect,2)
+        yield from settle(s)
+    check('new failure shows notice again',m.failed_map is satellite and 'viewport' in m.message
+          and m.retry.visible and m.dismiss.visible)
     press(m.retry.rect)
     yield from settle(s)
     check('retry opens Satellite',m.source is satellite and m.tiles.frame and not m.failed_map
@@ -511,6 +529,11 @@ def google_maps(s):
                 break
         check('double failure stops on Roadmap',m.source is roadmap and roadmap.error
               and not m.previous_map and not m.failed_map and not m.queue and m.retry.visible)
+        sent = m.queue.submissions
+        press(m.dismiss.rect)
+        m.refresh()
+        check('persistent error stays dismissed',not m.message and not m.dismiss.visible
+              and not m.retry.visible and roadmap.error and m.queue.submissions==sent)
     press(m.source_button.rect)
     press(m.menu.rect,0)
     yield from settle(s)
