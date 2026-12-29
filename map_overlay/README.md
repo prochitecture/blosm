@@ -26,11 +26,11 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   Drag anywhere along an edge to resize. Left and right edges show a
   horizontal resize arrow. Top and bottom edges show a vertical one.
   At a corner, the four-way arrow indicates that dragging resizes both dimensions.
-- The footer shows the selected width, height and area alongside the map
-  scale and attribution. They share one row in wide views and two in
-  narrower views. The Blosm sidebar shows the coordinates.
+- The pane at the bottom left shows the selection's approximate width
+  and height. Map attribution sits at the bottom right. The Blosm sidebar
+  shows the coordinates.
   Gestures starting on the readout leave the map and selection unchanged.
-  In very small views the readout is hidden to preserve drawing space.
+  The pane hides if there is too little room beside the attribution.
 - **Fit** brings the draft back into view. **Use view** draws an inset rectangle
   in the current view. An invalid starting extent opens a fallback view at
   40° N, 0° E, zoom 2. Draw a valid rectangle before applying.
@@ -55,9 +55,8 @@ Locations are WGS84 decimal degrees, limited to Web Mercator
 are invalid. Both the original draft and its Blender binary32 representation
 must be valid. A provider with `uses_extent` may return an additional error
 string from `validate_extent(bounds)`. Measurements use a sphere of mean
-radius 6,371,008.8 m. Width follows the middle parallel, height the meridian,
-and area equals R² Δlongitude (sin north − sin south), with angles in radians.
-The scale approximates the center latitude.
+radius 6,371,008.8 m. Width follows the middle parallel and height follows
+the meridian. The point picker keeps a scale bar at the map's center latitude.
 
 ## Google 2D maps
 
@@ -125,8 +124,8 @@ The map choice affects the area picker only. It does not change the import sourc
 ## Zoom and tile loading
 
 The wheel, + and − ease into the next level over about 210 ms. A second
-wheel step starts from the frame on screen, even on a reversal. The selection,
-scale and mouse coordinates follow that same projection. Local **Fit** and
+wheel step starts from the frame on screen, even on a reversal. The selection
+and mouse coordinates follow that same projection. Local **Fit** and
 search changes can animate too. Distant destinations open directly.
 
 The map uses the shared viewport animation timer. It waits about 80 ms for
@@ -213,12 +212,12 @@ never opens a popup automatically. Collapsing the list keeps it closed
 on subsequent openings. Point picking does not change this setting.
 
 News fills the left edge of the map viewport from top to bottom,
-alongside the map and its footer. Use the left arrow at the top left of
+alongside the map. Use the left arrow at the top left of
 **What's new** to collapse it. The **News** button to the left of the search field
 reopens it. The background continues behind Blender's header, with the
 collapse arrow just below the header. The column narrows toward 30% of
 the available width, down to 228 logical pixels. In smaller views the
-list stops above the shared footer. Initial selection and Fit use the
+list stops above the dimensions and attribution. Initial selection and Fit use the
 map space to the right of the list in both layouts.
 
 Each card places its category tag at the top left of the thumbnail or

@@ -10,7 +10,7 @@ from fixture.map_overlay.geo import LIMIT, GeoPoint, GeoBounds, View
 from fixture.map_overlay.sources import Standard
 from fixture.map_overlay.tiles import Tiles
 from fixture.map_overlay.cache import Cache, expiry, validators
-from fixture.map_overlay.area import Draft, actions, dimensions, footer
+from fixture.map_overlay.area import Draft, actions, bottom_panes, dimensions
 
 
 class Area(unittest.TestCase):
@@ -29,31 +29,30 @@ class Area(unittest.TestCase):
                 self.assertEqual((ok.width,cancel.width),(30,30) if compact else (58,66))
                 self.assertEqual(compact,width-inset<444)
 
-    def test_measurements_outside_canvas(self):
-        for width in (374,450,546,640,720,1056):
+    def test_bottom_panes(self):
+        for width in (300,374,450,546,640,720,1056):
             for cw in (90,196,209):
                 r = Rect(15,10,width,285)
-                f = footer(r,cw)
-                self.assertEqual(f.canvas.y+f.canvas.height,295)
-                self.assertEqual(f.canvas.y,f.bar.y+f.bar.height)
-                boxes = [f.details,f.credit,f.scale]
-                self.assertEqual(f.bar.height,40 if width>=720 or (width==640 and cw==90) else 60)
-                for i,b in enumerate(boxes):
-                    self.assertFalse(f.canvas.overlaps(b))
-                    self.assertTrue(f.bar.contains(b.x,b.y))
-                    self.assertLessEqual(b.x+b.width,r.x+r.width)
-                    self.assertLessEqual(b.y+b.height,f.canvas.y)
-                    self.assertFalse(any(b.overlaps(c) for c in boxes[:i]),f)
-        self.assertIsNone(footer(Rect(0,0,350,400),196))
-        self.assertIsNone(footer(Rect(0,0,600,250),196))
+                pane,credit = bottom_panes(r,190,cw)
+                self.assertEqual(credit.x+credit.width,r.x+width-10)
+                self.assertEqual(credit.y,r.y+10)
+                self.assertEqual(bool(pane),width>=190+cw+28)
+                if pane:
+                    self.assertEqual((pane.x,pane.y),(r.x+10,r.y+10))
+                    self.assertFalse(pane.overlaps(credit))
+        self.assertIsNone(bottom_panes(Rect(0,0,600,190),190,196)[0])
 
-    def test_fit_with_footer(self):
-        r = footer(Rect(15,10,546,285),196).canvas
+    def test_dimensions_only(self):
+        self.assertEqual(dimensions(GeoBounds(0,0,1,1)),'≈ 111.19 km × 111.20 km')
+        self.assertEqual(dimensions(GeoBounds(0,0,.001,.002)),'≈ 111.2 m × 222.4 m')
+
+    def test_fit_above_panes(self):
+        r = Rect(15,10,546,285)
         v = View(r)
         d = Draft(GeoBounds(-74.04344,40.73054,-73.95211,40.76210))
-        v.fit(d.bounds,top=92,bottom=18)
+        v.fit(d.bounds,top=92,bottom=48)
         rect,_ = d.geometry(v)
-        self.assertGreaterEqual(rect.y,r.y+18)
+        self.assertGreaterEqual(rect.y,r.y+48)
         self.assertLessEqual(rect.y+rect.height,r.y+r.height-92)
         self.assertGreater(rect.height,50)
 

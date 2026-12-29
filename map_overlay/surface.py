@@ -12,7 +12,7 @@ from ..viewport.raster import Raster
 from ..viewport.session import Surface
 from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
-from .area import Draft, RADIUS, actions, dimensions, distance, footer, read, stored, write
+from .area import Draft, RADIUS, actions, bottom_panes, dimensions, distance, read, stored, write
 from .geo import View, Zoom, project, inverse
 from .google import Google, STYLES, api_key
 from .runtime import preferences, tile_cache, target
@@ -23,6 +23,8 @@ from .search import Bar
 # Allow a docked column by default. Only restore a popup left open by the user.
 # None means collapsed. Shared across windows and .blend files for this session.
 _area_news_layout = 'column'
+DRAW_HINT = 'Shift-drag to draw an area'
+PANE_CLEARANCE = 48  # 28-high panes with a 10-pixel margin above and below.
 
 AREA_CURSORS = {
     'pan':'HAND', 'move':'SCROLL_XY', 'new':'CROSSHAIR',
@@ -57,6 +59,7 @@ class Map(Surface):
         self.requires_object_mode = provider is not None
         self.layer = layer
         self.view = None
+        self.fitted = None
         self.motion = None
         self.zoom_anchor = None
         self.pointer = self.cursor = None
@@ -163,7 +166,7 @@ class Map(Surface):
         if not self.draft.error():
             box,_ = self.draft.geometry(self.view)
             r = self.view.rect
-            if (box.x < r.x+8 or box.x+box.width > r.x+r.width-8 or box.y < r.y+8
+            if (box.x < r.x+8 or box.x+box.width > r.x+r.width-8 or box.y < r.y+PANE_CLEARANCE
                     or box.y+box.height > r.y+r.height-self.fit_top() or max(box.width,box.height) < 20):
                 self.fit_draft()
         self.refresh()
@@ -197,12 +200,13 @@ class Map(Surface):
 
     def fit_top(self):
         # Leave room for the status strip and Retry when they cover the map.
-        if self.footer and (not self.online or getattr(self,'message','')):
+        if self.view.rect.height>235 and (not self.online or getattr(self,'message','')):
             return 126
         return 92
 
     def fit_bounds(self):
-        self.view.fit(self.draft.bounds,top=self.fit_top(),bottom=18 if self.footer else 85)
+        self.view.fit(self.draft.bounds,top=self.fit_top(),bottom=PANE_CLEARANCE)
+        self.fitted = self.draft.bounds,self.view.center,self.view.zoom
 
     def use_view(self):
         self.draft.use_view(self.display)
@@ -281,8 +285,7 @@ class Map(Surface):
             x = b.x-6-width
             # On short maps raise the menu above the credit without covering
             # the toolbar. Keep it aligned to the icon when space permits.
-            if not self.footer:
-                bottom = self.credit.rect.y+self.credit.rect.height+6
+            bottom = self.credit.rect.y+self.credit.rect.height+6
             top = min(top,max(b.y+b.height,bottom+len(self.menu.labels)*22))
         height = max(0,top-bottom)
         self.menu.layout(Rect(x,bottom,width,height),row=30 if height>=120 else 22)
@@ -308,20 +311,18 @@ class Map(Surface):
         services = self.identity()
         self.credit.label = self.source.attribution[0]
         cw = self.measure(self.credit.label)+22
-        # Compact news shares the full-width footer, but reserves map space.
-        self.footer = footer(frame.available,cw) if self.draft else None
-        r = self.news.layout(frame.available,self.footer.bar.height if self.footer else 0,
-                             restore=self.pending_news_layout)
-        if self.draft and r != frame.available:
-            self.footer = footer(r,cw)
-        canvas = self.footer.canvas if self.footer else r
+        # A compact news popup leaves both bottom corners accessible.
+        copyright_height = 44 if isinstance(self.source,Google) and frame.available.height>=280 else 0
+        bottom = PANE_CLEARANCE+copyright_height if self.draft else 60
+        r = self.news.layout(frame.available,bottom,restore=self.pending_news_layout)
+        self.copyright = None
+        if copyright_height:
+            self.copyright = Rect(r.x,r.y,r.width,copyright_height)
+            r = Rect(r.x,r.y+copyright_height,r.width,r.height-copyright_height)
+        canvas = r
         if self.news.popup:
             inset = self.news.rect.width
             canvas = Rect(canvas.x+inset,canvas.y,canvas.width-inset,canvas.height)
-        self.copyright = None
-        if isinstance(self.source,Google) and self.footer and canvas.height>=224:
-            self.copyright = Rect(canvas.x,canvas.y,canvas.width,44)
-            canvas = Rect(canvas.x,canvas.y+44,canvas.width,canvas.height-44)
         # On the first opening an uncached feed can arrive after the initial
         # fit. Fit to the remaining canvas just as for a cached column.
         showing_news = self.pending_news_layout is not None and self.news.visible
@@ -338,8 +339,15 @@ class Map(Surface):
         if self.motion and (self.view.rect!=canvas or services!=self.services):
             self.motion = None
         self.services = services
+        # Preserve a deliberate pan or zoom. A fitted view can shrink enough
+        # on a UI scale change to put its lower handles behind the panes.
+        shorter = canvas.height<self.view.rect.height
         self.view.rect = canvas
         self.view.configure(self.source)
+        if (shorter and self.draft and not self.drag
+                and self.fitted==(self.draft.bounds,self.view.center,self.view.zoom)
+                and self.draft.geometry(self.view)[0].y<canvas.y+PANE_CLEARANCE):
+            self.fit_bounds()
         x,y,w,h = r.x,r.y,r.width,r.height
         right,top = x+w-10,y+h-10
         self.blocked = w < cw+20 or h < 180
@@ -356,9 +364,11 @@ class Map(Surface):
             self.cancel.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
         self.cancel.label = '' if compact else 'Cancel'
         self.cancel.icon = 'CLOSE' if compact else None
-        if self.footer:
-            self.credit.rect = self.footer.credit
-            self.scale_box = self.footer.scale
+        self.details = self.scale_box = None
+        if self.draft:
+            # Size once for the widest distances so the pane never shifts during a drag.
+            width = max(self.measure('≈ 88888.88 km × 88888.88 km'),self.measure(DRAW_HINT))+18
+            self.details,self.credit.rect = bottom_panes(r,width,cw)
         else:
             self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
             self.scale_box = Rect(x+16+cw,y+10,112,27) if w>cw+320 else None
@@ -580,8 +590,9 @@ class Map(Surface):
 
     def over_control(self, x, y):
         return (any(w.contains(x,y) for w in self.root.leaves())
+                or self.details and self.details.contains(x,y)
                 or self.scale_box and self.scale_box.contains(x,y)
-                or self.message and (self.footer or self.view.rect.height>235) and self.notice.contains(x,y)
+                or self.message and self.view.rect.height>235 and self.notice.contains(x,y)
                 or self.search.hint and self.search.info.contains(x,y))
 
     def update_cursor(self):
@@ -645,8 +656,7 @@ class Map(Surface):
                             self.session.request_animation()
                         self.plan(panning=True)
                     else:
-                        if self.footer:
-                            y = max(y,self.view.rect.y+8)
+                        y = max(y,self.drag_floor)
                         self.draft.drag(self.display.point(x,y))
                         self.publish()
                 if key!='MOUSEMOVE':
@@ -681,6 +691,13 @@ class Map(Surface):
             if not self.panning:
                 self.draft.begin(self.display,x,y,draw=event.shift)
                 self.panning = self.draft.action=='pan'
+                if not self.panning:
+                    # Keep lower handles accessible without snapping an already
+                    # clipped selection back into view at the start of a drag.
+                    floor_y = self.view.rect.y+PANE_CLEARANCE
+                    if self.draft.action=='move':
+                        floor_y += y-self.draft.geometry(self.display)[0].y
+                    self.drag_floor = min(y,floor_y)
         elif 'MOUSE' not in key and not key.startswith(('TRACKPAD','NDOF')):
             return PASS_THROUGH
         return HANDLED
@@ -693,7 +710,7 @@ class Map(Surface):
             return False
         if self.source.coverage is None:
             return False
-        # The footer always shows Google Maps. With no additional credits
+        # The attribution button shows Google Maps. With no additional credits
         # from either grid, identify the style in the reserved strip.
         text = ' · '.join(filter(None,(self.tiles.transition_credit,self.source.credit))) or self.source.name
         width = bar.width-20
@@ -723,16 +740,16 @@ class Map(Surface):
                     self.tiles.draw(painter)
                 if self.draft:
                     self.draft.draw(painter,self.display)
-                if self.message and (self.footer or r.height>235):
+                if self.message and r.height>235:
                     n = self.notice
                     painter.panel(n)
                     width = self.retry.rect.x-n.x-2 if self.retry.visible else n.width
                     painter.label(Rect(n.x,n.y,width,n.height),
                                   self.message,center=False,small=True)
-            if self.footer:
-                painter.rect(self.footer.bar,(*painter.theme.panel.background[:3],1))
-                text = 'Shift-drag to draw an area' if self.draft.error() else dimensions(self.draft.bounds)
-                painter.label(self.footer.details,text)
+            if self.details:
+                text = DRAW_HINT if self.draft.error() else dimensions(self.draft.bounds)
+                painter.panel(self.details)
+                painter.label(self.details,text)
             if self.scale_box:
                 self.draw_scale(painter)
         self.root.draw(painter,self.router)

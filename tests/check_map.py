@@ -221,7 +221,7 @@ def check_tile_colors(m,pixels):
             # PNG rows count down from the top. Framebuffer rows count up.
             x = r.x+(u+.5)*r.width/256
             y = r.y+(255.5-v)*r.height/256
-            if (alpha!=1 or not canvas.contains(x,y) or
+            if (alpha!=1 or not canvas.contains(x,y) or m.over_control(x,y) or
                     y>canvas.y+canvas.height-130 or y<canvas.y+5 or
                     selection.x-10<x<selection.x+selection.width+10):
                 continue
@@ -439,6 +439,8 @@ def google_maps(s):
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
         if style=='Satellite':
             check('Satellite keeps base attribution',m.credit.visible and m.credit.label=='Google Maps')
+            check('dimensions clear of Satellite attribution',m.details and not m.scale_box
+                  and not m.details.overlaps(m.copyright) and not m.details.overlaps(m.credit.rect))
             check_tile_colors(m,screenshot('satellite-empty-credit'))
         check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
               and m.search.input.placeholder=='Latitude, longitude' and m.search.input.corners==(1,0,0,1)
@@ -866,7 +868,8 @@ def layouts():
         menu = m.menu.rect
         check('layers menu beside icon '+name,m.menu.visible and m.menu.count==4
               and menu.x+menu.width<b.x and menu.x>=m.view.rect.x
-              and not menu.overlaps(m.use.rect) and not menu.overlaps(m.footer.bar)
+              and not menu.overlaps(m.use.rect) and not menu.overlaps(m.credit.rect)
+              and not menu.overlaps(m.details)
               and not menu.overlaps(m.search.input.rect))
         if name=='medium':
             screenshot('layers-menu')
@@ -1006,13 +1009,14 @@ def layouts():
                   and panel.rect.x==left and panel.rect.x+panel.rect.width==m.view.rect.x
                   and abs(m.view.rect.x+m.view.rect.width-right)<.01
                   and panel.rect.y==available.y and panel.rect.height==available.height
-                  and m.footer.bar.x==m.view.rect.x
+                  and not panel.rect.overlaps(m.details)
                   and panel.rect.x<=panel.close.x<panel.rect.x+16 and not panel.close.overlaps(m.apply.rect))
         else:
             check('compact news on left '+name,not panel.visible and panel.button.visible
                   and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.input.rect))
-        bar = m.footer
-        check('measurements outside canvas '+name,bar and not bar.details.overlaps(m.view.rect))
+        d = m.details
+        check('dimensions on bottom left '+name,d and d.x==m.view.rect.x+10
+              and d.y==available.y+10 and m.view.rect.y==available.y and not m.scale_box)
         ok,cancel = m.apply.rect,m.cancel.rect
         check('actions beside search '+name,m.apply.visible and m.cancel.visible and m.search.visible
               and m.apply.primary and not m.cancel.primary and m.apply.icon=='CHECK'
@@ -1020,9 +1024,14 @@ def layouts():
               and m.apply.corners==(1,0,0,1) and m.cancel.corners==(0,1,1,0)
               and m.search.go.rect.x+m.search.go.rect.width<ok.x
               and abs(cancel.x+cancel.width-right+10)<.01
-              and not cancel.overlaps(m.zoom_in.rect) and not ok.overlaps(bar.bar))
+              and not cancel.overlaps(m.zoom_in.rect) and not ok.overlaps(d))
         check('labeled actions '+name,m.apply.label=='OK' and m.cancel.label=='Cancel' and not m.cancel.icon)
-        check('slim footer '+name,bar.bar.height<=60 and not bar.scale.overlaps(bar.credit))
+        credit = m.credit.rect
+        check('attribution on bottom right '+name,not d.overlaps(credit)
+              and abs(credit.x+credit.width-right+10)<.01 and credit.y==d.y)
+        check('fitted handles clear of panes '+name,all(
+              not d.contains(x,y) and not credit.contains(x,y)
+              for x,y in m.draft.geometry(m.view)[1].values()))
         plus,minus = m.zoom_in.rect,m.zoom_out.rect
         check('vertical zoom segments '+name,plus.x==minus.x and plus.width==minus.width
               and abs(minus.y+minus.height-plus.y)<.01 and plus.y+plus.height<cancel.y
@@ -1037,14 +1046,13 @@ def layouts():
             m.layout(s.frame)
             check('zoom stays put without selector '+name,not m.source_button.visible
                   and (m.zoom_in.rect,m.zoom_out.rect)==(plus,minus))
-        d = bar.details
         original = m.draft.bounds,m.view.center,m.view.zoom
         dispatch(s,'WHEELDOWNMOUSE','PRESS',d.x+10,d.y+10)
         dispatch(s,'LEFTMOUSE','PRESS',d.x+10,d.y+10)
-        check('arrow over footer '+name,m.cursor=='DEFAULT')
+        check('arrow over dimensions '+name,m.cursor=='DEFAULT')
         dispatch(s,'MOUSEMOVE','NOTHING',d.x+80,d.y+90)
         dispatch(s,'LEFTMOUSE','RELEASE',d.x+80,d.y+90)
-        check('footer ignores gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
+        check('dimensions ignore gestures '+name,original==(m.draft.bounds,m.view.center,m.view.zoom))
         pixels = screenshot(name)
         if name=='wide':
             # Include Blender's composited headers above the map draw handler.
@@ -1078,8 +1086,9 @@ def layouts():
         m.handle(InputEvent('LEFTMOUSE','PRESS',r.x+42,r.y+95,shift=True))
         check('Shift draws '+name,m.cursor=='CROSSHAIR' and m.draft.action=='new')
         dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y+5)
-        check('stable while dragging '+name,m.footer==bar and m.draft.bounds!=original[0]
-              and m.draft.bounds==read(window.scene.blosm) and m.draft.geometry(m.view)[0].y>=r.y+4.99)
+        check('stable while dragging '+name,m.details==d and m.draft.bounds!=original[0]
+              and m.draft.bounds==read(window.scene.blosm)
+              and m.draft.geometry(m.view)[0].y>=d.y+d.height+5)
         if name=='wide':
             s.invalidate()
             yield
@@ -1104,8 +1113,8 @@ def layouts():
             yield from settle(s)
     press(panel.button.rect)
     yield
-    check('temporary list on left',panel.popup and not panel.rect.overlaps(m.footer.bar)
-          and panel.rect.x==left and panel.rect.y==m.footer.bar.y+m.footer.bar.height
+    check('temporary list on left',panel.popup and not panel.rect.overlaps(m.details)
+          and panel.rect.x==left and panel.rect.y==m.details.y+m.details.height+10
           and not panel.rect.overlaps(m.apply.rect) and not panel.rect.overlaps(m.view.rect))
     check('narrow icon actions',not m.apply.label and not m.cancel.label and m.cancel.icon=='CLOSE'
           and abs(m.apply.rect.x+m.apply.rect.width-m.cancel.rect.x)<.01
@@ -1151,7 +1160,7 @@ def layouts():
     m.fit_draft()
     yield from settle(s)
     check('fit clears controls after resize',all(m.view.rect.contains(x,y)
-          and not any(w.contains(x,y) for w in m.root.leaves())
+          and not m.over_control(x,y)
           for x,y in m.draft.geometry(m.view)[1].values()))
     screenshot('fit')
     if args.local:
@@ -1449,6 +1458,7 @@ def scenario():
     s = api.open_point(bpy.context,receive)
     m = s.surface
     check('point mode controls',m.draft is None and not m.apply.visible and m.cancel.visible
+          and m.details is None and m.scale_box
           and m.cancel.icon=='CLOSE' and not m.cancel.label and all(m.cancel.corners))
     r = m.view.rect
     x,y = r.x+r.width*.5,r.y+r.height*.5

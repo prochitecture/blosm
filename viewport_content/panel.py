@@ -23,8 +23,7 @@ class CardLayout:
 
 def placement(r, font):
     column = min(max(280,20*font),max(228,round(.30*r.width)))
-    # Leave room for the map controls and a 224-high canvas even with the
-    # two-row footer (60) and Google attribution (44).
+    # Leave room for map controls, Google attribution and the news cards.
     if r.width>=440+column and r.height>=340:
         return 'column',column
     return 'compact',column
@@ -70,7 +69,7 @@ class News(Scroll):
             self.collapsed = not self.collapsed
         self.host.layout(self.host.session.frame)
 
-    def layout(self,r,footer_height=0,*,restore=None):
+    def layout(self,r,bottom=60,*,restore=None):
         self.style,size = placement(r,self.host.font)
         self.visible = False
         self.button.visible = False
@@ -96,7 +95,6 @@ class News(Scroll):
         elif self.popup:
             # Keep the map exit accessible even on the narrowest supported view.
             w = min(r.width-140,size)
-            bottom = footer_height or 60
             self.rect = Rect(r.x,r.y+bottom,w,r.height-bottom)
             self.visible = True
         if not self.visible:

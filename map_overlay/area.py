@@ -1,6 +1,6 @@
 """Area editing and measurements. No dependency on a scene or importer."""
-from dataclasses import astuple, dataclass
-from math import cos, radians, sin
+from dataclasses import astuple
+from math import cos, radians
 from struct import pack, unpack
 
 from .geo import GeoBounds, GeoPoint
@@ -31,19 +31,8 @@ def distance(m):
 def dimensions(b):
     south,north = radians(b.south),radians(b.north)
     arc = RADIUS*radians(b.east-b.west)
-    area = RADIUS*arc*(sin(north)-sin(south))
     width,height = arc*cos((south+north)/2), RADIUS*(north-south)
-    size = f'{area/1e6:.2f} km²' if area >= 1e6 else f'{area:.0f} m²'
-    return f'≈ {distance(width)} × {distance(height)}  ·  {size}'
-
-
-@dataclass(frozen=True)
-class Footer:
-    canvas: Rect
-    bar: Rect
-    details: Rect
-    credit: Rect
-    scale: Rect
+    return f'≈ {distance(width)} × {distance(height)}'
 
 
 def actions(r, inset, ok_width, cancel_width):
@@ -57,24 +46,13 @@ def actions(r, inset, ok_width, cancel_width):
     return ok,cancel,compact
 
 
-def footer(r, credit_width):
-    """Reserve a stable strip outside the projection, even for an invalid draft."""
-    x,y,w,h = r.x,r.y,r.width,r.height
-    credit_width = max(112,credit_width)
-    if w < max(374,credit_width+142) or h < 280:
-        return None
-    right = x+w-10
-    if w >= credit_width+354+112+40:
-        height = 40
-        credit = Rect(right-credit_width,y+6,credit_width,28)
-        scale = Rect(x+10,y+6,112,28)
-        details = Rect(x+132,y+6,w-credit_width-152,28)
-    else:
-        height = 60
-        credit = Rect(right-credit_width,y+4,credit_width,26)
-        scale = Rect(x+10,y+4,112,26)
-        details = Rect(x+10,y+30,w-20,28)
-    return Footer(Rect(x,y+height,w,h-height),Rect(x,y,w,height),details,credit,scale)
+def bottom_panes(r, width, credit_width):
+    """Keep both corners fixed while the draft changes. Attribution takes priority."""
+    credit = Rect(r.x+r.width-10-credit_width,r.y+10,credit_width,28)
+    details = Rect(r.x+10,r.y+10,width,28)
+    if r.height<220 or details.x+width+8>credit.x:
+        details = None
+    return details,credit
 
 
 class Draft:
