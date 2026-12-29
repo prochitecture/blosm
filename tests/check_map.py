@@ -431,6 +431,14 @@ def google_maps(s):
             screenshot('map_menu')
         press(m.menu.rect,i)
         check('single click opens '+style,not m.menu.visible and m.source.name=='Google '+style)
+        # Inspect the pending request before the local server can reply.
+        m.tiles.prepare(m.online,1)
+        with patch.object(m,'online',False):
+            m.refresh()
+            check('offline notice '+style,m.message=='Offline in Blender')
+        m.refresh()
+        check('silent loading '+style,m.source.pending and m.source.coverage!=m.source.target
+              and not m.message and not m.retry.visible and not m.dismiss.visible)
         yield from settle(s)
         expected = '' if style=='Satellite' else 'Map data © Test provider'
         check('display '+style,m.source.name=='Google '+style and m.source.credit==expected

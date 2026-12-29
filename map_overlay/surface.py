@@ -442,11 +442,8 @@ class Map(Surface):
         retry = (self.point and self.point.retryable) or ((failure or self.failed_map) and not self.warning)
         self.message = self.warning or self.status or self.services[-1] or (
             'Waiting for import…' if self.queue.waiting else failure)
-        if isinstance(self.source,Google) and not self.message:
-            if not self.online:
-                self.message = 'Offline in Blender'
-            elif self.source.pending and self.source.coverage!=self.source.target:
-                self.message = 'Loading '+self.source.name+'…'
+        if isinstance(self.source,Google) and not self.online and not self.message:
+            self.message = 'Offline in Blender'
         if self.dismissed_error:
             if retry and self.dismissed_error==(self.message,self.point and self.point.generation):
                 self.message = ''
