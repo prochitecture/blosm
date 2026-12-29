@@ -62,7 +62,7 @@ class Tiles:
                 continue
             if key in self.visible:
                 self.outgoing.pop(key,None)
-            elif (same_grid and isinstance(source,Google) and source.credit
+            elif (same_grid and isinstance(source,Google) and source.coverage is not None
                   and (motion or key in self.outgoing)):
                 self.outgoing.setdefault(key,source.credit)
             else:
@@ -261,7 +261,7 @@ class Tiles:
 
     @property
     def transition_credit(self):
-        return ' · '.join(dict.fromkeys(c for c in self.outgoing.values() if c!=self.source.credit))
+        return ' · '.join(dict.fromkeys(c for c in self.outgoing.values() if c and c!=self.source.credit))
 
     def retire_covered(self,view,motion):
         # Only the part intersecting the current viewport needs backing.

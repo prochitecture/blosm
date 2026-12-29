@@ -81,7 +81,9 @@ The [Google adapter](google.py) requests a [session](https://developers.google.c
 for the selected style with English labels and US region settings. Hybrid
 combines satellite imagery and road labels. Google receives the visible
 grid bounds, zoom and requested tile coordinates. The map shows the
-viewport's copyright alongside the Google Maps credit. Enlarge the view
+viewport's copyright alongside the Google Maps credit. Satellite can return
+an explicitly empty copyright string with valid imagery coverage. In that case
+the picker keeps the Google Maps credit and shows the style name. Enlarge the view
 if there is insufficient space for attribution. Google imagery is transient.
 It is excluded from the SQLite cache and saved scenes.
 

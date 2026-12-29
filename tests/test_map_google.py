@@ -302,7 +302,8 @@ class GoogleMaps(unittest.TestCase):
 
     def test_delayed_zoom_keeps_old_pixels_through_last_fade(self):
         t = self.tiles
-        self.source.credit = 'Old map'
+        self.source.accept_session(self.session)
+        self.source.accept_viewport(dict(copyright='Old map'),self.source.target)
         parent = next(iter(t.visible))
         t.decode(parent,b'old',{})
         t.advance(.2)
@@ -314,7 +315,7 @@ class GoogleMaps(unittest.TestCase):
         motion.advance(.3)
         t.compose(self.view)
         self.assertIn(parent,t.textures)
-        self.source.credit = 'New map'
+        self.source.accept_viewport(dict(copyright='New map'),self.source.target)
         # A replan after animation must not discard the only coverage either.
         t.plan(self.view,self.source,'',self.prefs,panning=True)
         for key in t.visible:
@@ -331,7 +332,8 @@ class GoogleMaps(unittest.TestCase):
 
     def test_delayed_zoom_out_keeps_children_behind_fading_parent(self):
         t = self.tiles
-        self.source.credit = 'Test'
+        self.source.accept_session(self.session)
+        self.source.accept_viewport(dict(copyright='Test'),self.source.target)
         start = copy(self.view)
         start.zoom = 1
         t.plan(start,self.source,'',self.prefs)
@@ -399,6 +401,38 @@ class GoogleMaps(unittest.TestCase):
         self.reply(dict(self.session,tileWidth=512))
         self.assertIn('session',self.source.error)
         self.assertFalse(self.source.token)
+
+    def test_satellite_explicit_empty_copyright_with_coverage(self):
+        self.source = g = Google('Satellite',self.prefs.googleMapsApiKey)
+        self.tiles.plan(self.view,g,'',self.prefs)
+        self.send()
+        self.reply(self.session)
+        self.send()
+        self.reply(dict(copyright='',maxZoomRects=[
+            dict(maxZoom=21,west=-180,east=180,south=-90,north=90)]),headers=FRESH)
+        self.assertFalse(g.error)
+        self.assertEqual(g.coverage,g.target)
+        self.assertEqual(urlsplit(self.send().url).path,'/v1/2dtiles/0/0/0')
+        g.accept_viewport(dict(copyright='Another provider'),(1,0,0,0,0))
+        self.assertTrue(g.restore_viewport())
+        self.assertEqual(g.credit,'')
+        self.assertEqual(g.coverage,g.target)
+
+    def test_empty_credit_requires_explicit_satellite_coverage(self):
+        rects = [dict(maxZoom=21,west=-180,east=180,south=-90,north=90)]
+        for style in STYLES:
+            g = Google(style,self.prefs.googleMapsApiKey)
+            g.accept_session(self.session)
+            for data in (dict(maxZoomRects=rects),dict(copyright=None,maxZoomRects=rects),
+                         dict(copyright=' ',maxZoomRects=rects),dict(copyright='',maxZoomRects=[]),
+                         dict(copyright='',maxZoomRects=[dict(maxZoom=21)]),
+                         dict(copyright='',maxZoomRects=[dict(rects[0],south=91)])):
+                with self.assertRaises((ValueError,KeyError)):
+                    g.accept_viewport(data,self.source.target)
+            if style!='Satellite':
+                with self.assertRaises(ValueError):
+                    g.accept_viewport(dict(copyright='',maxZoomRects=rects),self.source.target)
+            self.assertIsNone(g.coverage)
 
     def test_satellite_attribution_formatting(self):
         self.source = Google('Satellite',self.prefs.googleMapsApiKey)

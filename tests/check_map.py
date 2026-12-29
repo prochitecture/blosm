@@ -104,6 +104,8 @@ def setup_local():
     (directory/'session').write_text(json.dumps(dict(session='local-session',expiry=int(time.time())+600,
                                                      tileWidth=256,tileHeight=256)))
     (directory/'viewport').write_text(json.dumps(dict(copyright='Map data © Test provider')))
+    (directory/'satellite').write_text(json.dumps(dict(copyright='',maxZoomRects=[
+        dict(maxZoom=22,west=-180,east=180,south=-90,north=90)])))
     (directory/'feed.json').write_bytes((root/'docs/map_overlay/feed.example.json').read_bytes())
     (directory/'search').write_bytes(b'[{"display_name":"Berlin","lat":"52.52","lon":"13.41"}]')
     server = subprocess.Popen([python_executable(),'-I','-B','-m','http.server',str(port),'--bind','127.0.0.1'],
@@ -112,7 +114,10 @@ def setup_local():
     feed.URL = url+'feed.json'
     Standard.request = lambda self,*args:Request(url+'tile.png')
     surface.Google.session_request = lambda self:Request(url+'session')
-    surface.Google.get = lambda self,path,**query:Request(url+('viewport' if path.endswith('/viewport') else 'tile.png'))
+    def local_get(self,path,**query):
+        viewport = 'satellite' if self.style=='satellite' else 'viewport'
+        return Request(url+(viewport if path.endswith('/viewport') else 'tile.png'))
+    surface.Google.get = local_get
     accept = surface.Google.accept_viewport
     def local_viewport(self,data,target,headers):
         accept(self,data,target,{'Cache-Control':'private, max-age=60'})
@@ -427,9 +432,14 @@ def google_maps(s):
         press(m.menu.rect,i)
         check('single click opens '+style,not m.menu.visible and m.source.name=='Google '+style)
         yield from settle(s)
-        check('display '+style,m.source.name=='Google '+style and m.source.credit=='Map data © Test provider'
+        expected = '' if style=='Satellite' else 'Map data © Test provider'
+        check('display '+style,m.source.name=='Google '+style and m.source.credit==expected
+              and m.source.coverage==m.source.target and not m.previous_map and not m.failed_map
               and m.copyright and not m.search.service.provider and m.tiles.frame
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
+        if style=='Satellite':
+            check('Satellite keeps base attribution',m.credit.visible and m.credit.label=='Google Maps')
+            check_tile_colors(m,screenshot('satellite-empty-credit'))
         check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
               and m.search.input.placeholder=='Latitude, longitude' and m.search.input.corners==(1,0,0,1)
               and list(m.search.leaves())==[m.search.input,m.search.go])

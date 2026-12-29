@@ -135,13 +135,16 @@ class Google:
         text = data['copyright']
         if not isinstance(text,str) or len(text)>1024:
             raise ValueError()
+        # Satellite can explicitly return "" with valid zoom coverage (e.g.
+        # Manhattan). Missing, whitespace-only and malformed fields still fail.
+        empty_satellite = self.style=='satellite' and text==''
         # Attribution is rendered as single-line labels. Normalize Unicode
         # spaces and line breaks while keeping all provider names and symbols.
         text = ' '.join(text.replace('\u200e','').replace('\u200f','').split())
-        if not text.isprintable() or not text or self.key in text or self.token in text:
+        if not text.isprintable() or (not text and not empty_satellite) or self.key in text or self.token in text:
             raise ValueError()
         rects = data.get('maxZoomRects',[])
-        if not isinstance(rects,list) or len(rects)>self.max_regions:
+        if not isinstance(rects,list) or len(rects)>self.max_regions or (empty_satellite and not rects):
             raise ValueError()
         regions = []
         for r in rects:
@@ -153,7 +156,10 @@ class Google:
             if type(limit) is not int or limit<0:
                 raise ValueError()
             if limit>=target[0]:
-                regions.append(tuple(float(r[k]) for k in ('west','south','east','north')))
+                west,south,east,north = (float(r[k]) for k in ('west','south','east','north'))
+                if empty_satellite and not (-180<=west<east<=180 and -90<=south<north<=90):
+                    raise ValueError()
+                regions.append((west,south,east,north))
         if rects and not regions:
             self.error = NO_IMAGERY
             self.failed_viewport = target

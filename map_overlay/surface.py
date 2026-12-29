@@ -239,7 +239,7 @@ class Map(Surface):
         self.failed_map = None
         if not isinstance(item,Google):
             self.previous_map = None
-        elif self.source is not item and (not isinstance(self.source,Google) or self.source.credit):
+        elif self.source is not item and (not isinstance(self.source,Google) or self.source.coverage is not None):
             self.previous_map = self.source,self.layer
         self.source = item
         self.layout(self.session.frame)
@@ -253,7 +253,7 @@ class Map(Surface):
                 self.failed_map = None
                 self.status = ''
             return
-        if self.source.credit or self.source.error==NO_IMAGERY:
+        if self.source.coverage is not None or self.source.error==NO_IMAGERY:
             self.previous_map = None
             return
         if not self.source.error:
@@ -672,12 +672,11 @@ class Map(Surface):
         if not bar or (self.news.visible and self.news.rect.overlaps(bar)):
             painter.label(self.view.rect,'Enlarge view for Google Maps')
             return False
-        text = self.source.credit
-        if not text:
+        if self.source.coverage is None:
             return False
-        outgoing = self.tiles.transition_credit
-        if outgoing and outgoing!=text:
-            text = outgoing+' · '+text
+        # The footer always shows Google Maps. With no additional credits
+        # from either grid, identify the style in the reserved strip.
+        text = ' · '.join(filter(None,(self.tiles.transition_credit,self.source.credit))) or self.source.name
         width = bar.width-20
         lines = [text]
         if len(text)>512 or self.measure(text)>width:
