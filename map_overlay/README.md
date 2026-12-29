@@ -56,7 +56,7 @@ are invalid. Both the original draft and its Blender binary32 representation
 must be valid. A provider with `uses_extent` may return an additional error
 string from `validate_extent(bounds)`. Measurements use a sphere of mean
 radius 6,371,008.8 m. Width follows the middle parallel and height follows
-the meridian. The point picker keeps a scale bar at the map's center latitude.
+the meridian.
 
 ## Google 2D maps
 

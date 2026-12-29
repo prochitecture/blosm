@@ -1,6 +1,5 @@
 """One opaque map in the invoking 3D View. All IO and decoding happens in tick."""
 from copy import copy
-from math import cos, radians, log10, floor, tau
 from time import monotonic
 
 import bpy
@@ -12,8 +11,8 @@ from ..viewport.raster import Raster
 from ..viewport.session import Surface
 from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
-from .area import Draft, RADIUS, actions, bottom_panes, dimensions, distance, read, stored, write
-from .geo import View, Zoom, project, inverse
+from .area import Draft, actions, bottom_panes, dimensions, read, stored, write
+from .geo import View, Zoom, project
 from .google import Google, STYLES, api_key
 from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
@@ -364,14 +363,13 @@ class Map(Surface):
             self.cancel.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
         self.cancel.label = '' if compact else 'Cancel'
         self.cancel.icon = 'CLOSE' if compact else None
-        self.details = self.scale_box = None
         if self.draft:
             # Size once for the widest distances so the pane never shifts during a drag.
             width = max(self.measure('≈ 88888.88 km × 88888.88 km'),self.measure(DRAW_HINT))+18
             self.details,self.credit.rect = bottom_panes(r,width,cw)
         else:
+            self.details = None
             self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
-            self.scale_box = Rect(x+16+cw,y+10,112,27) if w>cw+320 else None
         self.credit.visible = not self.blocked
         self.fit.rect = Rect(x+10,top-71,50,29)
         self.use.rect = Rect(x+63,top-71,86,29)
@@ -591,7 +589,6 @@ class Map(Surface):
     def over_control(self, x, y):
         return (any(w.contains(x,y) for w in self.root.leaves())
                 or self.details and self.details.contains(x,y)
-                or self.scale_box and self.scale_box.contains(x,y)
                 or self.message and self.view.rect.height>235 and self.notice.contains(x,y)
                 or self.search.hint and self.search.info.contains(x,y))
 
@@ -750,8 +747,6 @@ class Map(Surface):
                 text = DRAW_HINT if self.draft.error() else dimensions(self.draft.bounds)
                 painter.panel(self.details)
                 painter.label(self.details,text)
-            if self.scale_box:
-                self.draw_scale(painter)
         self.root.draw(painter,self.router)
         if self.draft:
             for button,hint in ((self.apply,'OK · Keep current coordinates'),
@@ -772,16 +767,6 @@ class Map(Surface):
                 self.router.keyboard_focus and self.router.focus is self.news.button):
             b = self.news.button.rect
             painter.tooltip(Rect(b.x,b.y-32,223,28),self.news.hint)
-
-    def draw_scale(self,painter):
-        box = self.scale_box
-        lat = inverse(*self.display.center).lat
-        m = tau*RADIUS*cos(radians(lat))/self.display.span
-        base = 10**floor(log10(max(1e-8,100*m)))
-        step = max(k*base for k in (1,2,5) if k*base<=100*m)
-        painter.panel(box)
-        painter.label(box,distance(step),small=True)
-        painter.rect(Rect(box.x+6,box.y+3,step/m,2),painter.theme.panel.text)
 
     def detach(self, reason):
         global _area_news_layout

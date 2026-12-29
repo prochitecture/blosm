@@ -439,7 +439,7 @@ def google_maps(s):
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
         if style=='Satellite':
             check('Satellite keeps base attribution',m.credit.visible and m.credit.label=='Google Maps')
-            check('dimensions clear of Satellite attribution',m.details and not m.scale_box
+            check('dimensions clear of Satellite attribution',m.details
                   and not m.details.overlaps(m.copyright) and not m.details.overlaps(m.credit.rect))
             check_tile_colors(m,screenshot('satellite-empty-credit'))
         check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
@@ -1016,7 +1016,7 @@ def layouts():
                   and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.input.rect))
         d = m.details
         check('dimensions on bottom left '+name,d and d.x==m.view.rect.x+10
-              and d.y==available.y+10 and m.view.rect.y==available.y and not m.scale_box)
+              and d.y==available.y+10 and m.view.rect.y==available.y)
         ok,cancel = m.apply.rect,m.cancel.rect
         check('actions beside search '+name,m.apply.visible and m.cancel.visible and m.search.visible
               and m.apply.primary and not m.cancel.primary and m.apply.icon=='CHECK'
@@ -1458,7 +1458,7 @@ def scenario():
     s = api.open_point(bpy.context,receive)
     m = s.surface
     check('point mode controls',m.draft is None and not m.apply.visible and m.cancel.visible
-          and m.details is None and m.scale_box
+          and m.details is None and m.credit.visible
           and m.cancel.icon=='CLOSE' and not m.cancel.label and all(m.cancel.corners))
     r = m.view.rect
     x,y = r.x+r.width*.5,r.y+r.height*.5
@@ -1466,6 +1466,11 @@ def scenario():
     dispatch(s,'LEFTMOUSE','RELEASE',x+27,y+30)
     yield
     check('point drag pans',s is viewport.current() and not calls)
+    # The former scale bar beside attribution is now usable map space.
+    credit = m.credit.rect
+    x,y = credit.x+credit.width+62,credit.y+credit.height/2
+    check('point picking beside attribution',r.contains(x,y) and not m.over_control(x,y)
+          and m.over_control(credit.x+10,y))
     expected = m.view.point(x,y)
     dispatch(s,'LEFTMOUSE','PRESS',x,y)
     dispatch(s,'LEFTMOUSE','RELEASE',x,y)
