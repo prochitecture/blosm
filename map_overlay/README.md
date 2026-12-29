@@ -33,8 +33,11 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   Once you start drawing, moving or resizing the rectangle, you can drag
   across both bottom controls to the edge of the map.
   The pane hides if there is too little room beside the attribution.
-- **Fit** brings the draft back into view. **Use view** draws an inset rectangle
-  in the current view. An invalid starting extent opens a fallback view at
+- The two buttons below the search box work in opposite directions.
+  **Zoom to selection** centers and zooms the map while keeping the selection.
+  **Select visible area** replaces the selection with a rectangle just inside
+  the current view. On very narrow maps the labels shorten to **Show selection**
+  and **Select view**. An invalid starting extent opens a fallback view at
   40° N, 0° E, zoom 2. Draw a valid rectangle before applying.
 - Drawing, moving or resizing the rectangle updates the four Blosm coordinates
   as you drag. Editing the fields or using **from active**
@@ -127,8 +130,8 @@ The map choice affects the area picker only. It does not change the import sourc
 
 The wheel, + and − ease into the next level over about 210 ms. A second
 wheel step starts from the frame on screen, even on a reversal. The selection
-and mouse coordinates follow that same projection. Local **Fit** and
-search changes can animate too. Distant destinations open directly.
+and mouse coordinates follow that same projection. **Zoom to selection** and
+search can also animate moves to nearby locations. Distant destinations open directly.
 
 The map uses the shared viewport animation timer. It waits about 80 ms for
 rapid wheel steps to settle, then starts loading the visible destination
@@ -219,8 +222,8 @@ alongside the map. Use the left arrow at the top left of
 reopens it. The background continues behind Blender's header, with the
 collapse arrow just below the header. The column narrows toward 30% of
 the available width, down to 228 logical pixels. In smaller views the
-list stops above the dimensions and attribution. Initial selection and Fit use the
-map space to the right of the list in both layouts.
+list stops above the dimensions and attribution. Both the initial view and
+**Zoom to selection** use the map space to the right of the list.
 
 Each card places its category tag at the top left of the thumbnail or
 beside the title when there's no image. Descriptions wrap in full. Scroll

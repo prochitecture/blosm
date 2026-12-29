@@ -109,8 +109,10 @@ class Map(Surface):
         self.dismiss = button('dismiss_error','',self.dismiss_error,'CLOSE')
         self.source_button = (button('source','',self.source_menu,'LAYERS') if self.draft else
                               button('source','Map',self.source_menu,'DOWN'))
-        self.fit = button('fit','Fit',self.fit_draft)
-        self.use = button('use','Use view',self.use_view)
+        self.fit = button('fit','',self.fit_draft)
+        self.fit.corners = (1,0,0,1)
+        self.use = button('use','',self.use_view)
+        self.use.corners = (0,1,1,0)
         self.apply = button('apply','OK',self.commit,'CHECK',primary=True)
         self.apply.corners = (1,0,0,1)
         self.cancel = button('cancel','Cancel',session.request_close)
@@ -292,6 +294,21 @@ class Map(Surface):
     def measure(self, text):
         return self.session.painter.measure(text,self.session.frame.scale,self.font)
 
+    def layout_selection_actions(self):
+        x = self.view.rect.x+10
+        y = self.zoom_in.rect.y+3
+        space = self.zoom_in.rect.x-6-x
+        # Reduce padding before shortening either label on very narrow maps.
+        for left,right in (('Zoom to selection','Select visible area'),('Show selection','Select view')):
+            a,b = self.measure(left),self.measure(right)
+            if a+b+24<=space:
+                break
+        pad = min(20,(space-a-b)/2)
+        self.fit.visible = self.use.visible = self.zoom_in.visible and not self.news.popup and pad>=12
+        self.fit.label,self.use.label = left,right
+        self.fit.rect = Rect(x,y,a+pad,29)
+        self.use.rect = Rect(x+self.fit.rect.width,y,b+pad,29)
+
     def layout(self, frame):
         self.zoom_anchor = None
         self.font = bpy.context.preferences.ui_styles[0].widget.points+1
@@ -371,9 +388,7 @@ class Map(Surface):
             self.details = None
             self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
         self.credit.visible = not self.blocked
-        self.fit.rect = Rect(x+10,top-71,50,29)
-        self.use.rect = Rect(x+63,top-71,86,29)
-        for b in (self.use,self.fit,self.zoom_in,self.zoom_out,self.source_button):
+        for b in (self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
         self.source_button.visible &= bool(self.google or len(maps.all())>1 or layers.all())
         self.zoom_in.rect = Rect(right-32,top-74,32,31)
@@ -382,8 +397,10 @@ class Map(Surface):
             self.fit.visible = self.use.visible = False
             self.source_button.visible &= w>=360 and self.provider is None
             self.source_button.rect = Rect(x+218,top-71,75,29)
-        elif self.source_button.visible:
-            self.source_button.rect = Rect(right-32,self.zoom_out.rect.y-40,32,32)
+        else:
+            self.layout_selection_actions()
+            if self.source_button.visible:
+                self.source_button.rect = Rect(right-32,self.zoom_out.rect.y-40,32,32)
         self.notice = Rect(x+10,top-109,min(365,w-60),30)
         self.dismiss.rect = Rect(self.notice.x+self.notice.width-28,self.notice.y+2,26,26)
         self.retry.rect = Rect(self.dismiss.rect.x-69,self.dismiss.rect.y,66,26)
@@ -741,6 +758,20 @@ class Map(Surface):
                 painter.label(self.details,text)
         self.root.draw(painter,self.router)
         if self.draft:
+            for button,hint,short in (
+                    (self.fit,'Center and zoom the map to show the entire selection rectangle.',
+                     'Show the entire selection.'),
+                    (self.use,'Replace the selection with the currently visible map area, leaving a small margin.',
+                     'Select the view with a small margin.')):
+                if button.visible and self.router.state(button)=='HOVER':
+                    x = self.fit.rect.x
+                    y = self.notice.y if self.message and r.height>235 else button.rect.y
+                    space = self.zoom_in.rect.x-6-x
+                    if self.measure(hint)+18>space:
+                        hint = short
+                    width = min(space,self.measure(hint)+18)
+                    painter.tooltip(Rect(x,y-33,width,28),hint)
+                    break
             for button,hint in ((self.apply,'OK · Keep current coordinates'),
                                 (self.cancel,'Cancel · Restore original coordinates')):
                 if button.visible and self.router.state(button)=='HOVER':

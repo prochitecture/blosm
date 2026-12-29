@@ -993,6 +993,22 @@ def layouts():
             bpy.ops.screen.screenshot(filepath=str(folder/'news-centered.png'))
         panel = m.news
         check_search(name)
+        fit,use = m.fit.rect,m.use.rect
+        check('joined selection actions '+name,m.fit.visible and m.use.visible
+              and (m.fit.label,m.use.label)==('Zoom to selection','Select visible area')
+              and m.fit.corners==(1,0,0,1) and m.use.corners==(0,1,1,0)
+              and fit.x==m.view.rect.x+10 and fit.y==use.y and fit.height==use.height
+              and fit.x+fit.width==use.x and fit.y+fit.height<m.search.input.rect.y
+              and use.x+use.width<m.zoom_in.rect.x
+              and all(b.rect.width>=m.measure(b.label)+12 for b in (m.fit,m.use)))
+        for dx,action,other in ((-1,m.fit,m.use),(1,m.use,m.fit)):
+            dispatch(s,'MOUSEMOVE','NOTHING',use.x+dx,use.y+14)
+            check('independent selection hover '+action.key+' '+name,
+                  m.router.state(action)=='HOVER' and m.router.state(other)=='NORMAL'
+                  and m.cursor=='DEFAULT')
+            if name in ('wide','hidpi'):
+                screenshot('hint-'+action.key+'-'+name)
+        m.pointer_leave()
         if name=='hidpi':
             field = m.search.input.rect
             check('short hint fits beside controls',m.search.hint_rect.x>=m.use.rect.x+m.use.rect.width
@@ -1291,8 +1307,33 @@ def live_bounds(settings, original):
     check('live resize',read(settings)==m.draft.bounds!=before and settings.minLon==before.west)
     m.escape()
     check('gesture Escape restores only this resize',read(settings)==m.draft.bounds==before)
-    m.use_view()
-    check('Use view updates fields',read(settings)==m.draft.bounds!=before)
+    m.zoom(-1)
+    yield from settle(s)
+    zoom = m.view.zoom
+    edge,y = m.use.rect.x,m.use.rect.y+14
+    for dx in (-2,2):
+        dispatch(s,'LEFTMOUSE','PRESS',edge+dx,y)
+        dispatch(s,'LEFTMOUSE','RELEASE',edge-dx,y)
+        check('release across selection divider '+str(dx),not m.motion
+              and m.view.zoom==zoom and read(settings)==before)
+    for value in ('PRESS','RELEASE'):
+        dispatch(s,'LEFTMOUSE',value,edge-2,y)
+    yield from settle(s)
+    check('Zoom to selection changes only the view',m.view.zoom==zoom+1
+          and read(settings)==m.draft.bounds==before)
+    # Leave one pixel less than the full labels need with minimum padding.
+    limit = m.fit.rect.x+m.measure(m.fit.label)+m.measure(m.use.label)+23
+    with patch.object(m.zoom_in,'rect',SimpleNamespace(x=limit+6,y=m.zoom_in.rect.y)):
+        m.layout_selection_actions()
+        check('compact selection actions fit',m.fit.visible and m.use.visible
+              and (m.fit.label,m.use.label)==('Show selection','Select view')
+              and m.use.rect.x+m.use.rect.width<=limit)
+    m.layout_selection_actions()
+    view = m.view.center,m.view.zoom
+    for value in ('PRESS','RELEASE'):
+        dispatch(s,'LEFTMOUSE',value,edge+2,y)
+    check('Select visible area changes only the bounds',read(settings)==m.draft.bounds!=before
+          and (m.view.center,m.view.zoom)==view)
     edge = m.cancel.rect.x
     y = m.cancel.rect.y+16
     for dx in (-2,2):
