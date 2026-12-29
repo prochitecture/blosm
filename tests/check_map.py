@@ -549,6 +549,39 @@ def google_maps(s):
     yield from settle(s)
     check('can leave unavailable Google maps',m.source.id=='osm' and m.tiles.frame
           and not m.message and m.draft.bounds==old)
+    # A newly selected style can have less detail than the previous one.
+    center,high = m.view.center,m.view.zoom
+    metadata = folder/'http'/'satellite'
+    data = json.loads(metadata.read_text())
+    data['maxZoomRects'][0]['maxZoom'] = high-1
+    metadata.write_text(json.dumps(data))
+    press(m.source_button.rect)
+    press(m.menu.rect,2)
+    yield from settle(s)
+    check('Satellite settles at local limit',m.source is satellite and m.tiles.frame
+          and m.view.zoom==high-1 and m.view.center==center and m.draft.bounds==old
+          and not m.message and not m.retry.visible and not m.dismiss.visible)
+    r = m.view.rect
+    sent = m.queue.submissions
+    for _ in range(3):
+        dispatch(s,'WHEELUPMOUSE','PRESS',r.x+.35*r.width,r.y+.42*r.height)
+        press(m.zoom_in.rect)
+    yield from settle(s)
+    check('wheel and plus stop silently without requests',m.view.zoom==high-1
+          and m.view.center==center and not m.motion and m.queue.submissions==sent
+          and not m.message and not m.retry.visible and not m.dismiss.visible)
+    press(m.zoom_out.rect)
+    yield from settle(s)
+    check('minus works at local limit',m.view.zoom==high-2)
+    press(m.zoom_in.rect)
+    yield from settle(s)
+    check('plus returns to local limit',m.view.zoom==high-1 and m.tiles.frame)
+    press(m.source_button.rect)
+    press(m.menu.rect,0)
+    yield from settle(s)
+    press(m.zoom_in.rect)
+    yield from settle(s)
+    check('OSM ignores Satellite zoom limit',m.source.id=='osm' and m.view.zoom==high)
     m.tiles.complete = complete
     check('Google tiles never written',not m.tiles.cache.db.execute(
           "SELECT 1 FROM tiles WHERE key LIKE '%google%'").fetchone())

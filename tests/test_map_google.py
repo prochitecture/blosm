@@ -243,9 +243,9 @@ class GoogleMaps(unittest.TestCase):
         self.assertFalse(self.tiles.textures)
         self.pan(1)
         self.pan(0)
-        self.source.regions = [(1.,1.,2.,2.)]
+        self.source.regions = [(8,1.,1.,2.,2.)]
         self.tiles.prepare(True,1)
-        self.assertIn('Zoom out',self.tiles.failed[key])
+        self.assertFalse(self.tiles.failed)
         self.assertFalse(self.tiles.textures or self.queue)
 
     def test_session_boundaries_clear_idle_and_active_textures(self):
@@ -467,6 +467,44 @@ class GoogleMaps(unittest.TestCase):
                 self.source.accept_viewport(dict(copyright=credit),self.source.target)
         self.assertFalse(self.source.credit)
 
+    def test_local_zoom_limit_follows_pan_and_cached_viewport(self):
+        g = self.source
+        g.accept_session(self.session)
+        world = dict(maxZoom=8,west=-180,east=180,south=-90,north=90)
+        data = dict(copyright='Test',maxZoomRects=[world,dict(world,west=0,maxZoom=10)])
+        self.pan(127,credit=False)
+        g.accept_viewport(data,g.target,FRESH)
+        west = copy(self.view)
+        west.zoom = 9
+        self.assertFalse(g.allows_zoom(west))
+        self.pan(128,credit=False)
+        east = copy(self.view)
+        east.zoom = 9
+        self.assertTrue(g.allows_zoom(east))  # Old grid cannot constrain a new area.
+        g.accept_viewport(data,g.target,FRESH)
+        self.assertTrue(g.allows_zoom(east))
+        east.zoom = 11
+        self.assertFalse(g.allows_zoom(east))
+        self.pan(127,credit=False)
+        self.assertTrue(g.restore_viewport())
+        self.assertFalse(g.allows_zoom(west))
+
+    def test_zoom_limit_at_coverage_boundary(self):
+        g = self.source
+        g.accept_session(self.session)
+        self.view.zoom = 9
+        self.view.center = (.5,.5)
+        self.tiles.plan(self.view,g,'',self.prefs)
+        world = dict(maxZoom=8,west=-180,east=180,south=-90,north=90)
+        g.accept_viewport(dict(copyright='Test',maxZoomRects=[
+            dict(world,west=0,maxZoom=10),world]),g.target,FRESH)
+        self.assertEqual(g.limited_to,8)
+        self.assertFalse(g.error)
+        self.assertIsNone(g.coverage)
+        self.assertFalse(g.viewports)
+        self.tiles.prepare(True,1)
+        self.assertFalse(self.queue)
+
     def test_stale_credit_and_zoom_limits(self):
         self.send()
         self.reply(self.session)
@@ -476,12 +514,15 @@ class GoogleMaps(unittest.TestCase):
         self.reply(dict(copyright='old'))
         self.assertFalse(self.source.credit)
         self.send()
-        self.reply(dict(copyright='new',maxZoomRects=[dict(maxZoom=1)]))
+        self.reply(dict(copyright='new',maxZoomRects=[
+            dict(maxZoom=1,west=-180,east=180,south=-90,north=90)]))
         self.tiles.prepare(True,1)
         self.assertFalse(self.queue)
-        self.assertIn('Zoom out',self.source.error)
+        self.assertFalse(self.source.error)
+        self.assertEqual(self.source.limited_to,1)
         self.view.zoom = 1
         self.tiles.plan(self.view,self.source,'',self.prefs)
+        self.assertIsNone(self.source.limited_to)
         self.send()
         self.reply(dict(copyright=''))
         self.assertTrue(self.source.error)

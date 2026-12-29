@@ -14,7 +14,7 @@ from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, RADIUS, actions, dimensions, distance, footer, read, stored, write
 from .geo import View, Zoom, project, inverse
-from .google import Google, NO_IMAGERY, STYLES, api_key
+from .google import Google, STYLES, api_key
 from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
@@ -58,6 +58,7 @@ class Map(Surface):
         self.layer = layer
         self.view = None
         self.motion = None
+        self.zoom_anchor = None
         self.pointer = self.cursor = None
         self.previous_map = self.failed_map = None
         self.dismissed_error = None
@@ -253,7 +254,7 @@ class Map(Surface):
                 self.failed_map = None
                 self.status = ''
             return
-        if self.source.coverage is not None or self.source.error==NO_IMAGERY:
+        if self.source.coverage is not None:
             self.previous_map = None
             return
         if not self.source.error:
@@ -290,6 +291,7 @@ class Map(Surface):
         return self.session.painter.measure(text,self.session.frame.scale,self.font)
 
     def layout(self, frame):
+        self.zoom_anchor = None
         self.font = bpy.context.preferences.ui_styles[0].widget.points+1
         self.root.rect = frame.available
         key = '' if self.point else api_key(self.prefs)
@@ -391,6 +393,8 @@ class Map(Surface):
                 unavailable(self.source,self.prefs))
 
     def plan(self, *, panning=False):
+        if panning:
+            self.zoom_anchor = None
         self.tiles.plan(self.view,self.source,self.layer,self.prefs,panning=panning,motion=self.motion)
         if self.blocked or self.services[-1]:
             self.queue.retain('tile')
@@ -455,11 +459,15 @@ class Map(Surface):
         if level==self.view.zoom:
             return
         start = self.display
-        self.view = copy(start)
-        self.view.zoom_at(x,y,level)
-        self.move_from(start,wheel=True)
+        candidate = copy(start)
+        candidate.zoom_at(x,y,level)
+        if level>self.view.zoom and isinstance(self.source,Google) and not self.source.allows_zoom(candidate):
+            return
+        self.view = candidate
+        self.move_from(start,anchor=(x,y))
 
-    def move_from(self,start,*,wheel=False):
+    def move_from(self,start,*,anchor=None):
+        self.zoom_anchor = anchor
         # A local Fit or search can share the wheel transition. Jump directly
         # when moving to a distant city, where no resident imagery overlaps.
         end = self.view
@@ -468,7 +476,7 @@ class Map(Surface):
                   min(start.span,end.span) <= max(end.rect.width,end.rect.height))
         changed = start.zoom!=end.zoom or start.center!=end.center
         was_animating = self.animating
-        self.motion = Zoom(start,end) if changed and (wheel or nearby) else None
+        self.motion = Zoom(start,end) if changed and (anchor or nearby) else None
         self.plan()
         if self.motion and not was_animating:
             self.session.request_animation()
@@ -509,6 +517,17 @@ class Map(Surface):
         polled = bool(self.queue.active)
         if polled:
             self.queue.step(busy,until=until)
+        if (isinstance(self.source,Google) and self.source.limited_to is not None
+                and (not self.drag or self.panning)):
+            # A late metadata reply may lower the ceiling after a rapid zoom,
+            # a map switch or a pan. Keep the point under the wheel fixed.
+            r = self.view.rect
+            x,y = self.zoom_anchor or (r.x+r.width/2,r.y+r.height/2)
+            self.motion = None
+            self.view.zoom_at(x,y,self.source.limited_to)
+            self.plan(panning=bool(self.drag))
+            self.update_cursor()
+            self.session.invalidate()
         # Coalesce rapid wheel steps, then overlap the destination grid with
         # the remaining animation. Never request the interpolated display grid.
         stable = not self.motion or (self.zooming and self.motion.elapsed>=self.zoom_delay)

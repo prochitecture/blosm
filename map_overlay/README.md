@@ -87,6 +87,10 @@ the picker keeps the Google Maps credit and shows the style name. Enlarge the vi
 if there is insufficient space for attribution. Google imagery is transient.
 It is excluded from the SQLite cache and saved scenes.
 
+Wheel zoom and **+** stop at the most detailed level Google reports for
+the proposed view. If a pan or a layer change reveals a lower limit, the
+map zooms out to the available level without changing the selection.
+
 The picker checks viewport attribution and imagery coverage before
 restoring GPU textures. The map never fetches tiles ahead of the visible
 grid. Displayed, fading and idle textures share

@@ -163,8 +163,6 @@ class Tiles:
                 break
             if self.source.covers(*key[-3:]):
                 self.restore(key)
-            else:
-                self.failed[key] = 'No imagery here. Zoom out'
 
     def prepare(self, online, budget):
         until = monotonic()+budget
@@ -207,7 +205,6 @@ class Tiles:
                 return True
             try:
                 if isinstance(self.source,Google) and not self.source.covers(*key[-3:]):
-                    self.failed[key] = 'No imagery here. Zoom out'
                     continue
                 fresh, headers, body = self.cache.get(key) if self.source.cache else (False,{},None)
                 if key in self.idle:

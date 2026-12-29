@@ -13,7 +13,6 @@ from .geo import inverse
 
 BASE = 'https://tile.googleapis.com'
 STYLES = ('Roadmap','Satellite','Hybrid')
-NO_IMAGERY = 'No imagery here. Zoom out'
 
 
 def api_key(prefs):
@@ -25,6 +24,13 @@ def bounds(z,x0,y0,x1,y1):
     nw,se = inverse(x0/n,y0/n),inverse((x1+1)/n,(y1+1)/n)
     return dict(north=nw.lat,south=se.lat,west=max(-179.99999999,nw.lon),
                 east=min(179.99999999,se.lon))
+
+
+def tile_limit(regions,z,x,y):
+    """The most detailed overlapping rectangle wins for this tile."""
+    b = bounds(z,x,y,x,y)
+    return next((level for level,w,s,e,n in regions
+                 if w<b['east'] and e>b['west'] and s<b['north'] and n>b['south']),-1)
 
 
 def cache_deadline(headers, received):
@@ -68,6 +74,7 @@ class Google:
         self.pending = self.target = self.coverage = None
         self.error = self.credit = ''
         self.failed_viewport = None
+        self.limited_to = None
         self.regions = []
 
     def unavailable(self,prefs):
@@ -83,6 +90,7 @@ class Google:
 
     def clear_viewports(self):
         self.coverage = None
+        self.limited_to = None
         self.credit = ''
         self.regions = []
         self.viewports.clear()
@@ -99,9 +107,12 @@ class Google:
     def plan(self,visible):
         if not visible:
             self.target = None
+            self.limited_to = None
             return
         z,x,y = zip(*(key[-3:] for key in visible))
         target = (z[0],min(x),min(y),max(x),max(y))
+        if target!=self.target:
+            self.limited_to = None
         if self.failed_viewport and target!=self.failed_viewport:
             self.error = ''
             self.failed_viewport = None
@@ -155,15 +166,22 @@ class Google:
                 limit = int(limit)
             if type(limit) is not int or limit<0:
                 raise ValueError()
-            if limit>=target[0]:
-                west,south,east,north = (float(r[k]) for k in ('west','south','east','north'))
-                if empty_satellite and not (-180<=west<east<=180 and -90<=south<north<=90):
+            west,south,east,north = (float(r[k]) for k in ('west','south','east','north'))
+            if not (-180<=west<east<=180 and -90<=south<north<=90):
+                raise ValueError()
+            regions.append((limit,west,south,east,north))
+        if regions:
+            regions.sort(reverse=True)
+            z,x0,y0,x1,y1 = target
+            # A switch, fast wheel burst or pan may reach a grid before its
+            # local limits are known. Keep the previous frame until replanned.
+            ceiling = min(tile_limit(regions,z,x,y)
+                          for x in range(x0,x1+1) for y in range(y0,y1+1))
+            if ceiling<z:
+                if z==self.minimum:
                     raise ValueError()
-                regions.append((west,south,east,north))
-        if rects and not regions:
-            self.error = NO_IMAGERY
-            self.failed_viewport = target
-            return
+                self.limited_to = ceiling if ceiling>=0 else z-1
+                return
         self.coverage,self.credit,self.regions = target,text,regions
         self.viewports.pop(target,None)
         if headers:
@@ -191,15 +209,24 @@ class Google:
         return True
 
     def covers(self,z,x,y):
-        if not self.regions:
+        return not self.regions or tile_limit(self.regions,z,x,y)>=z
+
+    def allows_zoom(self,view):
+        """Check the proposed grid only where the current reply has authority."""
+        if not self.coverage or not self.regions:
             return True
-        b = bounds(z,x,y,x,y)
-        return any(w<b['east'] and e>b['west'] and s<b['north'] and n>b['south']
-                   for w,s,e,n in self.regions)
+        level,x0,y0,x1,y1 = self.coverage
+        shift = view.zoom-level
+        if shift<0:
+            return True
+        for z,x,y in view.cells():
+            if x0<=x>>shift<=x1 and y0<=y>>shift<=y1 and not self.covers(z,x,y):
+                return False
+        return True
 
     def prepare(self,queue,session,online):
         """One metadata request at a time, before admitting visible tiles."""
-        if not online or not self.target or self.error:
+        if not online or not self.target or self.error or self.limited_to is not None:
             return False
         # A quick reversal can return to the still-active attribution while
         # a different grid is in flight. Its callback checks the target again.
