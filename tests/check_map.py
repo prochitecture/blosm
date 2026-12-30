@@ -423,6 +423,9 @@ def google_maps(s):
     press(m.menu.rect,0)
     yield from settle(s)
     check('map menu works after retry',m.source.id=='osm' and m.tiles.frame and m.draft.bounds==old)
+    check('switching back restores floating OSM credit',not m.copyright and not m.credit.inline
+          and m.credit.visible and m.credit.label==m.source.attribution[0]
+          and m.credit_rows is None and m.credit_text is None)
     for i,style in enumerate(('Roadmap','Satellite','Hybrid'),1):
         press(m.source_button.rect)
         check('menu offers '+style,m.menu.visible and m.menu.labels[i]=='Google '+style)
@@ -445,10 +448,15 @@ def google_maps(s):
               and m.source.coverage==m.source.target and not m.previous_map and not m.failed_map
               and m.copyright and not m.search.service.provider and m.tiles.frame
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
+        bar,link = m.copyright,m.credit.rect
+        check('compact Google footer '+style,m.credit.inline and m.credit.visible
+              and m.credit.label=='Google Maps' and bar.height==m.font+5
+              and link.y==bar.y and link.height==bar.height and link.x==bar.x
+              and m.root.hit(link.x+10,link.y+8) is m.credit
+              and ' '.join(line for line,_ in m.credit_rows)==expected)
+        check('free bottom right '+style,m.details and not m.details.overlaps(bar)
+              and not m.over_control(bar.x+bar.width-35,m.view.rect.y+20))
         if style=='Satellite':
-            check('Satellite keeps base attribution',m.credit.visible and m.credit.label=='Google Maps')
-            check('dimensions clear of Satellite attribution',m.details
-                  and not m.details.overlaps(m.copyright) and not m.details.overlaps(m.credit.rect))
             check_tile_colors(m,screenshot('satellite-empty-credit'))
         check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
               and m.search.input.placeholder=='Latitude, longitude' and m.search.input.corners==(1,0,0,1)
@@ -458,6 +466,26 @@ def google_maps(s):
             dispatch(s,'MOUSEMOVE','NOTHING',b.x+16,b.y+16)
             check('layers hover after map change',m.router.hover is m.source_button)
             screenshot('roadmap_fixture')
+            # Simulate different credits as the viewport changes, without
+            # moving the map or making another request.
+            grid = m.view.rect,m.view.center,m.source.target,m.queue.submissions
+            long = 'Imagery ©2026 Test aerial surveys, national mapping services and regional providers'
+            long += ' Terrain ©2026 Example terrain and elevation services '+expected
+            with patch.object(m.source,'credit',long):
+                m.refresh()
+                bar = m.copyright
+                check('two full credit lines',bar.height==2*(m.font+5)
+                      and ' '.join(line for line,_ in m.credit_rows)==long
+                      and not bar.overlaps(m.details) and m.credit.rect.height==bar.height
+                      and m.over_control(bar.x+bar.width-20,bar.y+bar.height-4))
+                screenshot('google-credits-wrapped')
+            with patch.object(m.source,'credit','X'*513), patch.object(m.tiles,'draw') as draw:
+                m.refresh()
+                screenshot('google-credits-no-space')
+                check('no imagery with clipped credits',m.credit_rows is None and not draw.called)
+            m.refresh()
+            check('credit changes leave grid stable',m.copyright.height==m.font+5
+                  and (m.view.rect,m.view.center,m.source.target,m.queue.submissions)==grid)
         # Delay the destination beyond the easing interval in both directions.
         original = dict(m.tiles.textures)
         old_zoom = m.view.zoom
@@ -515,6 +543,8 @@ def google_maps(s):
           and all(ref.texture is None for ref in original.values()))
     check('key removal clears viewport data',not any(source.viewports for source in sources))
     check('key removal restores OSM',m.source.id=='osm' and not m.google and not m.tiles.transient
+          and not m.credit.inline and m.credit.visible and not m.copyright
+          and m.credit_text is None and m.credit_rows is None
           and m.draft.bounds==old and m.search.service.provider)
     m.prefs.googleMapsApiKey = 'another-local-key'
     s.next_poll = 0.

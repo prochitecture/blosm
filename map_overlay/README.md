@@ -27,8 +27,8 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   horizontal resize arrow. Top and bottom edges show a vertical one.
   At a corner, the four-way arrow indicates that dragging resizes both dimensions.
 - The pane at the bottom left shows the selection's approximate width
-  and height. Map attribution sits at the bottom right. The Blosm sidebar
-  shows the coordinates.
+  and height. OpenStreetMap attribution sits at the bottom right. Google Maps
+  uses a compact attribution footer. The Blosm sidebar shows the coordinates.
   Gestures starting on the readout leave the map and selection unchanged.
   Once you start drawing, moving or resizing the rectangle, you can drag
   across both bottom controls to the edge of the map.
@@ -84,11 +84,12 @@ cannot request satellite imagery, including the imagery used for Hybrid.
 The [Google adapter](google.py) requests a [session](https://developers.google.com/maps/documentation/tile/session_tokens)
 for the selected style with English labels and US region settings. Hybrid
 combines satellite imagery and road labels. Google receives the visible
-grid bounds, zoom and requested tile coordinates. The map shows the
-viewport's copyright alongside the Google Maps credit. Satellite can return
-an explicitly empty copyright string with valid imagery coverage. In that case
-the picker keeps the Google Maps credit and shows the style name. Enlarge the view
-if there is insufficient space for attribution. Google imagery is transient.
+grid bounds, zoom and requested tile coordinates. The footer links **Google Maps**
+to the terms and displays the viewport's copyright alongside it. Longer credits
+wrap onto a second line without moving the map. Satellite can return an explicitly
+empty copyright string with valid imagery coverage. In that case the footer
+shows the Google Maps link alone. Enlarge the view if the full credits cannot
+fit in two lines. Google imagery is transient.
 It is excluded from the SQLite cache and saved scenes.
 
 Wheel zoom and **+** stop at the most detailed level Google reports for

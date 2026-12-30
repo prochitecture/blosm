@@ -12,7 +12,7 @@ from map_fixture import Transport,Session
 from fixture.downloads import Response
 from fixture.downloads.preview import Queue
 from fixture.map_overlay.cache import Cache
-from fixture.map_overlay.google import Google,STYLES,cache_deadline
+from fixture.map_overlay.google import Google,STYLES,cache_deadline,credit_lines
 from fixture.map_overlay.geo import View, Zoom
 from fixture.map_overlay.tiles import Tiles
 from fixture.viewport.ui import Rect
@@ -20,6 +20,24 @@ from fixture.viewport.ui import Rect
 
 FRESH = {'Cache-Control':'private, max-age=86400, must-revalidate, no-transform',
          'Vary':'Origin, X-Origin, Referer','ETag':'"tile1"'}
+
+
+class Attribution(unittest.TestCase):
+    def test_short_and_empty(self):
+        self.assertEqual(credit_lines('',30,len),())
+        self.assertEqual(credit_lines('Map data © Test',15,len),('Map data © Test',))
+
+    def test_wrap_whole_words_at_measured_width(self):
+        measure = lambda s:len(s)+2*s.count('W')
+        text = 'World view © Test'
+        rows = credit_lines(text,11,measure)
+        self.assertEqual(' '.join(rows),text)
+        self.assertTrue(all(measure(row)<=11 for row in rows))
+
+    def test_no_truncated_credits(self):
+        self.assertIsNone(credit_lines('one two three',5,len))
+        self.assertIsNone(credit_lines('W'*513,1000,len))
+        self.assertEqual(credit_lines('a'*512+' b',1000,len),('a'*512,'b'))
 
 
 class TileFreshness(unittest.TestCase):

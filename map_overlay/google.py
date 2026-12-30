@@ -33,6 +33,34 @@ def tile_limit(regions,z,x,y):
                  if w<b['east'] and e>b['west'] and s<b['north'] and n>b['south']),-1)
 
 
+def credit_lines(text,width,measure):
+    """Fit complete credits in one or two rows, respecting the painter's length limit."""
+    def fits(line):
+        return len(line)<=512 and measure(line)<=width
+    if not text:
+        return ()
+    if fits(text):
+        return (text,)
+    # Find the last word boundary that fits. Prefer a balanced split when
+    # possible, but keep the second line intact even with uneven word widths.
+    spaces = [i for i,c in enumerate(text) if c==' ']
+    lo,hi = 0,len(spaces)
+    while lo<hi:
+        mid = (lo+hi)//2
+        if fits(text[:spaces[mid]]):
+            lo = mid+1
+        else:
+            hi = mid
+    if lo:
+        cut = spaces[lo-1]
+        if fits(text[cut+1:]):
+            middle = min(spaces[:lo],key=lambda i:abs(2*i-len(text)))
+            if fits(text[middle+1:]):
+                cut = middle
+            return text[:cut],text[cut+1:]
+    return None
+
+
 def cache_deadline(headers, received):
     """Private, session-only reuse. No default Google response lifetime."""
     control = headers.get('Cache-Control','').lower()
