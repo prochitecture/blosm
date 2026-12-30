@@ -47,9 +47,9 @@ def actions(r, inset, ok_width, cancel_width):
 
 
 def bottom_panes(r, width, credit_width, height):
-    """Keep both corners fixed while the draft changes. Attribution takes priority."""
-    credit = Rect(r.x+r.width-10-credit_width,r.y+10,credit_width,height)
-    details = Rect(r.x+10,r.y+10,width,height)
+    """Keep both panes on the map's bottom edge. Attribution takes priority."""
+    credit = Rect(r.x+r.width-10-credit_width,r.y,credit_width,height)
+    details = Rect(r.x+10,r.y,width,height)
     if not width or r.height<220 or details.x+width+8>credit.x:
         details = None
     return details,credit

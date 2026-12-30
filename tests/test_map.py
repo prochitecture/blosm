@@ -36,13 +36,15 @@ class Area(unittest.TestCase):
                 pane,credit = bottom_panes(r,190,cw,22)
                 self.assertEqual(credit.height,22)
                 self.assertEqual(credit.x+credit.width,r.x+width-10)
-                self.assertEqual(credit.y,r.y+10)
+                self.assertEqual(credit.y,r.y)
                 self.assertEqual(bool(pane),width>=190+cw+28)
                 if pane:
-                    self.assertEqual((pane.x,pane.y),(r.x+10,r.y+10))
+                    self.assertEqual((pane.x,pane.y),(r.x+10,r.y))
                     self.assertFalse(pane.overlaps(credit))
         self.assertIsNone(bottom_panes(Rect(0,0,600,190),190,196,22)[0])
-        self.assertIsNone(bottom_panes(Rect(0,0,600,400),0,196,22)[0])
+        pane,credit = bottom_panes(Rect(0,0,600,400),0,196,22)
+        self.assertIsNone(pane)
+        self.assertEqual(credit.y,0)
 
     def test_dimensions_only(self):
         self.assertEqual(dimensions(GeoBounds(0,0,1,1)),'≈ 111.19 km × 111.20 km')

@@ -123,8 +123,10 @@ See [example.py](example.py) for the full input, drawing and teardown cycle.
 
 For custom surfaces and composite controls, use these methods inside `draw`:
 
-* `painter.panel(rect)` draws a slightly translucent backing for controls and
-  captions. `painter.tooltip(rect, text)` uses Blender's tooltip colors.
+* `painter.panel(rect, corners=(1,1,1,1))` draws a slightly translucent backing
+  for controls and captions. Use `corners=(0,0,1,1)` to square the lower corners
+  of a panel along the bottom edge. `painter.tooltip(rect, text)` uses Blender's
+  tooltip colors.
 * `painter.label(rect, text, small=False, center=True, icon=None)` centers
   vertically and truncates long text. A leading icon gives way to the label
   when the pair will not fit. Supported icons are `EXTERNAL`, `CLOSE`, `LEFT`,

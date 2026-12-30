@@ -356,10 +356,10 @@ class Painter:
         self.icon(Rect(rect.x+(rect.width-size)/2, rect.y+(rect.height-size)/2, size, size),
                   direction.upper(), color)
 
-    def panel(self, rect, *, tooltip=False):
+    def panel(self, rect, *, tooltip=False, corners=(1,1,1,1)):
         style = self.theme.tooltip if tooltip else self.theme.panel
         self.rounded_rect(rect, style.background, min(style.radius(rect), 7.),
-                          outline=style.outline, shading=style.shading)
+                          outline=style.outline, corners=corners, shading=style.shading)
 
     def tooltip(self, rect, text):
         self.panel(rect, tooltip=True)

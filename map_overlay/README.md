@@ -28,10 +28,11 @@ describes the workflows. [Validation](VALIDATION.md) records the release checks.
   At a corner, the four-way arrow indicates that dragging resizes both dimensions.
 - The pane at the bottom left shows the selection's approximate width
   and height. A compact, clickable attribution pane sits at the bottom right.
+  Both panes sit flush with the bottom edge, with rounded upper corners.
   The Blosm sidebar shows the coordinates.
   Gestures starting on the readout leave the map and selection unchanged.
   Once you start drawing, moving or resizing the rectangle, you can drag
-  across the floating panes to the edge of the map.
+  across the panes to the edge of the map.
   The pane hides if there is too little room beside the attribution.
 - The two buttons below the search box work in opposite directions.
   **Zoom to selection** centers and zooms the map while keeping the selection.

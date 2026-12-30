@@ -423,7 +423,7 @@ def google_maps(s):
     press(m.menu.rect,0)
     yield from settle(s)
     check('map menu works after retry',m.source.id=='osm' and m.tiles.frame and m.draft.bounds==old)
-    check('switching back restores floating OSM credit',not m.copyright
+    check('switching back restores bottom OSM credit',not m.copyright
           and m.credit.visible and m.credit.label==m.source.attribution[0]
           and m.credit_rows is None and m.credit_text is None)
     for i,style in enumerate(('Roadmap','Satellite','Hybrid'),1):
@@ -450,21 +450,22 @@ def google_maps(s):
               and all(k in m.tiles.transient for k,_,_ in m.tiles.frame))
         bar,link = m.copyright,m.credit.rect
         right = m.view.rect.x+m.view.rect.width-10
-        check('floating Google link '+style,m.credit.visible and m.credit.label=='Google Maps'
-              and link.height==m.font+10 and link.y==m.view.rect.y+10
+        check('Google link on bottom edge '+style,m.credit.visible and m.credit.label=='Google Maps'
+              and link.height==m.font+10 and link.y==m.view.rect.y==m.details.y
+              and m.credit.corners==(0,0,1,1)
               and abs(link.x+link.width-right)<.01
-              and m.root.hit(link.x+10,link.y+8) is m.credit
+              and m.root.hit(link.x+10,link.y) is m.credit
               and ' '.join(m.credit_rows)==expected)
         check('map fills space between panes '+style,m.details and not m.details.overlaps(link)
               and m.view.rect.y==s.frame.available.y
-              and not m.over_control(link.x-4,link.y+8))
+              and not m.over_control(link.x-4,link.y))
         if style=='Satellite':
             check('empty credit leaves only link',bar is None and abs(link.x+link.width-right)<.01)
             check_tile_colors(m,screenshot('satellite-empty-credit'))
         else:
             check('separate copyright pane '+style,bar and bar.height==link.height and bar.y==link.y
                   and abs(bar.x+bar.width+6-link.x)<.01
-                  and not m.details.overlaps(bar) and m.over_control(bar.x+8,bar.y+8)
+                  and not m.details.overlaps(bar) and m.over_control(bar.x+8,bar.y)
                   and not m.root.hit(bar.x+8,bar.y+8))
         check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
               and m.search.input.placeholder=='Latitude, longitude' and m.search.input.corners==(1,0,0,1)
@@ -1126,7 +1127,8 @@ def layouts():
                   and left<=panel.button.rect.x<left+16 and not panel.button.rect.overlaps(m.search.input.rect))
         d = m.details
         check('dimensions on bottom left '+name,d and d.x==m.view.rect.x+10
-              and d.y==available.y+10 and m.view.rect.y==available.y and d.height==m.credit.rect.height
+              and d.y==available.y==m.view.rect.y and d.height==m.credit.rect.height
+              and m.over_control(d.x+8,d.y)
               and d.width==m.measure(m.details_text)+16)
         ok,cancel = m.apply.rect,m.cancel.rect
         check('actions beside search '+name,m.apply.visible and m.cancel.visible and m.search.visible
@@ -1140,7 +1142,8 @@ def layouts():
         credit = m.credit.rect
         check('attribution on bottom right '+name,not d.overlaps(credit) and not m.copyright
               and abs(credit.x+credit.width-right+10)<.01 and credit.y==d.y
-              and credit.height==m.font+10 and m.root.hit(credit.x+8,credit.y+8) is m.credit)
+              and credit.height==m.font+10 and m.credit.corners==(0,0,1,1)
+              and m.root.hit(credit.x+8,credit.y) is m.credit)
         check('fitted handles clear of panes '+name,all(
               not d.contains(x,y) and not credit.contains(x,y)
               for x,y in m.draft.geometry(m.view)[1].values()))
@@ -1197,11 +1200,11 @@ def layouts():
         r = m.view.rect
         m.handle(InputEvent('LEFTMOUSE','PRESS',r.x+42,r.y+95,shift=True))
         check('Shift draws '+name,m.cursor=='CROSSHAIR' and m.draft.action=='new')
-        dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,d.y-5)
-        check('draw below bottom panes '+name,m.details.x==d.x and m.details.y==d.y
+        dispatch(s,'MOUSEMOVE','NOTHING',r.x+305,r.y)
+        check('draw to bottom edge '+name,m.details.x==d.x and m.details.y==d.y
               and m.details.width==m.measure(m.details_text)+16 and m.draft.bounds!=original[0]
               and m.draft.bounds==read(window.scene.blosm)
-              and abs(m.draft.geometry(m.view)[0].y-(d.y-5))<1)
+              and abs(m.draft.geometry(m.view)[0].y-r.y)<1)
         if name=='wide':
             s.invalidate()
             yield
@@ -1352,7 +1355,7 @@ def check_resize(s,settings):
             ('s',(x,r.y),m.details),('move',(grip.x+12,grip.y+12),m.credit.rect)):
         dispatch(s,'LEFTMOUSE','PRESS',i,j)
         end_x = pane.x+pane.width/2
-        for end_y in (pane.y+pane.height/2,pane.y-5):
+        for end_y in (pane.y+pane.height/2,pane.y,pane.y-5):
             dispatch(s,'MOUSEMOVE','NOTHING',end_x,end_y)
             south = m.display.point(end_x,end_y).lat
             if action=='move':
@@ -1624,6 +1627,7 @@ def scenario():
     credit = m.credit.rect
     x,y = credit.x-62,credit.y+credit.height/2
     check('point picking beside attribution',r.contains(x,y) and not m.over_control(x,y)
+          and credit.y==r.y and m.credit.corners==(0,0,1,1)
           and abs(credit.x+credit.width-r.x-r.width+10)<.01 and m.over_control(credit.x+10,y))
     expected = m.view.point(x,y)
     dispatch(s,'LEFTMOUSE','PRESS',x,y)

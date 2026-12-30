@@ -24,6 +24,7 @@ from .search import Bar
 _area_news_layout = 'column'
 DRAW_HINT = 'Shift-drag to draw an area'
 PANE_CLEARANCE = 48  # Minimum bottom inset for fitting the selection.
+BOTTOM_PANE_CORNERS = (0,0,1,1)
 
 AREA_CURSORS = {
     'pan':'HAND', 'move':'SCROLL_XY', 'new':'CROSSHAIR',
@@ -101,6 +102,7 @@ class Map(Surface):
             self.root.children.append(b)
             return b
         self.credit = button('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
+        self.credit.corners = BOTTOM_PANE_CORNERS
         self.zoom_in = button('plus','+',lambda:self.zoom(1))
         self.zoom_out = button('minus','−',lambda:self.zoom(-1))
         self.zoom_in.corners = (0,0,1,1)
@@ -335,7 +337,7 @@ class Map(Surface):
         self.pane_height = self.font+10
         self.credit_row = self.font+5
         # Only the compact news popup needs clearance for stacked credits.
-        bottom = self.pane_height+20 if self.draft else 60
+        bottom = self.pane_height+10 if self.draft else 60
         if isinstance(self.source,Google):
             bottom += 6+MAX_CREDIT_ROWS*self.credit_row
         r = self.news.layout(frame.available,bottom,restore=self.pending_news_layout)
@@ -709,7 +711,7 @@ class Map(Surface):
         return HANDLED
 
     def update_panes(self):
-        # Resize the floating panes without changing the map projection.
+        # Resize the bottom panes without changing the map projection.
         details = ''
         if self.draft:
             details = DRAW_HINT if self.draft.error() else dimensions(self.draft.bounds)
@@ -732,7 +734,8 @@ class Map(Surface):
 
     def draw_copyright(self,painter):
         box = self.copyright
-        painter.panel(box)
+        corners = BOTTOM_PANE_CORNERS if box.y==self.pane_area.y else (1,1,1,1)
+        painter.panel(box,corners=corners)
         height = box.height/len(self.credit_rows)
         for i,line in enumerate(self.credit_rows):
             y = box.y+box.height-(i+1)*height
@@ -765,7 +768,7 @@ class Map(Surface):
             elif self.copyright:
                 self.draw_copyright(painter)
             if self.details:
-                painter.panel(self.details)
+                painter.panel(self.details,corners=BOTTOM_PANE_CORNERS)
                 painter.label(self.details,self.details_text)
         self.root.draw(painter,self.router)
         if self.draft:
