@@ -130,7 +130,7 @@ def setup_local():
         runtime.AREA_SOURCE_FILE = 'test-area-source.txt'
     else:
         runtime.storage = news.storage
-    data = folder/'Blosm data'
+    data = runtime.storage()/'test-area-data' if args.choice else folder/'Blosm data'
     data.mkdir(exist_ok=True)
     surface.preferences = lambda:SimpleNamespace(dataDir=str(data))
     news.preferences = surface.preferences
@@ -1037,6 +1037,7 @@ def layouts():
                 dispatch(s,'LEFTMOUSE',value,popup.rect.x+12,popup.rect.y+popup.row/2)
             check('switching retains query',m.search.service.provider is alternate
                   and m.search.input.value=='Berlin' and not m.search.popup.visible)
+            check('geocoder saved beside tiles',(folder/'Blosm data/map/geocoder.txt').read_text()==alternate.id)
         finally:
             unregister_provider(alternate.id)
             m.layout(s.frame)
@@ -1529,6 +1530,9 @@ def map_choice():
     settings = window.scene.blosm
     original = read(settings)
     hybrid = 'google_hybrid'
+    choice_file = Path(prefs.dataDir)/'map'/runtime.AREA_SOURCE_FILE
+    def saved():
+        return runtime.area_choice(prefs).value
 
     def choose(m,key):
         m.source_menu()
@@ -1539,15 +1543,15 @@ def map_choice():
         m = s.surface
         check('first area uses OSM',m.source.id=='osm')
         choose(m,hybrid)
-        check('pending selection is not saved',runtime.area_source()=='osm')
+        check('pending selection is not saved',saved()=='osm')
         yield from settle(s)
-        check('loaded map remembered',runtime.area_source()==hybrid)
+        check('loaded map remembered',saved()==hybrid)
         m.use_view()
         check('changed draft before cancel',read(settings)!=original)
         s.request_close()
-        check('Cancel restores bounds only',read(settings)==original and runtime.area_source()==hybrid)
+        check('Cancel restores bounds only',read(settings)==original and saved()==hybrid)
         check('only the source ID is stored',
-              (runtime.storage()/runtime.AREA_SOURCE_FILE).read_bytes()==hybrid.encode('ascii'))
+              choice_file.read_bytes()==hybrid.encode('ascii'))
         s = api.open_area(bpy.context)
         check('same-session restore before requests',s.surface.source.id==hybrid and not s.surface.queue)
         s.request_close()
@@ -1558,7 +1562,7 @@ def map_choice():
         check('explicit source wins',s.surface.source.id=='osm')
         yield from settle(s)
         s.request_close()
-        check('explicit start does not replace user choice',runtime.area_source()==hybrid)
+        check('explicit start does not replace user choice',saved()==hybrid)
         return
 
     s = api.open_area(bpy.context)
@@ -1569,12 +1573,12 @@ def map_choice():
     with patch.object(surface.Google,'session_request',lambda g:g.get('/tile/v1/viewport')):
         choose(m,'google_satellite')
         yield from settle(s)
-    check('failed selection preserves working map',m.source.id==hybrid and runtime.area_source()==hybrid)
+    check('failed selection preserves working map',m.source.id==hybrid and saved()==hybrid)
     s.request_close()
     prefs.googleMapsApiKey = ''
     s = api.open_area(bpy.context)
     yield from settle(s)
-    check('missing key temporarily uses OSM',s.surface.source.id=='osm' and runtime.area_source()==hybrid)
+    check('missing key temporarily uses OSM',s.surface.source.id=='osm' and saved()==hybrid)
     s.request_close()
     prefs.googleMapsApiKey = 'replacement-key'
     with patch.object(surface.Google,'request',lambda g,*_:g.session_request()):
@@ -1587,28 +1591,28 @@ def map_choice():
                 break
         check('unusable restored imagery falls back to OSM',m.source.id=='osm' and m.failed_map.id==hybrid)
         yield from settle(s)
-        check('automatic fallback does not overwrite choice',runtime.area_source()==hybrid)
+        check('automatic fallback does not overwrite choice',saved()==hybrid)
     s.request_close()
     s = api.open_area(bpy.context)
     check('restored provider retried on next opening',s.surface.source.id==hybrid)
     choose(s.surface,'osm')
     yield from settle(s)
     s.request_close()
-    check('deliberate OSM selection persists',runtime.area_source()=='osm'
-          and (runtime.storage()/runtime.AREA_SOURCE_FILE).read_bytes()==b'osm')
+    check('deliberate OSM selection persists',saved()=='osm'
+          and choice_file.read_bytes()==b'osm')
 
     custom = Standard()
     custom.id,custom.name = 'test_source','Test map'
     api.register_source(custom)
     try:
-        with patch.object(runtime,'atomic',side_effect=PermissionError):
+        with patch('blosm.map_overlay.storage.atomic',side_effect=PermissionError):
             s = api.open_area(bpy.context)
             choose(s.surface,custom.id)
             yield from settle(s)
             s.request_close()
         s = api.open_area(bpy.context)
         check('read-only config retains session choice',s.surface.source is custom
-              and (runtime.storage()/runtime.AREA_SOURCE_FILE).read_bytes()==b'osm')
+              and choice_file.read_bytes()==b'osm')
         s.request_close()
         with patch.object(custom,'unavailable',return_value='Missing configuration'):
             s = api.open_area(bpy.context)
@@ -1618,7 +1622,7 @@ def map_choice():
         api.unregister_source(custom.id)
     s = api.open_area(bpy.context)
     check('unregistered map temporarily uses OSM',s.surface.source.id=='osm'
-          and runtime.area_source()==custom.id)
+          and saved()==custom.id)
     s.request_close()
 
 

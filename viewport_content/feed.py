@@ -1,12 +1,10 @@
 """A single validated envelope atomically binds the body, validators and last check."""
 import json
-import os
-from pathlib import Path
-import tempfile
 import time
 
 from ..downloads import Request
 from ..map_overlay.cache import validators
+from ..map_overlay.storage import atomic, writable as can_store
 from .model import LIMIT, CHANNELS, enabled, parse
 
 URL = 'https://prochitecture.com/blosm/news/v1/feed.json'
@@ -16,30 +14,7 @@ CACHE = 'news-v1.cache'
 
 
 def writable(path):
-    """Atomic replacement needs a writable directory and replaceable files."""
-    if path is None:
-        return False
-    try:
-        path.mkdir(exist_ok=True)
-        for target in (path/STATE,path/CACHE):
-            if target.exists() and (not target.is_file() or not os.access(target,os.W_OK)):
-                return False
-        with tempfile.TemporaryFile(dir=path):
-            return True
-    except OSError:
-        return False
-
-
-def atomic(path, content):
-    path.parent.mkdir(parents=True,exist_ok=True)
-    f = tempfile.NamedTemporaryFile(dir=path.parent,delete=False)
-    temp = Path(f.name)
-    try:
-        with f:
-            f.write(content)
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    return can_store(path,STATE,CACHE)
 
 
 class Feed:

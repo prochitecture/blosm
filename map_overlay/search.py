@@ -5,6 +5,7 @@ from ..geocoding import Search
 from ..viewport.ui import Button, Container, Rect
 from ..viewport.fields import Choices, TextField
 from .geo import project
+from .runtime import geocoder_choice
 
 
 def clipboard(value=None):
@@ -17,7 +18,8 @@ class Bar(Container):
     def __init__(self, host):
         super().__init__('search')
         self.host = host
-        self.service = Search(host.session,host.queue,host.prefs,self.publish,self.center)
+        self.service = Search(host.session,host.queue,host.prefs,self.publish,self.center,
+                              choice=geocoder_choice(host.prefs))
         self.provider = Button('provider','',self.providers,icon='DOWN',corners=(1,0,0,1))
         self.input = TextField('place','Place or lat, lon',self.service.edit,
                                self.submit,self.navigate,clipboard)

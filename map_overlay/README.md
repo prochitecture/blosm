@@ -74,10 +74,8 @@ If the saved source is missing or fails to load, the picker temporarily
 uses OpenStreetMap and tries the saved source again on the next opening.
 Select OpenStreetMap from the menu to make it the preferred map.
 
-Blosm saves only the source ID in `blosm/map/area-source.txt` under Blender's
-user configuration directory. The choice is independent of the scene and
-the tile cache. If the file cannot be written, the choice lasts for the
-current session. Point picking has its own starting map.
+Blosm saves only the source ID in `area-source.txt`. The choice is independent
+of the scene. Point picking has its own starting map.
 
 ## Google 2D maps
 
@@ -213,6 +211,15 @@ directory share the tile cache. If the directory is unset or unavailable,
 or the database cannot be opened for writing, Blosm falls back to
 `blosm/map/tiles.sqlite3` under Blender's configuration directory.
 Existing databases stay in place when you change the data directory.
+
+The last area map (`area-source.txt`) and search provider (`geocoder.txt`)
+use the same directory order. Each file falls back independently if its
+preferred location is unavailable. On opening the map, Blosm imports missing
+choices from the configuration directory and leaves the originals in place.
+For search, it also recognizes the older geocoder choice in add-on preferences.
+If neither directory can be written, new choices last for the current session.
+Blender versions sharing a data directory share these choices.
+
 The news feed (`news-v1.cache`) and dismissals (`news-state.json`)
 also prefer `<dataDir>/map/` and fall back together to `blosm/map/` under
 Blender's configuration directory if the preferred location is unavailable.

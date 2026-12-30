@@ -35,6 +35,11 @@ requests, missing providers and a missing key left the saved choice intact.
 They also covered explicit OpenStreetMap selection, point mode, a caller's
 source override and session-only recovery when the configuration was read-only.
 
+The same 21 checks passed with a shared Blosm data directory in
+`storage_save53` and `storage_restore53`. [Storage tests](../tests/test_map_storage.py)
+cover migration, switching directories, invalid files, and fallback when a
+directory, file or atomic replacement is unavailable.
+
 ## Google 2D area maps
 
 The [protocol tests](../tests/test_map_google.py) inspect session creation

@@ -14,7 +14,7 @@ from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, R
 from .area import Draft, actions, bottom_panes, dimensions, read, stored, write
 from .geo import View, Zoom, project
 from .google import Google, MAX_CREDIT_ROWS, STYLES, api_key, credit_panes
-from .runtime import area_source, preferences, remember_area_source, tile_cache, target
+from .runtime import area_choice, preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
 from .search import Bar
@@ -92,6 +92,7 @@ class Map(Surface):
             cursors = bpy.types.Window.bl_rna.functions['cursor_modal_set'].parameters['cursor'].enum_items
             self.grab_cursor = 'HAND_CLOSED' if 'HAND_CLOSED' in cursors else 'HAND'
         self.prefs = preferences()
+        self.area_choice = area_choice(self.prefs) if self.draft else None
         self.google = ()
         self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
         self.tiles = Tiles(session,self.queue,tile_cache(self.prefs),upload)
@@ -273,7 +274,7 @@ class Map(Surface):
         if isinstance(self.source,Google) and (self.source.coverage!=self.source.target
                 or self.source.error or self.credit_rows is None):
             return
-        remember_area_source(self.source.id)
+        self.area_choice.save(self.source.id)
         self.pending_choice = None
 
     def check_map_switch(self):
@@ -353,7 +354,7 @@ class Map(Surface):
         if self.source not in self.google:
             self.source = maps.entries.get(self.source.id) or maps.default
         if self.view is None and self.restore_source:
-            preferred = area_source()
+            preferred = self.area_choice.value
             item = next((s for s in maps.all()+self.google if s.id==preferred),None)
             if (item is not None and item is not maps.default and (self.online or item.cache)
                     and not unavailable(item,self.prefs)):

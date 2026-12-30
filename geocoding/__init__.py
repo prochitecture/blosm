@@ -96,7 +96,8 @@ register_provider, unregister_provider, providers = registry.register, registry.
 
 class Search:
     """Changing text or provider invalidates outstanding results without retransmission."""
-    def __init__(self, session, queue, prefs, publish, center):
+    def __init__(self, session, queue, prefs, publish, center, *, choice=None):
+        self.choice = choice
         self.session, self.queue, self.prefs = session,queue,prefs
         self.publish, self.center = publish,center
         self.text, self.generation, self.pending = '',0,None
@@ -109,12 +110,12 @@ class Search:
         if state==self.identity and not requested:
             return
         self.identity = state
-        preferred = requested or getattr(self.prefs,'mapGeocoder','nominatim')
+        preferred = requested or (self.choice.value if self.choice else 'nominatim')
         usable = [p for p,reason in state[2] if not reason]
         self.multiple_providers = len(usable)>1
         self.provider = next((p for p in usable if p.id==preferred),usable[0] if usable else None)
-        if requested and self.provider and self.prefs:
-            self.prefs.mapGeocoder = self.provider.id
+        if requested and self.provider and self.provider.id==requested and self.choice:
+            self.choice.save(requested)
         self.clear()
 
     def clear(self):

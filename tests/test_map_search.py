@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from unittest.mock import Mock as Callback
 from map_fixture import Transport,Session
 from fixture.downloads import Request,Response
 from fixture.downloads.preview import Queue
@@ -68,6 +69,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(Nominatim().parse(b'[]'),[])
         with self.assertRaises(ValueError):
             Nominatim().parse(b'[{"lat":"nan"}]')
+
+    def test_remembered_provider_survives_temporary_fallback(self):
+        provider = Mock()
+        register_provider(provider)
+        self.addCleanup(unregister_provider,provider.id)
+        choice = SimpleNamespace(value=provider.id,save=Callback())
+        search = Search(self.session,self.queue,self.prefs,self.publish,self.centers.append,choice=choice)
+        search.configure(self.source)
+        self.assertIs(search.provider,registry.default)
+        choice.save.assert_not_called()
+        self.prefs.key = True
+        search.configure(self.source)
+        self.assertIs(search.provider,provider)
+        search.configure(self.source,registry.default.id)
+        choice.save.assert_called_once_with(registry.default.id)
+        self.assertFalse(hasattr(self.prefs,'mapGeocoder'))
 
     def test_switch(self):
         p = Mock()
