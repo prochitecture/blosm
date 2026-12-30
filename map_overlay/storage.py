@@ -48,7 +48,7 @@ class Choice:
     """Resolve the directory at picker startup, keeping failed saves session-local."""
     _unsaved = {}
 
-    def __init__(self,name,default,preferred,config,legacy=None):
+    def __init__(self,name,default,preferred,config):
         self.name,self.config = name,config
         self.key = preferred,name
         self.root = preferred if writable(preferred,name) else None
@@ -59,8 +59,6 @@ class Choice:
         self.value = fallback or default
         if fallback and self.root:
             self._write(fallback)
-        elif not fallback and legacy and legacy!=default and re.fullmatch('[a-z][a-z0-9_]{0,62}',legacy):
-            self.save(legacy)
 
     def save(self,value):
         if self.value!=value:

@@ -15,8 +15,8 @@ class Choices(unittest.TestCase):
         self.config = Path(temp.name)/'config'
         self.data = Path(temp.name)/'map'
 
-    def choice(self,root,name='area-source.txt',legacy=None):
-        return Choice(name,'osm',root,lambda create=True:self.config,legacy)
+    def choice(self,root,name='area-source.txt'):
+        return Choice(name,'osm',root,lambda create=True:self.config)
 
     def test_seed_and_switch(self):
         self.choice(None).save('google_hybrid')
@@ -27,9 +27,12 @@ class Choices(unittest.TestCase):
         self.assertEqual(self.choice(self.data).value,'google_satellite')
         self.assertEqual(self.choice(self.data.parent/'another').value,'google_hybrid')
 
-    def test_legacy_geocoder(self):
+    def test_geocoder_default_and_saved_choice(self):
         def provider():
-            return Choice('geocoder.txt','nominatim',self.data,lambda create=True:self.config,'custom')
+            return Choice('geocoder.txt','nominatim',self.data,lambda create=True:self.config)
+        self.assertEqual(provider().value,'nominatim')
+        self.assertFalse((self.data/'geocoder.txt').exists())
+        provider().save('custom')
         self.assertEqual(provider().value,'custom')
         self.assertEqual((self.data/'geocoder.txt').read_text(),'custom')
         provider().save('nominatim')

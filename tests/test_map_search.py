@@ -84,7 +84,7 @@ class Tests(unittest.TestCase):
         self.assertIs(search.provider,provider)
         search.configure(self.source,registry.default.id)
         choice.save.assert_called_once_with(registry.default.id)
-        self.assertFalse(hasattr(self.prefs,'mapGeocoder'))
+        self.assertEqual(vars(self.prefs),{'key':True})
 
     def test_switch(self):
         p = Mock()

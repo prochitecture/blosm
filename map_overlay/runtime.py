@@ -29,8 +29,7 @@ def area_choice(prefs):
 
 
 def geocoder_choice(prefs):
-    return Choice(GEOCODER_FILE,'nominatim',data_storage(prefs),storage,
-                  legacy=getattr(prefs,'mapGeocoder',None))
+    return Choice(GEOCODER_FILE,'nominatim',data_storage(prefs),storage)
 
 
 def data_storage(prefs):

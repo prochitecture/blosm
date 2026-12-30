@@ -216,7 +216,7 @@ The last area map (`area-source.txt`) and search provider (`geocoder.txt`)
 use the same directory order. Each file falls back independently if its
 preferred location is unavailable. On opening the map, Blosm imports missing
 choices from the configuration directory and leaves the originals in place.
-For search, it also recognizes the older geocoder choice in add-on preferences.
+Without a saved search provider, the picker defaults to Nominatim when available.
 If neither directory can be written, new choices last for the current session.
 Blender versions sharing a data directory share these choices.
 

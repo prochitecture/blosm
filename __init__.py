@@ -54,7 +54,6 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     mapTiles: bpy.props.StringProperty(name="OSM tiles",default=TILES)
     mapSearch: bpy.props.StringProperty(name="Nominatim search", default=ENDPOINT,
         description="HTTPS search endpoint. Public Nominatim permits only one request per second across all users")
-    mapGeocoder: bpy.props.StringProperty(default='nominatim', options={'HIDDEN'})
     newsMajor: bpy.props.BoolProperty(name="Major releases", default=True)
     newsMinor: bpy.props.BoolProperty(name="Minor releases", default=True)
     newsPatch: bpy.props.BoolProperty(name="Patch releases", default=True)
