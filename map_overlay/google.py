@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 from ..downloads import Request
 from ..downloads.preview import message
+from ..viewport.ui import Rect
 from .cache import validators
 from .geo import inverse
 
@@ -59,6 +60,28 @@ def credit_lines(text,width,measure):
                 cut = middle
             return text[:cut],text[cut+1:]
     return None
+
+
+def credit_panes(text,link,left,details,row,measure):
+    """Keep the link at the right edge unless a notice fits alongside it."""
+    right = link.x+link.width
+    start = details.x+details.width+8 if details else left
+    gap,padding = 6,16
+    lines = credit_lines(text,link.x-gap-start-padding,measure)
+    stacked = lines is None
+    if stacked:
+        lines = credit_lines(text,right-left-padding,measure)
+    if not lines:
+        # Empty Satellite credit is valid. None means it cannot be shown in full.
+        return link,None,lines
+    width = max(map(measure,lines))+padding
+    height = max(link.height,len(lines)*row)
+    y = link.y
+    if stacked:
+        y += max(link.height,details.height if details else 0)+gap
+    else:
+        link = Rect(link.x-gap-width,y,link.width,link.height)
+    return link,Rect(right-width,y,width,height),lines
 
 
 def cache_deadline(headers, received):

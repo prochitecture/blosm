@@ -46,11 +46,11 @@ def actions(r, inset, ok_width, cancel_width):
     return ok,cancel,compact
 
 
-def bottom_panes(r, width, credit_width):
+def bottom_panes(r, width, credit_width, height):
     """Keep both corners fixed while the draft changes. Attribution takes priority."""
-    credit = Rect(r.x+r.width-10-credit_width,r.y+10,credit_width,28)
-    details = Rect(r.x+10,r.y+10,width,28)
-    if r.height<220 or details.x+width+8>credit.x:
+    credit = Rect(r.x+r.width-10-credit_width,r.y+10,credit_width,height)
+    details = Rect(r.x+10,r.y+10,width,height)
+    if not width or r.height<220 or details.x+width+8>credit.x:
         details = None
     return details,credit
 

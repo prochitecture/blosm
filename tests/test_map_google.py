@@ -12,7 +12,7 @@ from map_fixture import Transport,Session
 from fixture.downloads import Response
 from fixture.downloads.preview import Queue
 from fixture.map_overlay.cache import Cache
-from fixture.map_overlay.google import Google,STYLES,cache_deadline,credit_lines
+from fixture.map_overlay.google import Google,STYLES,cache_deadline,credit_lines,credit_panes
 from fixture.map_overlay.geo import View, Zoom
 from fixture.map_overlay.tiles import Tiles
 from fixture.viewport.ui import Rect
@@ -23,6 +23,28 @@ FRESH = {'Cache-Control':'private, max-age=86400, must-revalidate, no-transform'
 
 
 class Attribution(unittest.TestCase):
+    def test_separate_panes_and_narrow_fallback(self):
+        anchor = Rect(520,25,90,22)
+        details = Rect(30,25,190,28)
+        def place(text):
+            return credit_panes(text,anchor,30,details,17,lambda s:6*len(s))
+        self.assertEqual(place(''),(anchor,None,()))
+        self.assertEqual(place('X'*513),(anchor,None,None))
+        for n in (1,4,7):
+            text = ' '.join(['Map data © Test']*n)
+            link,box,rows = place(text)
+            self.assertEqual(' '.join(rows),text)
+            self.assertEqual(box.x+box.width,610)
+            self.assertEqual(box.width,6*max(map(len,rows))+16)
+            self.assertEqual(box.height,22 if n==1 else 34)
+            self.assertFalse(box.overlaps(details) or link.overlaps(details) or box.overlaps(link))
+            if n==7:
+                self.assertEqual(link,anchor)
+                self.assertGreater(box.y,details.y+details.height)
+            else:
+                self.assertEqual(box.y,link.y)
+                self.assertEqual(link.x+link.width+6,box.x)
+
     def test_short_and_empty(self):
         self.assertEqual(credit_lines('',30,len),())
         self.assertEqual(credit_lines('Map data © Test',15,len),('Map data © Test',))

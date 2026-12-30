@@ -13,7 +13,7 @@ from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, actions, bottom_panes, dimensions, read, stored, write
 from .geo import View, Zoom, project
-from .google import Google, STYLES, api_key, credit_lines
+from .google import Google, STYLES, api_key, credit_panes
 from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
@@ -23,7 +23,7 @@ from .search import Bar
 # None means collapsed. Shared across windows and .blend files for this session.
 _area_news_layout = 'column'
 DRAW_HINT = 'Shift-drag to draw an area'
-PANE_CLEARANCE = 48  # 28-high panes with a 10-pixel margin above and below.
+PANE_CLEARANCE = 48  # Minimum bottom inset for fitting the selection.
 
 AREA_CURSORS = {
     'pan':'HAND', 'move':'SCROLL_XY', 'new':'CROSSHAIR',
@@ -37,16 +37,6 @@ def upload(data, side):
     if info[:2] != (side,side):
         raise ValueError('Incorrect tile dimensions')
     return Raster(data,info)
-
-
-class MapCredit(Button):
-    inline = False
-
-    def draw(self,painter,router):
-        if self.inline:
-            painter.link(self.rect,self.label,router.state(self),painter.theme.font_size)
-        else:
-            super().draw(painter,router)
 
 
 class Map(Surface):
@@ -110,8 +100,7 @@ class Map(Surface):
             b = Button(key,label,fn,icon=icon,primary=primary)
             self.root.children.append(b)
             return b
-        self.credit = MapCredit('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
-        self.root.children.append(self.credit)
+        self.credit = button('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
         self.zoom_in = button('plus','+',lambda:self.zoom(1))
         self.zoom_out = button('minus','−',lambda:self.zoom(-1))
         self.zoom_in.corners = (0,0,1,1)
@@ -178,7 +167,7 @@ class Map(Surface):
         if not self.draft.error():
             box,_ = self.draft.geometry(self.view)
             r = self.view.rect
-            if (box.x < r.x+8 or box.x+box.width > r.x+r.width-8 or box.y < r.y+PANE_CLEARANCE
+            if (box.x < r.x+8 or box.x+box.width > r.x+r.width-8 or box.y < r.y+self.fit_bottom()
                     or box.y+box.height > r.y+r.height-self.fit_top() or max(box.width,box.height) < 20):
                 self.fit_draft()
         self.refresh()
@@ -216,8 +205,13 @@ class Map(Surface):
             return 126
         return 92
 
+    def fit_bottom(self):
+        if self.copyright:
+            return max(PANE_CLEARANCE,self.copyright.y+self.copyright.height+10-self.view.rect.y)
+        return PANE_CLEARANCE
+
     def fit_bounds(self):
-        self.view.fit(self.draft.bounds,top=self.fit_top(),bottom=PANE_CLEARANCE)
+        self.view.fit(self.draft.bounds,top=self.fit_top(),bottom=self.fit_bottom())
         self.fitted = self.draft.bounds,self.view.center,self.view.zoom
 
     def use_view(self):
@@ -297,7 +291,7 @@ class Map(Surface):
             x = b.x-6-width
             # On short maps raise the menu above the credit without covering
             # the toolbar. Keep it aligned to the icon when space permits.
-            bottom = r.y+PANE_CLEARANCE-4
+            bottom = r.y+self.fit_bottom()-4
             top = min(top,max(b.y+b.height,bottom+len(self.menu.labels)*22))
         height = max(0,top-bottom)
         self.menu.layout(Rect(x,bottom,width,height),row=30 if height>=120 else 22)
@@ -337,19 +331,16 @@ class Map(Surface):
             self.status,self.layer = 'Layer unavailable on this map',''
         services = self.identity()
         self.credit.label = self.source.attribution[0]
-        self.credit.inline = isinstance(self.source,Google)
-        cw = self.measure(self.credit.label)+22
-        # Reserve one row in the projection. A second row can extend over
-        # the bottom edge without shifting the map or requesting another grid.
+        self.credit_width = self.measure(self.credit.label)+16
+        self.pane_height = self.font+10
         self.credit_row = self.font+5
-        copyright_height = self.credit_row if self.credit.inline and frame.available.height>=280 else 0
-        bottom = PANE_CLEARANCE+2*copyright_height if self.draft else 60
+        # Only the compact news popup needs clearance for stacked credits.
+        bottom = self.pane_height+20 if self.draft else 60
+        if isinstance(self.source,Google):
+            bottom += 6+2*self.credit_row
         r = self.news.layout(frame.available,bottom,restore=self.pending_news_layout)
-        self.copyright = None
-        self.credit_text = self.credit_rows = None
-        if copyright_height:
-            self.copyright = Rect(r.x,r.y,r.width,copyright_height)
-            r = Rect(r.x,r.y+copyright_height,r.width,r.height-copyright_height)
+        self.pane_area = r
+        self.details_text = self.copyright = self.credit_text = self.credit_rows = None
         canvas = r
         if self.news.popup:
             inset = self.news.rect.width
@@ -381,7 +372,7 @@ class Map(Surface):
             self.fit_bounds()
         x,y,w,h = r.x,r.y,r.width,r.height
         right,top = x+w-10,y+h-10
-        self.blocked = w < cw+20 or h < 180
+        self.blocked = w < self.credit_width+20 or h < 180
         self.apply.visible = self.draft is not None and not self.blocked
         if self.apply.visible:
             self.apply.rect,self.cancel.rect,compact = actions(
@@ -395,16 +386,7 @@ class Map(Surface):
             self.cancel.rect = Rect(max(x,right-32),max(y,top-32),min(32,w),min(32,h))
         self.cancel.label = '' if compact else 'Cancel'
         self.cancel.icon = 'CLOSE' if compact else None
-        if self.draft:
-            # Size once for the widest distances so the pane never shifts during a drag.
-            width = max(self.measure('≈ 88888.88 km × 88888.88 km'),self.measure(DRAW_HINT))+18
-            self.details,self.credit.rect = bottom_panes(r,width,0 if self.credit.inline else cw)
-        else:
-            self.details = None
-            self.credit.rect = Rect(x+10,y+10,min(cw,w-20),27)
-        self.credit.visible = not self.blocked and (not self.credit.inline or bool(self.copyright))
-        if self.copyright:
-            self.credit.rect = Rect(r.x,self.copyright.y,cw,self.credit_row)
+        self.credit.visible = not self.blocked and (not isinstance(self.source,Google) or h>=280)
         for b in (self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
         self.source_button.visible &= bool(self.google or len(maps.all())>1 or layers.all())
@@ -449,7 +431,7 @@ class Map(Surface):
             self.session.next_poll = 0.
 
     def refresh(self):
-        self.update_google_credit()
+        self.update_panes()
         old = getattr(self,'message',None)
         self.warning = self.validation()
         self.apply.enabled = self.draft is not None and not self.warning
@@ -531,7 +513,8 @@ class Map(Surface):
             self.update_cursor()
         self.tiles.advance(seconds)
         self.tiles.compose(self.display,self.motion)
-        self.update_google_credit()
+        if isinstance(self.source,Google):
+            self.update_panes()
         self.session.invalidate()
 
     def tick(self, budget_seconds):
@@ -573,7 +556,7 @@ class Map(Surface):
         # the remaining animation. Never request the interpolated display grid.
         stable = not self.motion or (self.zooming and self.motion.elapsed>=self.zoom_delay)
         remaining = until-monotonic()
-        drawable = not isinstance(self.source,Google) or self.copyright is not None
+        drawable = self.credit.visible
         work = stable and drawable and (remaining<=0 or self.tiles.prepare(self.online,remaining))
         if work and (self.tiles.fades or self.tiles.restored):
             self.tiles.compose(self.display,self.motion)
@@ -725,40 +708,35 @@ class Map(Surface):
             return PASS_THROUGH
         return HANDLED
 
-    def update_google_credit(self):
-        bar = self.copyright
-        if not bar:
+    def update_panes(self):
+        # Resize the floating panes without changing the map projection.
+        details = ''
+        if self.draft:
+            details = DRAW_HINT if self.draft.error() else dimensions(self.draft.bounds)
+        text = None
+        if isinstance(self.source,Google) and self.credit.visible:
+            text = ' · '.join(filter(None,(self.tiles.transition_credit,self.source.credit)))
+        if (details,text)==(self.details_text,self.credit_text):
             return
-        text = ' · '.join(filter(None,(self.tiles.transition_credit,self.source.credit)))
-        if text==self.credit_text:
-            return
-        self.credit_text = text
-        def measure(value):
-            return self.session.painter.measure(value,self.session.frame.scale,self.font-1)
-        width = self.credit.rect.width
-        lines = credit_lines(text,bar.width-width-16,measure)
-        self.credit_rows = None if lines is None else [(line,measure(line)+14) for line in lines]
-        height = self.credit_row*max(1,len(lines or ()))
-        self.copyright = Rect(bar.x,bar.y,bar.width,height)
-        self.credit.rect = Rect(bar.x,bar.y,width,height)
-        if self.details:
-            d = self.details
-            self.details = Rect(d.x,bar.y+height+10,d.width,d.height)
+        self.details_text,self.credit_text = details,text
+        width = self.measure(details)+16 if details else 0
+        self.details,self.credit.rect = bottom_panes(self.pane_area,width,self.credit_width,self.pane_height)
+        if text is not None:
+            def measure(value):
+                return self.session.painter.measure(value,self.session.frame.scale,self.font-1)
+            self.credit.rect,self.copyright,self.credit_rows = credit_panes(
+                text,self.credit.rect,self.pane_area.x+10,self.details,self.credit_row,measure)
+        if self.menu.visible:
+            self.layout_menu()
         self.session.invalidate()
 
-    def draw_google_credit(self,painter):
-        bar = self.copyright
-        if not bar or (self.news.visible and self.news.rect.overlaps(bar)):
-            painter.label(self.view.rect,'Enlarge view for Google Maps')
-            return
-        painter.rect(bar,(*painter.theme.panel.background[:3],1))
-        if self.credit_rows is None:
-            painter.label(self.view.rect,'Enlarge view for attribution')
-            return
-        top = bar.y+bar.height
-        for line,width in self.credit_rows:
-            top -= self.credit_row
-            painter.label(Rect(bar.x+bar.width-width-2,top,width,self.credit_row),line,small=True)
+    def draw_copyright(self,painter):
+        box = self.copyright
+        painter.panel(box)
+        height = box.height/len(self.credit_rows)
+        for i,line in enumerate(self.credit_rows):
+            y = box.y+box.height-(i+1)*height
+            painter.label(Rect(box.x,y,box.width,height),line,small=True)
 
     def draw(self, frame, painter):
         painter.backdrop((.29,.32,.35,1))
@@ -767,9 +745,10 @@ class Map(Surface):
             painter.label(r,'Enlarge view or press Esc')
         else:
             # Never show imagery under truncated, absent or obscured attribution.
-            show = not self.credit.inline or (self.copyright and self.source.coverage is not None
-                    and self.credit_rows is not None
-                    and not (self.news.visible and self.news.rect.overlaps(self.copyright)))
+            google = isinstance(self.source,Google)
+            obscured = self.copyright and self.news.visible and self.news.rect.overlaps(self.copyright)
+            show = not google or (self.credit.visible and self.source.coverage is not None
+                                  and self.credit_rows is not None and not obscured)
             with painter.clip(r):
                 if show:
                     self.tiles.draw(painter)
@@ -781,12 +760,13 @@ class Map(Surface):
                     width = self.retry.rect.x-n.x-2 if self.retry.visible else n.width
                     painter.label(Rect(n.x,n.y,width,n.height),
                                   self.message,center=False,small=True)
-            if self.credit.inline:
-                self.draw_google_credit(painter)
+            if google and (not self.credit.visible or self.credit_rows is None or obscured):
+                painter.label(r,'Enlarge view for attribution')
+            elif self.copyright:
+                self.draw_copyright(painter)
             if self.details:
-                text = DRAW_HINT if self.draft.error() else dimensions(self.draft.bounds)
                 painter.panel(self.details)
-                painter.label(self.details,text)
+                painter.label(self.details,self.details_text)
         self.root.draw(painter,self.router)
         if self.draft:
             for button,hint,short in (
