@@ -361,6 +361,40 @@ class GoogleMaps(unittest.TestCase):
         t.close()
         self.assertFalse(live or t.reuse or t.idle or t.textures)
 
+    def test_zoom_uses_one_complete_notice_for_nested_providers(self):
+        # New York zooms 19, 20 and 21 drop a middle provider, then the first.
+        for suffix in ('',' Map data ©2026 Test'):
+            a,b,c = ('Imagery ©2026 '+names+suffix for names in (
+                'Aerial, Regional Surveys, Example US, Inc.',
+                'Aerial, Example US, Inc.', 'Example US, Inc.'))
+            for old,new,full in ((a,b,a),(b,a,a),(b,c,b),(c,b,b),(a,a,a),('',a,a),(a,'',a)):
+                self.tiles.outgoing = {1:old,2:old}
+                self.source.credit = new
+                self.assertEqual(self.tiles.visible_credit,full)
+                self.tiles.outgoing.clear()
+                self.assertEqual(self.tiles.visible_credit,new)
+
+    def test_zoom_keeps_independent_credits_intact(self):
+        original = 'Imagery ©2026 Example US, Inc. Map data ©2026 Test'
+        for other in ('Imagery ©2026 Example US', 'Imagery ©2025 Example US, Inc.',
+                      'Map data ©2026 Example US, Inc.', 'Map data ©2025 Test',
+                      'Imagery ©2026 Other Map data ©2026 Test', 'Example US, Inc.'):
+            self.tiles.outgoing = {1:original,2:original}
+            self.source.credit = other
+            self.assertEqual(self.tiles.visible_credit,original+' · '+other)
+
+    def test_rapid_zoom_keeps_only_the_full_notices_still_needed(self):
+        data = 'Map data ©2026 Test'
+        first = 'Imagery ©2026 North, South '+data
+        last = 'Imagery ©2026 West '+data
+        self.tiles.outgoing = {1:data,2:first,3:'Imagery ©2026 South',4:first}
+        self.source.credit = last
+        self.assertEqual(self.tiles.visible_credit,first+' · '+last)
+        del self.tiles.outgoing[2],self.tiles.outgoing[4]
+        self.assertEqual(self.tiles.visible_credit,'Imagery ©2026 South · '+last)
+        del self.tiles.outgoing[3]
+        self.assertEqual(self.tiles.visible_credit,last)
+
     def test_delayed_zoom_keeps_old_pixels_through_last_fade(self):
         t = self.tiles
         self.source.accept_session(self.session)
@@ -385,11 +419,11 @@ class GoogleMaps(unittest.TestCase):
             t.compose(self.view)
             self.assertIn(parent,t.textures)
             self.assertTrue(any(k==parent and a==1 for k,r,a in t.frame))
-            self.assertEqual(t.transition_credit,'Old map')
+            self.assertEqual(t.visible_credit,'Old map · New map')
         t.advance(.2)
         t.compose(self.view)
         self.assertEqual(t.transient,t.visible.keys())
-        self.assertFalse(t.transition_credit)
+        self.assertEqual(t.visible_credit,'New map')
 
     def test_delayed_zoom_out_keeps_children_behind_fading_parent(self):
         t = self.tiles

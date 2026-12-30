@@ -35,6 +35,34 @@ def tile_limit(regions,z,x,y):
                  if w<b['east'] and e>b['west'] and s<b['north'] and n>b['south']),-1)
 
 
+def _credit_parts(text):
+    """Compare the English viewport notices without rewriting their display text."""
+    parts = set()
+    for section in re.split(r' (?=Map data ©)',text):
+        match = re.fullmatch(r'(Imagery|Map data) © ?([0-9]{4}) ([^©]+)',section)
+        if not match:
+            # Unknown formats are comparable only as identical notices.
+            return frozenset((text,))
+        kind,year,names = match.groups()
+        # A comma before a company suffix belongs to the provider's name.
+        providers = re.split(r', (?!(?:Inc|Corp|Co|Ltd|LLC|LLP|PLC)\b)',names,flags=re.I)
+        parts.update((kind,year,name) for name in providers)
+    return frozenset(parts)
+
+
+def combined_credit(outgoing,current):
+    """Show each original notice unless another one covers all of its credits."""
+    notices = dict.fromkeys(c for c in outgoing if c and c!=current)
+    if not notices:
+        return current
+    if current:
+        notices[current] = None
+    # A rapid zoom can leave more than one earlier level on screen.
+    groups = {_credit_parts(text):text for text in notices}
+    return ' · '.join(text for parts,text in groups.items()
+                      if not any(parts<other for other in groups))
+
+
 def credit_lines(text,width,measure,limit=2):
     """Wrap complete credits, respecting the painter's length limit."""
     def fits(line):

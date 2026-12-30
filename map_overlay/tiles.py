@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from ..downloads.preview import message
 from .cache import expiry, validators
 from .sources import TILES
-from .google import Google, cache_deadline
+from .google import Google, cache_deadline, combined_credit
 
 
 class Tiles:
@@ -257,8 +257,10 @@ class Tiles:
                 self.fades[key] = alpha
 
     @property
-    def transition_credit(self):
-        return ' · '.join(dict.fromkeys(c for c in self.outgoing.values() if c and c!=self.source.credit))
+    def visible_credit(self):
+        if not self.outgoing:
+            return self.source.credit
+        return combined_credit(self.outgoing.values(),self.source.credit)
 
     def retire_covered(self,view,motion):
         # Only the part intersecting the current viewport needs backing.

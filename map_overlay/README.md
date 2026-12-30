@@ -86,8 +86,10 @@ for the selected style with English labels and US region settings. Hybrid
 combines satellite imagery and road labels. Google receives the visible
 grid bounds, zoom and requested tile coordinates. The **Google Maps** link
 to the terms stays in the bottom-right corner. Copyright appears to its left
-or, on narrow maps, above it. During a zoom the notice expands in place to
-show credits for both sets of visible tiles. If Satellite returns an empty
+or, on narrow maps, above it. During a zoom, if one original notice covers
+all visible providers for the same credit types and years, it appears once.
+Otherwise both notices remain visible until the old tiles finish fading.
+If Satellite returns an empty
 copyright with valid imagery coverage, only the Google Maps link remains
 after the transition. Enlarge the view if the full credits cannot fit in
 four lines. Google imagery is transient.

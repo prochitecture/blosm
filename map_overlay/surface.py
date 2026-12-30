@@ -715,7 +715,7 @@ class Map(Surface):
             details = DRAW_HINT if self.draft.error() else dimensions(self.draft.bounds)
         text = None
         if isinstance(self.source,Google) and self.credit.visible:
-            text = ' · '.join(filter(None,(self.tiles.transition_credit,self.source.credit)))
+            text = self.tiles.visible_credit
         if (details,text)==(self.details_text,self.credit_text):
             return
         self.details_text,self.credit_text = details,text

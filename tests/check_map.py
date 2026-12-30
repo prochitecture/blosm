@@ -103,7 +103,7 @@ def setup_local():
     (directory/'tile.png').write_bytes(tile())
     (directory/'session').write_text(json.dumps(dict(session='local-session',expiry=int(time.time())+600,
                                                      tileWidth=256,tileHeight=256)))
-    (directory/'viewport').write_text(json.dumps(dict(copyright='Map data © Test provider')))
+    (directory/'viewport').write_text(json.dumps(dict(copyright='Map data ©2026 Test provider')))
     (directory/'satellite').write_text(json.dumps(dict(copyright='',maxZoomRects=[
         dict(maxZoom=22,west=-180,east=180,south=-90,north=90)])))
     (directory/'feed.json').write_bytes((root/'docs/map_overlay/feed.example.json').read_bytes())
@@ -443,7 +443,7 @@ def google_maps(s):
         check('silent loading '+style,m.source.pending and m.source.coverage!=m.source.target
               and not m.message and not m.retry.visible and not m.dismiss.visible)
         yield from settle(s)
-        expected = '' if style=='Satellite' else 'Map data © Test provider'
+        expected = '' if style=='Satellite' else 'Map data ©2026 Test provider'
         check('display '+style,m.source.name=='Google '+style and m.source.credit==expected
               and m.source.coverage==m.source.target and not m.previous_map and not m.failed_map
               and not m.search.service.provider and m.tiles.frame
@@ -512,21 +512,25 @@ def google_maps(s):
         step = -1 if i==2 else 1
         # Reproduce New York's change from no/short credits to a longer
         # imagery notice. The reverse zoom restores the original cached reply.
-        imagery = 'Imagery ©2026 Test aerial surveys, national and regional providers'
-        destination = (expected,imagery,imagery+' '+expected)[i-1]
+        imagery = 'Imagery ©2026 Aerial, Regional Surveys, Example US, Inc.'
+        full = (expected,imagery,imagery+' '+expected)[i-1]
+        destination = full
         accept = m.source.accept_viewport
         def zoom_credit(data,target,headers):
             accept(dict(data,copyright=destination),target,headers)
         def settle_zoom():
-            seen = set()
+            during = set()
             for _ in settle(s):
                 yield
                 assert m.credit.rect==link,(style,link,m.credit.rect)
                 box = m.copyright
                 if box:
                     assert box.y==link.y and abs(box.x+box.width+6-link.x)<.01,(style,box)
-                seen.add(' '.join(m.credit_rows))
-            return seen
+                    assert len(m.credit_rows)==1,(style,m.credit_rows)
+                if m.tiles.outgoing and m.source.coverage==m.source.target:
+                    during.add(' '.join(m.credit_rows))
+            assert ' '.join(m.credit_rows)==m.source.credit
+            return during
         prepare = m.tiles.prepare
         m.tiles.prepare = lambda *_:False
         try:
@@ -549,15 +553,25 @@ def google_maps(s):
             s.next_poll = 0.
         with patch.object(m.source,'accept_viewport',zoom_credit):
             seen = yield from settle_zoom()
-        check('stable panes through zoom '+style,m.source.credit==destination and destination in seen
-              and (style!='Hybrid' or expected+' · '+destination in seen))
+        check('stable panes through zoom '+style,m.source.credit==full and seen=={full})
         check('Google retires outgoing tiles '+style,m.tiles.transient==m.tiles.visible.keys()
               and not m.tiles.outgoing and all(k[-3]==old_zoom+step for k in m.tiles.transient)
               and m.tiles.idle.keys()==original.keys())
+        if style in ('Satellite','Hybrid'):
+            # At higher zooms one provider drops out of the middle of the list.
+            destination = full.replace('Regional Surveys, ','')
+            with patch.object(m.source,'accept_viewport',zoom_credit):
+                m.zoom(step)
+                seen = yield from settle_zoom()
+            check('one notice until the last outgoing tile fades '+style,
+                  seen=={full} and m.source.credit==destination)
+            m.zoom(-step)
+            seen = yield from settle_zoom()
+            check('one notice returning to more providers '+style,seen=={full} and m.source.credit==full)
         sent = m.queue.submissions
         m.zoom(-step)
         seen = yield from settle_zoom()
-        check('stable panes through cached reverse zoom '+style,m.source.credit==expected and expected in seen)
+        check('stable panes through cached reverse zoom '+style,m.source.credit==expected and seen=={full})
         check('Google reverse zoom reuses GPU textures '+style,m.tiles.visible.keys()==original.keys()
               and all(m.tiles.textures[k] is ref and ref.texture is not None for k,ref in original.items()))
         check('Google reverse zoom needs no request '+style,m.queue.submissions==sent)
