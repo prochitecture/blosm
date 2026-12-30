@@ -14,7 +14,7 @@ from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, R
 from .area import Draft, actions, bottom_panes, dimensions, read, stored, write
 from .geo import View, Zoom, project
 from .google import Google, MAX_CREDIT_ROWS, STYLES, api_key, credit_panes
-from .runtime import preferences, tile_cache, target
+from .runtime import area_source, preferences, remember_area_source, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
 from .search import Bar
@@ -51,10 +51,12 @@ class Map(Surface):
     layer = ''
     blocked = False
 
-    def __init__(self, *, source='osm', layer='', point=None, provider=None, center=None):
-        if source not in maps.entries:
+    def __init__(self, *, source=None, layer='', point=None, provider=None, center=None):
+        if source is not None and source not in maps.entries:
             raise ValueError('Map provider unavailable')
-        self.source = maps.entries[source]
+        self.source = maps.default if source is None else maps.entries[source]
+        self.restore_source = source is None and point is None and not layer
+        self.pending_choice = None
         self.point,self.provider,self.center = point,provider,center
         self.requires_object_mode = provider is not None
         self.layer = layer
@@ -252,29 +254,50 @@ class Map(Surface):
         self.failed_map = None
         if not isinstance(item,Google):
             self.previous_map = None
-        elif self.source is not item and (not isinstance(self.source,Google) or self.source.coverage is not None):
+        elif self.source is not item and not self.previous_map:
             self.previous_map = self.source,self.layer
         self.source = item
+        if self.draft:
+            self.pending_choice = item
         self.layout(self.session.frame)
+        self.check_choice()
+
+    def check_choice(self):
+        # Only a deliberate selection can replace the preference. A session
+        # token or valid attribution alone doesn't mean the imagery loaded.
+        if self.pending_choice is not self.source or not self.credit.visible:
+            return
+        tiles = self.tiles
+        if not tiles.visible or tiles.failed or not tiles.visible.keys()<=tiles.textures.keys():
+            return
+        if isinstance(self.source,Google) and (self.source.coverage!=self.source.target
+                or self.source.error or self.credit_rows is None):
+            return
+        remember_area_source(self.source.id)
+        self.pending_choice = None
 
     def check_map_switch(self):
-        # A failed first session or viewport must not strand the picker on
-        # an empty canvas. Consume the fallback once, even if it also fails.
+        # Keep a way back until the first usable tile, including when a
+        # remembered map opens directly. Consume the fallback only once.
         if not self.previous_map:
             if self.failed_map and isinstance(self.source,Google) and self.source.error:
                 # Retry must now address the visible map's own failure.
                 self.failed_map = None
                 self.status = ''
             return
-        if self.source.coverage is not None:
+        if not self.tiles.textures.keys().isdisjoint(self.tiles.visible):
             self.previous_map = None
             return
-        if not self.source.error:
+        google = isinstance(self.source,Google)
+        error = self.source.error if google else self.services[-1]
+        if not error and self.tiles.visible and self.tiles.failed.keys()>=self.tiles.visible.keys():
+            error = next(iter(self.tiles.failed.values()))
+        if not error:
             return
         self.failed_map = self.source
-        self.status = self.source.style.title()+' · '+self.source.error
+        self.status = (self.source.style.title() if google else self.source.name)+' · '+error
         self.source,self.layer = self.previous_map
-        self.previous_map = None
+        self.previous_map = self.pending_choice = None
         self.layout(self.session.frame)
         self.session.invalidate()
 
@@ -329,6 +352,15 @@ class Map(Surface):
             self.menu.reset([])
         if self.source not in self.google:
             self.source = maps.entries.get(self.source.id) or maps.default
+        if self.view is None and self.restore_source:
+            preferred = area_source()
+            item = next((s for s in maps.all()+self.google if s.id==preferred),None)
+            if (item is not None and item is not maps.default and (self.online or item.cache)
+                    and not unavailable(item,self.prefs)):
+                self.previous_map = maps.default,''
+                self.source = item
+        if self.pending_choice is not self.source:
+            self.pending_choice = None
         if self.layer and (self.layer not in layers.entries or self.layer not in self.source.layers):
             self.status,self.layer = 'Layer unavailable on this map',''
         services = self.identity()
@@ -567,6 +599,7 @@ class Map(Surface):
             self.queue.step(busy)
         self.check_map_switch()
         self.refresh()
+        self.check_choice()
         self.preparing = (work and (bool(self.tiles.ready) or not self.queue)) or art
         return .01 if self.preparing else .05 if self.queue or self.tiles.panning else .2
 

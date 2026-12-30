@@ -23,6 +23,18 @@ The 5.3 offline layout run (`area_layouts53`) checked the footer and gestures
 at four interface scales. After Fit, all eight handles were clear of the
 controls, including the offline Retry button.
 
+## Remembered area map
+
+Run [check_map.py](../tests/check_map.py) with `--local --choice save` and
+then `--local --choice restore` in two factory-startup processes using the
+same isolated Blender profile and different artifact directories. The two
+Blender 5.3 runs (`map_choice_save_final53` and `map_choice_restore_final53`)
+passed 21 checks with local fixtures. They verified that Cancel restored
+the original coordinates, Hybrid reopened in both processes, and failed
+requests, missing providers and a missing key left the saved choice intact.
+They also covered explicit OpenStreetMap selection, point mode, a caller's
+source override and session-only recovery when the configuration was read-only.
+
 ## Google 2D area maps
 
 The [protocol tests](../tests/test_map_google.py) inspect session creation

@@ -34,9 +34,10 @@ parser.add_argument('--artifacts',type=Path,required=True)
 parser.add_argument('--layouts',action='store_true')
 parser.add_argument('--local',action='store_true')
 parser.add_argument('--latency',action='store_true')
+parser.add_argument('--choice',choices=('save','restore'))
 args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
-if args.latency and not args.local:
-    parser.error('--latency requires --local')
+if (args.latency or args.choice) and not args.local:
+    parser.error('--latency and --choice require --local')
 folder = args.artifacts
 folder.mkdir(parents=True,exist_ok=True)
 bpy.context.preferences.filepaths.temporary_directory = str(folder)
@@ -123,8 +124,12 @@ def setup_local():
         accept(self,data,target,{'Cache-Control':'private, max-age=60'})
     surface.Google.accept_viewport = local_viewport
     Nominatim.request = lambda self,*args:Request(url+'search',retry=False)
-    runtime.storage = lambda *,create=True:folder/'local'
-    news.storage = runtime.storage
+    news.storage = lambda *,create=True:folder/'local'
+    if args.choice:
+        # Two factory-startup processes share only the isolated Blender profile.
+        runtime.AREA_SOURCE_FILE = 'test-area-source.txt'
+    else:
+        runtime.storage = news.storage
     data = folder/'Blosm data'
     data.mkdir(exist_ok=True)
     surface.preferences = lambda:SimpleNamespace(dataDir=str(data))
@@ -1517,12 +1522,115 @@ def live_bounds(settings, original):
     write(settings,original)
 
 
+def map_choice():
+    prefs = surface.preferences()
+    prefs.googleMapsApiKey = 'local-key'
+    surface.preferences = lambda:prefs
+    settings = window.scene.blosm
+    original = read(settings)
+    hybrid = 'google_hybrid'
+
+    def choose(m,key):
+        m.source_menu()
+        m.choose(next(i for i,(item,_,_) in enumerate(m.options) if item.id==key))
+
+    if args.choice=='save':
+        s = api.open_area(bpy.context)
+        m = s.surface
+        check('first area uses OSM',m.source.id=='osm')
+        choose(m,hybrid)
+        check('pending selection is not saved',runtime.area_source()=='osm')
+        yield from settle(s)
+        check('loaded map remembered',runtime.area_source()==hybrid)
+        m.use_view()
+        check('changed draft before cancel',read(settings)!=original)
+        s.request_close()
+        check('Cancel restores bounds only',read(settings)==original and runtime.area_source()==hybrid)
+        check('only the source ID is stored',
+              (runtime.storage()/runtime.AREA_SOURCE_FILE).read_bytes()==hybrid.encode('ascii'))
+        s = api.open_area(bpy.context)
+        check('same-session restore before requests',s.surface.source.id==hybrid and not s.surface.queue)
+        s.request_close()
+        s = api.open_point(bpy.context,lambda *_:None)
+        check('point picker stays independent',s.surface.source.id=='osm')
+        s.request_close()
+        s = api.open_area(bpy.context,source='osm')
+        check('explicit source wins',s.surface.source.id=='osm')
+        yield from settle(s)
+        s.request_close()
+        check('explicit start does not replace user choice',runtime.area_source()==hybrid)
+        return
+
+    s = api.open_area(bpy.context)
+    m = s.surface
+    check('fresh Blender process restores Hybrid',m.source.id==hybrid)
+    yield from settle(s)
+    check('restored map loads with fresh session',m.source.token and m.tiles.frame)
+    with patch.object(surface.Google,'session_request',lambda g:g.get('/tile/v1/viewport')):
+        choose(m,'google_satellite')
+        yield from settle(s)
+    check('failed selection preserves working map',m.source.id==hybrid and runtime.area_source()==hybrid)
+    s.request_close()
+    prefs.googleMapsApiKey = ''
+    s = api.open_area(bpy.context)
+    yield from settle(s)
+    check('missing key temporarily uses OSM',s.surface.source.id=='osm' and runtime.area_source()==hybrid)
+    s.request_close()
+    prefs.googleMapsApiKey = 'replacement-key'
+    with patch.object(surface.Google,'request',lambda g,*_:g.session_request()):
+        # Valid session and viewport, but all tiles fail image decoding.
+        s = api.open_area(bpy.context)
+        m = s.surface
+        for _ in range(120):
+            yield
+            if m.source.id=='osm':
+                break
+        check('unusable restored imagery falls back to OSM',m.source.id=='osm' and m.failed_map.id==hybrid)
+        yield from settle(s)
+        check('automatic fallback does not overwrite choice',runtime.area_source()==hybrid)
+    s.request_close()
+    s = api.open_area(bpy.context)
+    check('restored provider retried on next opening',s.surface.source.id==hybrid)
+    choose(s.surface,'osm')
+    yield from settle(s)
+    s.request_close()
+    check('deliberate OSM selection persists',runtime.area_source()=='osm'
+          and (runtime.storage()/runtime.AREA_SOURCE_FILE).read_bytes()==b'osm')
+
+    custom = Standard()
+    custom.id,custom.name = 'test_source','Test map'
+    api.register_source(custom)
+    try:
+        with patch.object(runtime,'atomic',side_effect=PermissionError):
+            s = api.open_area(bpy.context)
+            choose(s.surface,custom.id)
+            yield from settle(s)
+            s.request_close()
+        s = api.open_area(bpy.context)
+        check('read-only config retains session choice',s.surface.source is custom
+              and (runtime.storage()/runtime.AREA_SOURCE_FILE).read_bytes()==b'osm')
+        s.request_close()
+        with patch.object(custom,'unavailable',return_value='Missing configuration'):
+            s = api.open_area(bpy.context)
+            check('unavailable source uses OSM',s.surface.source.id=='osm')
+            s.request_close()
+    finally:
+        api.unregister_source(custom.id)
+    s = api.open_area(bpy.context)
+    check('unregistered map temporarily uses OSM',s.surface.source.id=='osm'
+          and runtime.area_source()==custom.id)
+    s.request_close()
+
+
 def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
     yield
     if args.latency:
         yield from latency()
+        return
+    if args.choice:
+        yield from map_choice()
         return
     if args.layouts:
         yield from layouts()

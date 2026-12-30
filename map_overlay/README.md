@@ -64,15 +64,31 @@ string from `validate_extent(bounds)`. Measurements use a sphere of mean
 radius 6,371,008.8 m. Width follows the middle parallel and height follows
 the meridian.
 
+## Remembering the area map
+
+The area picker starts with OpenStreetMap Standard. Once all visible tiles
+of a map chosen from the layers menu load successfully, Blosm remembers
+that map for future area selections, including after a Blender restart.
+**Cancel** restores the original coordinates and keeps the map choice.
+If the saved source is missing or fails to load, the picker temporarily
+uses OpenStreetMap and tries the saved source again on the next opening.
+Select OpenStreetMap from the menu to make it the preferred map.
+
+Blosm saves only the source ID in `blosm/map/area-source.txt` under Blender's
+user configuration directory. The choice is independent of the scene and
+the tile cache. If the file cannot be written, the choice lasts for the
+current session. Point picking has its own starting map.
+
 ## Google 2D maps
 
-OpenStreetMap Standard remains the default. Enter a **Google Maps API key**
+Enter a **Google Maps API key**
 in Blosm preferences with access to Google's [Map Tiles API](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
 The area picker then shows a stacked layers icon below the zoom control.
 Hover to see the current map. Click to open the
 menu, where a checkmark identifies the selected map. Choose **Google
 Roadmap**, **Google Satellite** or **Google Hybrid**. Each style opens
-immediately with session-only GPU and viewport caching.
+immediately with session-only GPU and viewport caching. Reopening the picker
+with a remembered Google style starts a fresh Google Maps session.
 
 Use Google maps for area selection only if your agreement permits this
 use and caching. HTTP freshness alone cannot establish permission.
@@ -280,6 +296,9 @@ def receive(context, point):
 session = map_overlay.open_point(context, receive,
                                  center=map_overlay.GeoPoint(52.52, 13.41))
 ```
+
+Pass an explicit registered `source` to `open_area` to override the remembered
+map for that opening. Only a user selection changes the preference.
 
 A point click never changes the area fields. A drag pans. An optional
 `resolve(point)` generator yields shared `downloads.Request` objects and

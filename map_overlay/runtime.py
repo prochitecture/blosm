@@ -3,8 +3,13 @@ from pathlib import Path
 import bpy
 from .. import viewport
 from ..imagery import active_provider
+from ..viewport_content.feed import atomic
 from .area import Draft
 from .cache import Cache
+from .sources import maps
+
+_area_source = None
+AREA_SOURCE_FILE = 'area-source.txt'
 
 
 def preferences():
@@ -17,6 +22,35 @@ def storage(*,create=True):
     if not path:
         return Path(bpy.app.tempdir)/'blosm-map' if create else None
     return Path(path)
+
+
+def area_source():
+    """Keep the per-user choice separate from scene data and shared tile caches."""
+    global _area_source
+    if _area_source is None:
+        _area_source = maps.default.id
+        try:
+            root = storage(create=False)
+            if root:
+                with (root/AREA_SOURCE_FILE).open('rb') as f:
+                    value = f.read(64)
+                # Registered source IDs are at most 63 ASCII characters.
+                if 0<len(value)<64:
+                    _area_source = value.decode('ascii')
+        except (OSError,ValueError,RuntimeError):
+            pass
+    return _area_source
+
+
+def remember_area_source(key):
+    global _area_source
+    if key==_area_source:
+        return
+    _area_source = key
+    try:
+        atomic(storage()/AREA_SOURCE_FILE,key.encode('ascii'))
+    except (OSError,ValueError,RuntimeError):
+        pass  # Still remember the selection for this Blender session.
 
 
 def data_storage(prefs):
