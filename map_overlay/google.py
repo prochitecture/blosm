@@ -14,6 +14,7 @@ from .geo import inverse
 
 BASE = 'https://tile.googleapis.com'
 STYLES = ('Roadmap','Satellite','Hybrid')
+MAX_CREDIT_ROWS = 4  # During a fade both zoom levels can have two lines of credits.
 
 
 def api_key(prefs):
@@ -34,8 +35,8 @@ def tile_limit(regions,z,x,y):
                  if w<b['east'] and e>b['west'] and s<b['north'] and n>b['south']),-1)
 
 
-def credit_lines(text,width,measure):
-    """Fit complete credits in one or two rows, respecting the painter's length limit."""
+def credit_lines(text,width,measure,limit=2):
+    """Wrap complete credits, respecting the painter's length limit."""
     def fits(line):
         return len(line)<=512 and measure(line)<=width
     if not text:
@@ -59,28 +60,33 @@ def credit_lines(text,width,measure):
             if fits(text[middle+1:]):
                 cut = middle
             return text[:cut],text[cut+1:]
+        if limit>2:
+            rest = credit_lines(text[cut+1:],width,measure,limit-1)
+            if rest:
+                return (text[:cut],)+rest
     return None
 
 
 def credit_panes(text,link,left,details,row,measure):
-    """Keep the link at the right edge unless a notice fits alongside it."""
+    """Pin both bottom-right corners independently of the current zoom's credits."""
     right = link.x+link.width
     start = details.x+details.width+8 if details else left
     gap,padding = 6,16
-    lines = credit_lines(text,link.x-gap-start-padding,measure)
-    stacked = lines is None
-    if stacked:
-        lines = credit_lines(text,right-left-padding,measure)
+    y = link.y
+    # Choose the arrangement from the space alone. The old and new credits
+    # can briefly appear together, then shrink to a single notice or none.
+    # Keep a minimum text column even when the dimensions pane is hidden.
+    if link.x-gap-start >= max(3*link.width,(right-left)/2):
+        right = link.x-gap
+    else:
+        start = left
+        y += max(link.height,details.height if details else 0)+gap
+    lines = credit_lines(text,right-start-padding,measure,MAX_CREDIT_ROWS)
     if not lines:
         # Empty Satellite credit is valid. None means it cannot be shown in full.
         return link,None,lines
     width = max(map(measure,lines))+padding
     height = max(link.height,len(lines)*row)
-    y = link.y
-    if stacked:
-        y += max(link.height,details.height if details else 0)+gap
-    else:
-        link = Rect(link.x-gap-width,y,link.width,link.height)
     return link,Rect(right-width,y,width,height),lines
 
 

@@ -452,6 +452,7 @@ def google_maps(s):
         right = m.view.rect.x+m.view.rect.width-10
         check('floating Google link '+style,m.credit.visible and m.credit.label=='Google Maps'
               and link.height==m.font+10 and link.y==m.view.rect.y+10
+              and abs(link.x+link.width-right)<.01
               and m.root.hit(link.x+10,link.y+8) is m.credit
               and ' '.join(m.credit_rows)==expected)
         check('map fills space between panes '+style,m.details and not m.details.overlaps(link)
@@ -462,7 +463,7 @@ def google_maps(s):
             check_tile_colors(m,screenshot('satellite-empty-credit'))
         else:
             check('separate copyright pane '+style,bar and bar.height==link.height and bar.y==link.y
-                  and abs(link.x+link.width+6-bar.x)<.01 and abs(bar.x+bar.width-right)<.01
+                  and abs(bar.x+bar.width+6-link.x)<.01
                   and not m.details.overlaps(bar) and m.over_control(bar.x+8,bar.y+8)
                   and not m.root.hit(bar.x+8,bar.y+8))
         check('coordinates only '+style,not m.search.provider.visible and not m.search.input_hint
@@ -482,20 +483,22 @@ def google_maps(s):
                 m.refresh()
                 bar = m.copyright
                 check('two full credit lines',bar.height==2*(m.font+5)
-                      and ' '.join(m.credit_rows)==long and abs(bar.x+bar.width-right)<.01
+                      and ' '.join(m.credit_rows)==long and abs(bar.x+bar.width+6-link.x)<.01
                       and not bar.overlaps(m.details) and not bar.overlaps(m.credit.rect)
                       and m.over_control(bar.x+bar.width-20,bar.y+bar.height-4))
                 screenshot('google-credits-wrapped')
-            with patch.object(m.source,'credit',long+' '+long[:88]):
+            combined = long+' · Imagery ©2026 Test photography, field surveys and other regional data providers'
+            with patch.object(m.source,'credit',combined):
                 m.refresh()
                 box = m.copyright
-                check('stacked notice preserves dimensions and link',box and box.y>m.details.y+m.details.height
-                      and not box.overlaps(m.credit.rect) and abs(box.x+box.width-right)<.01)
-                check('fit reserves stacked credits',m.view.rect.y+m.fit_bottom()>=box.y+box.height+10)
+                check('long notice preserves dimensions and link',box and box.y==link.y
+                      and ' '.join(m.credit_rows)==combined and not box.overlaps(m.details)
+                      and m.credit.rect==link and abs(box.x+box.width+6-link.x)<.01)
+                check('fit reserves wrapped credits',m.view.rect.y+m.fit_bottom()>=box.y+box.height+10)
                 press(m.source_button.rect)
                 check('layers menu clears notice',m.menu.visible and not m.menu.rect.overlaps(box))
                 press(m.source_button.rect)
-                screenshot('google-credits-stacked')
+                screenshot('google-credits-long')
             with patch.object(m.source,'credit','X'*513), patch.object(m.tiles,'draw') as draw:
                 m.refresh()
                 screenshot('google-credits-no-space')
@@ -507,6 +510,23 @@ def google_maps(s):
         original = dict(m.tiles.textures)
         old_zoom = m.view.zoom
         step = -1 if i==2 else 1
+        # Reproduce New York's change from no/short credits to a longer
+        # imagery notice. The reverse zoom restores the original cached reply.
+        imagery = 'Imagery ©2026 Test aerial surveys, national and regional providers'
+        destination = (expected,imagery,imagery+' '+expected)[i-1]
+        accept = m.source.accept_viewport
+        def zoom_credit(data,target,headers):
+            accept(dict(data,copyright=destination),target,headers)
+        def settle_zoom():
+            seen = set()
+            for _ in settle(s):
+                yield
+                assert m.credit.rect==link,(style,link,m.credit.rect)
+                box = m.copyright
+                if box:
+                    assert box.y==link.y and abs(box.x+box.width+6-link.x)<.01,(style,box)
+                seen.add(' '.join(m.credit_rows))
+            return seen
         prepare = m.tiles.prepare
         m.tiles.prepare = lambda *_:False
         try:
@@ -514,6 +534,7 @@ def google_maps(s):
             check('Google zoom starts with visible tiles '+style,any(k[-3]==old_zoom for k,r,a in m.tiles.frame))
             for _ in range(12):
                 yield
+                assert m.credit.rect==link
                 if not m.motion:
                     break
             r = m.view.rect
@@ -526,13 +547,17 @@ def google_maps(s):
         finally:
             m.tiles.prepare = prepare
             s.next_poll = 0.
-        yield from settle(s)
+        with patch.object(m.source,'accept_viewport',zoom_credit):
+            seen = yield from settle_zoom()
+        check('stable panes through zoom '+style,m.source.credit==destination and destination in seen
+              and (style!='Hybrid' or expected+' · '+destination in seen))
         check('Google retires outgoing tiles '+style,m.tiles.transient==m.tiles.visible.keys()
               and not m.tiles.outgoing and all(k[-3]==old_zoom+step for k in m.tiles.transient)
               and m.tiles.idle.keys()==original.keys())
         sent = m.queue.submissions
         m.zoom(-step)
-        yield from settle(s)
+        seen = yield from settle_zoom()
+        check('stable panes through cached reverse zoom '+style,m.source.credit==expected and expected in seen)
         check('Google reverse zoom reuses GPU textures '+style,m.tiles.visible.keys()==original.keys()
               and all(m.tiles.textures[k] is ref and ref.texture is not None for k,ref in original.items()))
         check('Google reverse zoom needs no request '+style,m.queue.submissions==sent)

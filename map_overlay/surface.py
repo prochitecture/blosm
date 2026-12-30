@@ -13,7 +13,7 @@ from ..viewport_content.panel import News
 from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, Rect, Router
 from .area import Draft, actions, bottom_panes, dimensions, read, stored, write
 from .geo import View, Zoom, project
-from .google import Google, STYLES, api_key, credit_panes
+from .google import Google, MAX_CREDIT_ROWS, STYLES, api_key, credit_panes
 from .runtime import preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
@@ -337,7 +337,7 @@ class Map(Surface):
         # Only the compact news popup needs clearance for stacked credits.
         bottom = self.pane_height+20 if self.draft else 60
         if isinstance(self.source,Google):
-            bottom += 6+2*self.credit_row
+            bottom += 6+MAX_CREDIT_ROWS*self.credit_row
         r = self.news.layout(frame.available,bottom,restore=self.pending_news_layout)
         self.pane_area = r
         self.details_text = self.copyright = self.credit_text = self.credit_rows = None

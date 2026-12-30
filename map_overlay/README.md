@@ -84,13 +84,13 @@ cannot request satellite imagery, including the imagery used for Hybrid.
 The [Google adapter](google.py) requests a [session](https://developers.google.com/maps/documentation/tile/session_tokens)
 for the selected style with English labels and US region settings. Hybrid
 combines satellite imagery and road labels. Google receives the visible
-grid bounds, zoom and requested tile coordinates. The **Google Maps** pane
-links to the terms. A separate pane to its right displays the viewport's
-copyright. Longer credits wrap onto a second line or move above the link
-to leave the selection dimensions visible. The map stays in place. If Satellite
-returns an empty copyright with valid imagery coverage, only the Google Maps
-link appears. Enlarge the view if the full credits cannot
-fit in two lines. Google imagery is transient.
+grid bounds, zoom and requested tile coordinates. The **Google Maps** link
+to the terms stays in the bottom-right corner. Copyright appears to its left
+or, on narrow maps, above it. During a zoom the notice expands in place to
+show credits for both sets of visible tiles. If Satellite returns an empty
+copyright with valid imagery coverage, only the Google Maps link remains
+after the transition. Enlarge the view if the full credits cannot fit in
+four lines. Google imagery is transient.
 It is excluded from the SQLite cache and saved scenes.
 
 Wheel zoom and **+** stop at the most detailed level Google reports for

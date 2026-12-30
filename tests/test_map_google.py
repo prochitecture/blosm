@@ -23,27 +23,48 @@ FRESH = {'Cache-Control':'private, max-age=86400, must-revalidate, no-transform'
 
 
 class Attribution(unittest.TestCase):
-    def test_separate_panes_and_narrow_fallback(self):
-        anchor = Rect(520,25,90,22)
+    def test_zoom_keeps_pane_anchors_when_imagery_credits_change(self):
+        # A Satellite zoom can go from no notice to imagery credits. Hybrid
+        # also shows the outgoing map credit until the last old tile fades.
+        data = 'Map data © Test 2026'
+        imagery = 'Imagery © Test aerial surveys, national and regional providers'
+        hybrid = imagery+' '+data
+        frames = ('',imagery,'',data,data+' · '+hybrid,hybrid,hybrid+' · '+data,data)
+        for width in (285,410,626,1100):
+            details = Rect(10,10,145,22) if width>285 else None
+            anchor = Rect(width-100,10,90,22)
+            for text in frames:
+                with self.subTest(width=width,text=text):
+                    link,box,rows = credit_panes(text,anchor,10,details,17,lambda s:6*len(s))
+                    self.assertEqual(link,anchor)
+                    self.assertIsNotNone(rows)
+                    self.assertEqual(' '.join(rows),text)
+                    if not text:
+                        self.assertIsNone(box)
+                        continue
+                    self.assertFalse((details and box.overlaps(details)) or box.overlaps(link))
+                    corner = (width-10,38) if width<=410 else (anchor.x-6,10)
+                    self.assertEqual((box.x+box.width,box.y),corner)
+
+    def test_complete_credits_above_link_on_narrow_map(self):
+        anchor = Rect(410,25,90,22)
         details = Rect(30,25,190,28)
         def place(text):
             return credit_panes(text,anchor,30,details,17,lambda s:6*len(s))
         self.assertEqual(place(''),(anchor,None,()))
         self.assertEqual(place('X'*513),(anchor,None,None))
-        for n in (1,4,7):
+        for n in (1,7,10,16):
             text = ' '.join(['Map data © Test']*n)
             link,box,rows = place(text)
             self.assertEqual(' '.join(rows),text)
-            self.assertEqual(box.x+box.width,610)
+            self.assertEqual(box.x+box.width,500)
             self.assertEqual(box.width,6*max(map(len,rows))+16)
-            self.assertEqual(box.height,22 if n==1 else 34)
+            self.assertEqual(box.height,max(22,len(rows)*17))
             self.assertFalse(box.overlaps(details) or link.overlaps(details) or box.overlaps(link))
-            if n==7:
-                self.assertEqual(link,anchor)
-                self.assertGreater(box.y,details.y+details.height)
-            else:
-                self.assertEqual(box.y,link.y)
-                self.assertEqual(link.x+link.width+6,box.x)
+            self.assertEqual(link,anchor)
+            self.assertEqual(box.y,details.y+details.height+6)
+        self.assertEqual(len(rows),4)
+        self.assertEqual(place(' '.join(['Map data © Test']*20)),(anchor,None,None))
 
     def test_short_and_empty(self):
         self.assertEqual(credit_lines('',30,len),())
