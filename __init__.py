@@ -51,25 +51,8 @@ if os.path.isfile(os.path.join(os.path.dirname(__file__), "visibility", "__init_
 
 class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     bl_idname = __package__
-    # Keep the original Blender storage keys for existing settings and scripts.
-    mapTiles: bpy.props.StringProperty(default=TILES, options={'HIDDEN'})
-    mapSearch: bpy.props.StringProperty(default=ENDPOINT, options={'HIDDEN'})
-
-    @property
-    def osmRasterTilesUrlTemplate(self):
-        return self.mapTiles
-
-    @osmRasterTilesUrlTemplate.setter
-    def osmRasterTilesUrlTemplate(self, value):
-        self.mapTiles = value
-
-    @property
-    def nominatimSearchUrl(self):
-        return self.mapSearch
-
-    @nominatimSearchUrl.setter
-    def nominatimSearchUrl(self, value):
-        self.mapSearch = value
+    osmRasterTilesUrlTemplate: bpy.props.StringProperty(default=TILES, options={'HIDDEN'})
+    nominatimSearchUrl: bpy.props.StringProperty(default=ENDPOINT, options={'HIDDEN'})
 
     newsMajor: bpy.props.BoolProperty(name="Major releases", default=True)
     newsMinor: bpy.props.BoolProperty(name="Minor releases", default=True)

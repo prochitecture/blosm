@@ -191,7 +191,7 @@ provider. Do not run automatic navigation against community infrastructure.
 Import imagery continues to use its separately configured sources.
 
 For custom servers, set the following Python properties on `BlosmPreferences`.
-Both are hidden from the Preferences UI. Previously saved URLs still apply.
+Both are hidden from the Preferences UI.
 
 - `osmRasterTilesUrlTemplate` takes an HTTPS template containing `{z}`, `{x}` and `{y}`.
 - `nominatimSearchUrl` takes an HTTPS search URL without a query string.
