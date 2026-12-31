@@ -11,6 +11,8 @@ from pathlib import Path
 import shutil
 import sys
 import tomllib
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import addon_utils
 import bpy
@@ -62,7 +64,24 @@ for edition in ('base','pro'):
         assert app.isPro==(edition=='pro')
         assert version(manifest['version'])==app.version==version(addon.news._manifest['version'])
         prefs = bpy.context.preferences.addons[package].preferences
-        assert prefs.mapSearch==addon.ENDPOINT and prefs.newsMajor
+        assert prefs.osmRasterTilesUrlTemplate==addon.TILES and prefs.nominatimSearchUrl==addon.ENDPOINT
+        assert prefs.newsMajor
+        layout = Mock()
+        addon.BlosmPreferences.draw(SimpleNamespace(layout=layout,screenType='preferences',
+                                                   enableExperimentalFeatures=False),bpy.context)
+        fields = {call.args[1] for call in layout.prop.call_args_list}
+        assert {'dataDir','osmServer'} <= fields
+        assert not fields.intersection({'mapTiles','mapSearch','osmRasterTilesUrlTemplate','nominatimSearchUrl'})
+        assert all(prefs.bl_rna.properties[key].is_hidden for key in ('mapTiles','mapSearch'))
+        # Check both directions without sending any requests.
+        prefs.mapTiles = 'https://tiles.example.org/{z}/{x}/{y}.png'
+        prefs.mapSearch = 'https://places.example.org/search'
+        osm = next(source for source in addon.map_overlay.sources() if source.id=='osm')
+        assert osm.request(prefs,'',3,4,5).url=='https://tiles.example.org/3/4/5.png'
+        assert addon.geocoding.Nominatim().request(prefs,'Berlin',False).url.startswith(prefs.mapSearch+'?')
+        prefs.osmRasterTilesUrlTemplate = addon.TILES
+        prefs.nominatimSearchUrl = addon.ENDPOINT
+        assert prefs.mapTiles==addon.TILES and prefs.mapSearch==addon.ENDPOINT
         assert bpy.ops.blosm.apply_map_extent.get_rna_type().identifier == 'BLOSM_OT_apply_map_extent'
         report[edition] = dict(version=app.version,pro=app.isPro)
     finally:

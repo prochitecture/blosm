@@ -53,13 +53,13 @@ class Standard:
     scheme, attribution, layers, cache = 'xyz', CREDIT, (), True
 
     def unavailable(self, prefs):
-        url = getattr(prefs,'mapTiles',TILES)
+        url = getattr(prefs,'osmRasterTilesUrlTemplate',TILES)
         if not https(url) or not all(k in url for k in ('{z}','{x}','{y}')):
-            return 'Check the HTTPS tile template in Preferences'
+            return 'Invalid OpenStreetMap tile URL template'
         return ''
 
     def request(self, prefs, layer, z, x, y):
-        url = getattr(prefs,'mapTiles',TILES)
+        url = getattr(prefs,'osmRasterTilesUrlTemplate',TILES)
         for key,value in zip(('{z}','{x}','{y}'), (z,x,y)):
             url = url.replace(key,str(value))
         return Request(url, {'User-Agent':AGENT}, timeout=15., max_bytes=512<<10)

@@ -51,9 +51,26 @@ if os.path.isfile(os.path.join(os.path.dirname(__file__), "visibility", "__init_
 
 class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     bl_idname = __package__
-    mapTiles: bpy.props.StringProperty(name="OSM tiles",default=TILES)
-    mapSearch: bpy.props.StringProperty(name="Nominatim search", default=ENDPOINT,
-        description="HTTPS search endpoint. Public Nominatim permits only one request per second across all users")
+    # Keep the original Blender storage keys for existing settings and scripts.
+    mapTiles: bpy.props.StringProperty(default=TILES, options={'HIDDEN'})
+    mapSearch: bpy.props.StringProperty(default=ENDPOINT, options={'HIDDEN'})
+
+    @property
+    def osmRasterTilesUrlTemplate(self):
+        return self.mapTiles
+
+    @osmRasterTilesUrlTemplate.setter
+    def osmRasterTilesUrlTemplate(self, value):
+        self.mapTiles = value
+
+    @property
+    def nominatimSearchUrl(self):
+        return self.mapSearch
+
+    @nominatimSearchUrl.setter
+    def nominatimSearchUrl(self, value):
+        self.mapSearch = value
+
     newsMajor: bpy.props.BoolProperty(name="Major releases", default=True)
     newsMinor: bpy.props.BoolProperty(name="Minor releases", default=True)
     newsPatch: bpy.props.BoolProperty(name="Patch releases", default=True)
@@ -141,9 +158,6 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
         else:
             layout.label(text="Data directory for downloaded files:")
             layout.prop(self, "dataDir")
-            layout.prop(self, "mapTiles")
-            layout.prop(self, "mapSearch")
-            layout.label(text="Place names go to the search provider. Avoid confidential queries.")
             updates = layout.box()
             updates.label(text="Map news and update notices")
             row = updates.row()

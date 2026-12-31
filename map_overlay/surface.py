@@ -449,8 +449,8 @@ class Map(Surface):
 
     def identity(self):
         key_changed = not self.point and api_key(self.prefs)!=(self.google[0].key if self.google else '')
-        return (self.source,self.layer,maps.all(),layers.all(),getattr(self.prefs,'mapTiles',None),key_changed,
-                unavailable(self.source,self.prefs))
+        return (self.source,self.layer,maps.all(),layers.all(),
+                getattr(self.prefs,'osmRasterTilesUrlTemplate',None),key_changed,unavailable(self.source,self.prefs))
 
     def plan(self, *, panning=False):
         if panning:

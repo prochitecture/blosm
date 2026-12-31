@@ -180,15 +180,21 @@ are permitted on this path. One Blender process spaces submissions and caches
 up to 128 identical results in memory for 24 hours. This cannot enforce a
 combined application limit. Before wider distribution select an appropriately
 hosted Nominatim instance or an aggregate rate-limited service. No server is
-included. Change **Nominatim search** in Blosm preferences to an HTTPS endpoint.
-Avoid personal and confidential searches.
+included. Place names go to the search provider. Avoid personal and
+confidential searches.
 
 [OSM Standard](https://operations.osmfoundation.org/policies/tiles/) supplies
-visible XYZ raster tiles only. The default HTTPS template is editable in
-**OSM tiles**. The map displays clickable [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+visible XYZ raster tiles only. The map displays clickable
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 and sends an identifying User-Agent. Panning discloses visible cells to the tile
 provider. Do not run automatic navigation against community infrastructure.
 Import imagery continues to use its separately configured sources.
+
+For custom servers, set the following Python properties on `BlosmPreferences`.
+Both are hidden from the Preferences UI. Previously saved URLs still apply.
+
+- `osmRasterTilesUrlTemplate` takes an HTTPS template containing `{z}`, `{x}` and `{y}`.
+- `nominatimSearchUrl` takes an HTTPS search URL without a query string.
 
 The shared [download service](../downloads/README.md) admits one network owner.
 A competing import can preempt previews. Visible work is reconciled by

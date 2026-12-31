@@ -42,7 +42,7 @@ class Tiles:
         # A change in the configured Standard server is also a style change.
         variant = ''
         if source.id=='osm' and not source.unavailable(prefs):
-            server = urlsplit(getattr(prefs,'mapTiles',TILES))
+            server = urlsplit(getattr(prefs,'osmRasterTilesUrlTemplate',TILES))
             variant = sha256((server.netloc+server.path).encode()).hexdigest()[:16]
         if previous is not None and previous is not source and (
                 previous.size != source.size or not previous.cache or isinstance(source,Google)):

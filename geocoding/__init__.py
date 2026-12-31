@@ -48,9 +48,9 @@ class Nominatim:
     def unavailable(self, prefs, source):
         if not getattr(source,'osm_search',False):
             return 'Incompatible with this map'
-        endpoint = getattr(prefs,'mapSearch',ENDPOINT)
+        endpoint = getattr(prefs,'nominatimSearchUrl',ENDPOINT)
         if not https(endpoint) or '?' in endpoint:
-            return 'Set an HTTPS search endpoint'
+            return 'Invalid Nominatim search URL'
         return ''
 
     def admit(self, now):
@@ -62,7 +62,7 @@ class Nominatim:
     def request(self, prefs, text, suggest):
         if suggest:
             raise ValueError('Nominatim requires explicit submission')
-        url = getattr(prefs,'mapSearch',ENDPOINT)+'?'+urlencode(dict(q=text,format='jsonv2',limit=5))
+        url = getattr(prefs,'nominatimSearchUrl',ENDPOINT)+'?'+urlencode(dict(q=text,format='jsonv2',limit=5))
         return Request(url,{'User-Agent':AGENT},timeout=12.,max_bytes=256<<10,retry=False)
 
     def parse(self, body):
@@ -105,7 +105,7 @@ class Search:
         self.multiple_providers = False
 
     def configure(self, source, requested=None):
-        state = (source, getattr(self.prefs,'mapSearch',ENDPOINT),
+        state = (source, getattr(self.prefs,'nominatimSearchUrl',ENDPOINT),
                  tuple((p,unavailable(p,self.prefs,source)) for p in providers()))
         if state==self.identity and not requested:
             return
