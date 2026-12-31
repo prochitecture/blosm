@@ -175,7 +175,6 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
             updates.prop(self, "newsStories")
             updates.prop(self, "newsPromotions")
             updates.label(text="Disable all three to stop automatic checks.")
-            updates.operator("blosm.check_news")
             if news.status():
                 updates.label(text=news.status())
 

@@ -76,6 +76,7 @@ for edition in ('base','pro'):
         labels = [call.kwargs['text'] for call in layout.mock_calls if call[0].endswith('.label')]
         assert labels.index('Access tokens and keys') < labels.index('Map news and update notices') < labels.index('Advanced settings:')
         assert [call.args[1] for call in layout.box.return_value.prop.call_args_list]==categories
+        assert not any(call[0].endswith('operator') and call.args[0]=='blosm.check_news' for call in layout.mock_calls)
         endpoints = ('osmRasterTilesUrlTemplate','nominatimSearchUrl')
         assert fields.isdisjoint(endpoints)
         assert all(prefs.bl_rna.properties[key].is_hidden for key in endpoints)

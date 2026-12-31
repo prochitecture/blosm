@@ -291,8 +291,7 @@ In Blosm preferences, **Map news and update notices** follows **Access tokens
 and keys**. **New releases** controls major, minor and patch notices together.
 Stories and promotions have separate controls. Disable all three categories
 to stop automatic checks.
-**Check for updates** requests an explicit refresh when online. Release comparison
-uses the local manifest and Blender version, including in Base. Dismissals are
+Release comparison uses the local manifest and Blender version, including in Base. Dismissals are
 version-specific. Incompatible releases show the required Blender version.
 An asset showcase is editorial content. Package releases are ignored until an
 independent package system supplies identity and compatibility. There is no
