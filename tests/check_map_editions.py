@@ -74,6 +74,7 @@ for edition in ('base','pro'):
         fields = {call.args[1] for call in layout.prop.call_args_list}
         assert {'dataDir','osmServer'} <= fields
         labels = [call.kwargs['text'] for call in layout.mock_calls if call[0].endswith('.label')]
+        assert labels.index('Access tokens and keys') < labels.index('3D and 2D Tiles:') < labels.index('Overlays:')
         assert labels.index('Access tokens and keys') < labels.index('Map news and update notices') < labels.index('Advanced settings:')
         assert [call.args[1] for call in layout.box.return_value.prop.call_args_list]==categories
         assert not any(call[0].endswith('operator') and call.args[0]=='blosm.check_news' for call in layout.mock_calls)

@@ -147,7 +147,7 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
             layout.separator()
             credentials = layout.box()
             credentials.box().label(text="Access tokens and keys")
-            credentials.label(text="3D Tiles:")
+            credentials.label(text="3D and 2D Tiles:")
 
             split = credentials.split(factor=0.9)
             split.prop(self, "googleMapsApiKey")
