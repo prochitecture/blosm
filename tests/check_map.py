@@ -1192,6 +1192,7 @@ def layouts():
             press(panel.button.rect)
             yield
             check('compact search beside news',panel.popup and m.search.visible
+                  and not panel.divider.visible
                   and not panel.button.visible and not panel.rect.overlaps(m.search.input.rect)
                   and not m.search.go.rect.overlaps(m.apply.rect))
             dispatch(s,'MOUSEMOVE','NOTHING',panel.rect.x+30,panel.rect.y+60)
@@ -1523,7 +1524,71 @@ def live_bounds(settings, original):
     write(settings,original)
 
 
+def resize_news(s):
+    from dataclasses import replace
+    m = s.surface
+    panel = m.news
+    divider = panel.divider
+    path = Path(m.prefs.dataDir)/'map'/'news-width.txt'
+    original = m.draft.bounds,m.view.center,m.view.zoom
+    x,y = m.view.rect.x,panel.rect.y+panel.rect.height/2
+    check('docked resize target',divider.visible and m.root.hit(x,y) is divider)
+    if args.choice=='restore':
+        check('fresh Blender process restores width',panel.rect.width==251)
+        # Send two real mouse clicks through the Blender modal operator.
+        for _ in range(2):
+            click(s,divider)
+        for _ in range(5):
+            yield
+        check('double click restores automatic width',panel.rect.width==min(max(280,20*m.font),
+              round(.30*s.frame.available.width)) and path.read_text()=='auto' and not m.capturing)
+        yield from settle(s)
+        return
+
+    check('thumb remains draggable',panel.maximum and not panel.knob().overlaps(divider.rect))
+    k = panel.knob()
+    dispatch(s,'LEFTMOUSE','PRESS',k.x+3,k.y+8)
+    dispatch(s,'MOUSEMOVE','NOTHING',x+20,k.y-30)
+    dispatch(s,'LEFTMOUSE','RELEASE',x+20,k.y-30)
+    check('scroll drag crosses divider',panel.offset>0 and m.view.rect.x==x)
+    panel.scroll(0)
+    dispatch(s,'MOUSEMOVE','NOTHING',x,y)
+    check('horizontal resize cursor',m.cursor=='MOVE_X')
+    screenshot('news-divider')
+    dispatch(s,'LEFTMOUSE','PRESS',x,y)
+    dispatch(s,'MOUSEMOVE','NOTHING',x-300,y)
+    check('minimum docked width',panel.rect.width==228 and m.router.capture is divider
+          and m.cursor=='MOVE_X' and m.view.rect.x==panel.rect.x+228)
+    check_news_cards(panel,'resized')
+    dispatch(s,'MOUSEMOVE','NOTHING',x+300,y)
+    check('maximum docked width',panel.rect.width==max(280,20*m.font) and m.view.rect.width>=440)
+    dispatch(s,'MOUSEMOVE','NOTHING',x-40,y)
+    m.escape()
+    check('Escape rolls back resize',not m.capturing and m.view.rect.x==x and not s.closed)
+    dispatch(s,'LEFTMOUSE','PRESS',x,y)
+    dispatch(s,'MOUSEMOVE','NOTHING',panel.rect.x+251,y)
+    check('live resize before save',panel.rect.width==251 and divider.choice.value=='auto')
+    dispatch(s,'LEFTMOUSE','RELEASE',panel.rect.x+251,y)
+    check('resize preserves map and selection',not m.capturing and path.read_text()=='251'
+          and (m.draft.bounds,m.view.center,m.view.zoom)==original)
+    m.layout(replace(s.frame,available=replace(s.frame.available,width=681)))
+    check('narrow view reserves map space',panel.rect.width==241 and m.view.rect.width==440
+          and path.read_text()=='251')
+    m.layout(s.frame)
+    check('widening restores preference',panel.rect.width==251)
+    panel.toggle()
+    check('collapsed column has no resize target',not divider.visible)
+    panel.toggle()
+    check('reopening keeps manual width',panel.rect.width==251 and divider.visible)
+    yield from settle(s)
+    screenshot('news-resized')
+    yield  # Restore the viewport context after Blender's forced redraw.
+
+
 def map_choice():
+    bpy.context.preferences.view.ui_scale = .75
+    for _ in range(4):
+        yield
     prefs = surface.preferences()
     prefs.googleMapsApiKey = 'local-key'
     surface.preferences = lambda:prefs
@@ -1539,6 +1604,10 @@ def map_choice():
         m.choose(next(i for i,(item,_,_) in enumerate(m.options) if item.id==key))
 
     if args.choice=='save':
+        # A previous interrupted run may have left this isolated fixture halfway through.
+        from blosm.viewport_content.width import width_choice
+        runtime.area_choice(prefs).save('osm')
+        width_choice(runtime.data_storage(prefs),runtime.storage).save('auto')
         s = api.open_area(bpy.context)
         m = s.surface
         check('first area uses OSM',m.source.id=='osm')
@@ -1546,6 +1615,7 @@ def map_choice():
         check('pending selection is not saved',saved()=='osm')
         yield from settle(s)
         check('loaded map remembered',saved()==hybrid)
+        yield from resize_news(s)
         m.use_view()
         check('changed draft before cancel',read(settings)!=original)
         s.request_close()
@@ -1554,6 +1624,7 @@ def map_choice():
               choice_file.read_bytes()==hybrid.encode('ascii'))
         s = api.open_area(bpy.context)
         check('same-session restore before requests',s.surface.source.id==hybrid and not s.surface.queue)
+        check('new picker restores width',s.surface.news.rect.width==251)
         s.request_close()
         s = api.open_point(bpy.context,lambda *_:None)
         check('point picker stays independent',s.surface.source.id=='osm')
@@ -1570,6 +1641,7 @@ def map_choice():
     check('fresh Blender process restores Hybrid',m.source.id==hybrid)
     yield from settle(s)
     check('restored map loads with fresh session',m.source.token and m.tiles.frame)
+    yield from resize_news(s)
     with patch.object(surface.Google,'session_request',lambda g:g.get('/tile/v1/viewport')):
         choose(m,'google_satellite')
         yield from settle(s)

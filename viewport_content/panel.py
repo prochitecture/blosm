@@ -2,13 +2,16 @@
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import monotonic
 import bpy
 
 from ..viewport.cards import Scroll,lines
 from ..viewport.raster import Raster
-from ..viewport.ui import Button, Rect
+from ..viewport.ui import Button, ClickDrag, HANDLED, PASS_THROUGH, Rect, Widget
+from ..map_overlay import runtime as map_runtime
 from .model import CHANNELS,enabled,thumbnail
 from .runtime import current,cards
+from .width import placement,width_choice
 
 
 @dataclass
@@ -21,12 +24,77 @@ class CardLayout:
     height: float
 
 
-def placement(r, font):
-    column = min(max(280,20*font),max(228,round(.30*r.width)))
-    # Leave room for map controls, Google attribution and the news cards.
-    if r.width>=440+column and r.height>=340:
-        return 'column',column
-    return 'compact',column
+class Divider(Widget):
+    """Capture only the docked edge, leaving the scrollbar thumb unobstructed."""
+    def __init__(self,panel):
+        super().__init__('news_width')
+        self.panel = panel
+        self.choice = width_choice(map_runtime.data_storage(panel.host.prefs),map_runtime.storage)
+        self.preview = None
+        self.last_click = None
+
+    @property
+    def preferred(self):
+        if self.preview is not None:
+            return self.preview
+        return None if self.choice.value=='auto' else int(self.choice.value)
+
+    def cancel(self):
+        self.last_click = None
+        if self.preview is not None:
+            self.preview = None
+            self.panel.offset = self.start_offset
+            self.panel.host.layout(self.panel.host.session.frame)
+
+    def double_click(self,event):
+        # A modal operator can receive two ordinary presses. Only pair
+        # completed clicks so a quick second drag still resizes the column.
+        now = monotonic()
+        if self.last_click:
+            when,x,y = self.last_click
+            interval = bpy.context.preferences.inputs.mouse_double_click_time/1000
+            if now-when<=interval and max(abs(x-event.x),abs(y-event.y))<=4:
+                self.last_click = None
+                return True
+        self.last_click = now,event.x,event.y
+        return False
+
+    def handle(self,event,router):
+        host = self.panel.host
+        frame = host.session.frame
+        if event.type=='LEFTMOUSE' and event.value in ('PRESS','DOUBLE_CLICK'):
+            self.drag = ClickDrag(event,2)
+            self.start_width = self.panel.rect.width
+            self.start_offset = self.panel.offset
+            router.capture = self
+        elif router.capture is self:
+            release = event.type=='LEFTMOUSE' and event.value=='RELEASE'
+            if (event.type=='MOUSEMOVE' or release) and self.drag.move(event.x,event.y):
+                requested = self.start_width+event.x-self.drag.press.x
+                _,width = placement(frame.available,host.font,requested)
+                if width!=self.panel.rect.width:
+                    self.preview = width
+                    host.layout(frame)
+            if release:
+                router.capture = None
+                if self.drag.dragging:
+                    self.last_click = None
+                    if self.preview is not None and self.preview!=self.start_width:
+                        self.choice.save(str(self.preview))
+                    self.preview = None
+                elif self.drag.press.value=='DOUBLE_CLICK' or self.double_click(event):
+                    self.last_click = None
+                    self.choice.save('auto')
+                    host.layout(frame)
+                router.hover = router.root.hit(event.x,event.y)
+        elif event.type!='MOUSEMOVE':
+            return PASS_THROUGH
+        return HANDLED
+
+    def draw(self,painter,router):
+        if router.state(self) in ('HOVER','PRESSED'):
+            r = self.rect
+            painter.rect(Rect(r.x+1,r.y,2,r.height),(*painter.theme.panel.text[:3],.65))
 
 
 class NewsButton(Button):
@@ -44,6 +112,7 @@ class News(Scroll):
     def __init__(self,host):
         super().__init__('news')
         self.host = host
+        self.divider = Divider(self)
         self.button = NewsButton('news','',self.toggle,icon='NEWS')
         self.data = current()
         self.stories = cards(self.data,host.prefs)
@@ -70,7 +139,8 @@ class News(Scroll):
         self.host.layout(self.host.session.frame)
 
     def layout(self,r,bottom=60,*,restore=None):
-        self.style,size = placement(r,self.host.font)
+        self.style,size = placement(r,self.host.font,self.divider.preferred)
+        self.divider.visible = False
         self.visible = False
         self.button.visible = False
         self.host.news_width = 0
@@ -91,6 +161,8 @@ class News(Scroll):
             if not self.collapsed:
                 self.rect = Rect(r.x,r.y,size,r.height)
                 canvas = Rect(r.x+size,r.y,r.width-size,r.height)
+                self.divider.rect = Rect(canvas.x-3,r.y,7,r.height)
+                self.divider.visible = True
                 self.visible = True
         elif self.popup:
             # Keep the map exit accessible even on the narrowest supported view.

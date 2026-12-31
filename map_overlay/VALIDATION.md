@@ -40,6 +40,21 @@ The same 21 checks passed with a shared Blosm data directory in
 cover migration, switching directories, invalid files, and fallback when a
 directory, file or atomic replacement is unavailable.
 
+## Docked news width
+
+The same `--local --choice save` and `--local --choice restore` runs exercise
+the divider in two Blender processes. The save test drags the scrollbar
+across the divider, checks both width limits and cancels a drag with Esc.
+It then saves a 251-pixel column and verifies the map center, zoom and
+selection. At 681 logical pixels of available width, the column temporarily
+shrinks to 241 to leave 440 for the map. The restore test checks the saved
+width and sends two clicks through Blender's modal operator to restore
+automatic sizing.
+
+The Blender 5.3 layout run (`width_layouts53`) passed 361 checks at five
+interface scales, including the compact popup without a divider. The
+offline run (`width_gestures53`) passed 108 area and point picker checks.
+
 ## Google 2D area maps
 
 The [protocol tests](../tests/test_map_google.py) inspect session creation

@@ -130,6 +130,7 @@ class Map(Surface):
         self.root.children.append(self.search)
         self.root.children.append(self.menu)
         self.root.children.append(self.news)
+        self.root.children.append(self.news.divider)
         self.online = bpy.app.online_access
         self.services = None
 
@@ -615,6 +616,7 @@ class Map(Surface):
         if self.drag:
             self.end_drag()
         self.router.reset_capture()
+        self.news.divider.cancel()
         self.pointer_leave()
 
     def pointer_leave(self):
@@ -651,11 +653,15 @@ class Map(Surface):
         x,y,shift = self.pointer
         # Restoring Blender's previous cursor here can bring back a region
         # resize arrow. Keep an explicit pointer until we leave the overlay.
-        cursor = 'DEFAULT' if self.root.rect.contains(x,y) else None
+        cursor = 'DEFAULT' if self.draft and self.root.rect.contains(x,y) else None
+        divider = self.news.divider
         if self.drag:
             # Keep the press action even when crossing a handle or control.
-            cursor = self.grab_cursor if self.panning else AREA_CURSORS[self.draft.action]
-        elif (not self.blocked and self.view.rect.contains(x,y)
+            if self.draft:
+                cursor = self.grab_cursor if self.panning else AREA_CURSORS[self.draft.action]
+        elif self.router.capture is divider or (not self.router.capture and divider.visible and divider.contains(x,y)):
+            cursor = 'MOVE_X'
+        elif (self.draft and not self.blocked and self.view.rect.contains(x,y)
               and not self.router.capture and not self.menu.visible and not self.news.popup
               and not self.search.popup.visible and not self.search.hint and not self.over_control(x,y)):
             cursor = AREA_CURSORS[self.draft.hit(self.display,x,y,draw=shift)]
@@ -680,7 +686,7 @@ class Map(Surface):
 
     def handle(self, event):
         result = self.route(event)
-        if self.draft and not self.session.closed and ('MOUSE' in event.type or event.type in ('LEFT_SHIFT','RIGHT_SHIFT')):
+        if not self.session.closed and ('MOUSE' in event.type or event.type in ('LEFT_SHIFT','RIGHT_SHIFT')):
             self.pointer = (event.x,event.y,event.shift)
             self.update_cursor()
         return result

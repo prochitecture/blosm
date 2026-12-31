@@ -14,9 +14,45 @@ from fixture.viewport_content.model import (parse, eligible, thumbnail, version,
                                              LIMIT, link)
 from fixture.viewport_content.feed import Feed, URL, DAY, writable
 from fixture.viewport.cards import lines
+from fixture.viewport.ui import Rect
+from fixture.viewport_content.width import placement,width_choice
 
 sample = (ROOT/'docs/map_overlay/feed.example.json').read_bytes()
 version_number = version(tomllib.loads((ROOT/'blender_manifest.toml').read_text())['version'])
+
+
+class NewsWidth(unittest.TestCase):
+    def test_width_limits(self):
+        area = Rect(25,10,1000,400)
+        self.assertEqual(placement(area,12),('column',280))
+        self.assertEqual(placement(area,12,100),('column',228))
+        self.assertEqual(placement(area,12,250),('column',250))
+        self.assertEqual(placement(area,12,500),('column',280))
+        self.assertEqual(placement(area,18,500),('column',360))
+        self.assertIsInstance(placement(area,18.0,500)[1],int)
+        self.assertEqual(placement(area,18),('column',300))
+
+    def test_width_follows_space_without_forcing_a_popup(self):
+        for width in (668,675.5,719,735,810):
+            area = Rect(0,0,width,340)
+            self.assertEqual(placement(area,12,280),('column',min(280,int(width)-440)))
+        for area in (Rect(0,0,667,400),Rect(0,0,900,339)):
+            self.assertEqual(placement(area,12,250),placement(area,12))
+            self.assertEqual(placement(area,12)[0],'compact')
+
+    def test_width_storage_and_reset(self):
+        with tempfile.TemporaryDirectory() as path:
+            data = Path(path)/'data'
+            def config(create=True):
+                return Path(path)/'config'
+            self.assertEqual(width_choice(data,config).value,'auto')
+            width_choice(None,config).save('256')
+            self.assertEqual(width_choice(data,config).value,'256')
+            width_choice(data,config).save('auto')
+            self.assertEqual(width_choice(data,config).value,'auto')
+            self.assertEqual(width_choice(None,config).value,'256')
+            (data/'news-width.txt').write_text('invalid')
+            self.assertEqual(width_choice(data,config).value,'256')
 
 
 class News(unittest.TestCase):

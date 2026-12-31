@@ -212,10 +212,11 @@ or the database cannot be opened for writing, Blosm falls back to
 `blosm/map/tiles.sqlite3` under Blender's configuration directory.
 Existing databases stay in place when you change the data directory.
 
-The last area map (`area-source.txt`) and search provider (`geocoder.txt`)
-use the same directory order. Each file falls back independently if its
-preferred location is unavailable. On opening the map, Blosm imports missing
-choices from the configuration directory and leaves the originals in place.
+The last area map (`area-source.txt`), search provider (`geocoder.txt`) and
+news column width (`news-width.txt`) use the same directory order.
+Each file falls back independently if its preferred location is unavailable.
+On opening the map, Blosm imports missing choices from the configuration
+directory and leaves the originals in place.
 Without a saved search provider, the picker defaults to Nominatim when available.
 If neither directory can be written, new choices last for the current session.
 Blender versions sharing a data directory share these choices.
@@ -248,10 +249,18 @@ News fills the left edge of the map viewport from top to bottom,
 alongside the map. Use the left arrow at the top left of
 **What's new** to collapse it. The **News** button to the left of the search field
 reopens it. The background continues behind Blender's header, with the
-collapse arrow just below the header. The column narrows toward 30% of
-the available width, down to 228 logical pixels. In smaller views the
-list stops above the dimensions and attribution. Both the initial view and
+collapse arrow just below the header. Both the initial view and
 **Zoom to selection** use the map space to the right of the list.
+
+Drag the right edge of the docked column to resize it. Release to save
+the width across sessions, or press **Esc** during the drag to undo it.
+Double-click the edge to restore automatic sizing (30% of the available
+width, subject to the same limits). The minimum is 228 logical pixels.
+The maximum is the larger of 280 logical pixels and 20 times the UI font
+size, with at least 440 logical pixels reserved for the map. A narrower
+viewport temporarily limits the width without changing the saved value.
+In compact views the popup sizes itself and stops above the dimensions
+and attribution.
 
 Each card places its category tag at the top left of the thumbnail or
 beside the title when there's no image. Descriptions wrap in full. Scroll
@@ -262,7 +271,7 @@ eligible items remain, both the panel and **News** button disappear.
 If the first download finishes before you interact with the map, the same
 layout rules apply. Once you start working, a late update leaves
 the map in place. The **News** button shows an orange dot only when
-an undismissed Blosm release is available. Blosm saves dismissals only.
+an undismissed Blosm release is available.
 Viewing a story or following its link does not change its visibility.
 Scroll the column, drag its scrollbar or drag the contents.
 Only a deliberate link click opens the browser.
