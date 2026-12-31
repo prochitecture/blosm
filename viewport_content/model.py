@@ -10,7 +10,7 @@ from ..imagery.image_data import image_info
 LIMIT = 2 << 20
 HOSTS = {'github.com','www.youtube.com','youtu.be','prochitecture.com','www.prochitecture.com'}
 KINDS = {'tutorial','video','asset_package','showcase','announcement','promotion'}
-CHANNELS = ('Major','Minor','Patch','Stories','Promotions')
+CHANNELS = ('Releases','Stories','Promotions')
 
 
 def enabled(prefs, channel):
@@ -123,10 +123,10 @@ def eligible(feed, installed, blender, prefs, dismissed, today=None):
     r,items = feed
     cards = []
     current,latest = version(installed),version(r['version'])
-    if current and latest>current:
-        severity = next(CHANNELS[i] for i in range(3) if latest[i]!=current[i])
+    if current and latest>current and enabled(prefs,'Releases'):
         key = 'release:'+r['version']
-        if key not in dismissed and enabled(prefs,severity):
+        if key not in dismissed:
+            severity = next(label for label,a,b in zip(('Major','Minor','Patch'),latest,current) if a!=b)
             links = (("What's new",r['changelog_url']),)
             details = r['description']
             if r['title']!='Blosm '+r['version']:

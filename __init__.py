@@ -54,9 +54,7 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
     osmRasterTilesUrlTemplate: bpy.props.StringProperty(default=TILES, options={'HIDDEN'})
     nominatimSearchUrl: bpy.props.StringProperty(default=ENDPOINT, options={'HIDDEN'})
 
-    newsMajor: bpy.props.BoolProperty(name="Major releases", default=True)
-    newsMinor: bpy.props.BoolProperty(name="Minor releases", default=True)
-    newsPatch: bpy.props.BoolProperty(name="Patch releases", default=True)
+    newsReleases: bpy.props.BoolProperty(name="New releases", default=True)
     newsStories: bpy.props.BoolProperty(name="Tutorials, showcases and announcements", default=True)
     newsPromotions: bpy.props.BoolProperty(name="Promotions and featured assets", default=True)
     
@@ -141,17 +139,6 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
         else:
             layout.label(text="Data directory for downloaded files:")
             layout.prop(self, "dataDir")
-            updates = layout.box()
-            updates.label(text="Map news and update notices")
-            row = updates.row()
-            for kind in ('Major','Minor','Patch'):
-                row.prop(self,'news'+kind)
-            updates.prop(self,"newsStories")
-            updates.prop(self,"newsPromotions")
-            updates.label(text="Disable all five to stop automatic checks.")
-            updates.operator("blosm.check_news")
-            if news.status():
-                updates.label(text=news.status())
             
             if blenderApp.app.isPro:
                 layout.label(text="Directory with assets (building_materials.blend, vegetation.blend):")
@@ -181,6 +168,17 @@ class BlosmPreferences(bpy.types.AddonPreferences, ape.AssetPackageEditor):
             split.operator("blosm.get_mapbox_token", text="Get it!")
             
             layout.prop(self, "mapillaryAccessToken")
+            layout.separator()
+            updates = layout.box()
+            updates.label(text="Map news and update notices")
+            updates.prop(self, "newsReleases")
+            updates.prop(self, "newsStories")
+            updates.prop(self, "newsPromotions")
+            updates.label(text="Disable all three to stop automatic checks.")
+            updates.operator("blosm.check_news")
+            if news.status():
+                updates.label(text=news.status())
+
             layout.separator()
             layout.box().label(text="Advanced settings:")
             # Extensions might come later

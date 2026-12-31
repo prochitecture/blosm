@@ -10,7 +10,7 @@ import tomllib
 from map_fixture import ROOT, Transport
 from fixture.downloads import Response
 from fixture.downloads.preview import Queue
-from fixture.viewport_content.model import (parse, eligible, thumbnail, version, CHANNELS,
+from fixture.viewport_content.model import (parse, eligible, thumbnail, version,
                                              LIMIT, link)
 from fixture.viewport_content.feed import Feed, URL, DAY, writable
 from fixture.viewport.cards import lines
@@ -97,9 +97,10 @@ class News(unittest.TestCase):
             self.assertEqual(notice.severity,level)
             self.assertEqual(len(notice.links),2)
             self.assertFalse(self.listed(dismiss={notice.id})[0].severity)
-            setattr(self.prefs,'news'+level,False)
-            self.assertFalse(self.listed()[0].severity)
-            setattr(self.prefs,'news'+level,True)
+            self.prefs.newsReleases = False
+            self.assertEqual(self.listed(),self.listed(v))
+            self.prefs.newsReleases = True
+            self.assertEqual(self.listed()[0],notice)
         self.r['min_blender_version'] = '6.0.0'
         self.assertEqual(len(self.listed()[0].links),1)
         self.assertFalse(self.listed('2.9.0-dev')[0].severity)
@@ -150,8 +151,7 @@ class News(unittest.TestCase):
             q.transport.results.append((0,Response(304,{},b''),None))
             q.step()
             self.assertEqual(data.body,sample)
-            for k in CHANNELS:
-                setattr(self.prefs,'news'+k,False)
+            self.prefs.newsReleases = self.prefs.newsStories = self.prefs.newsPromotions = False
             self.assertFalse(data.refresh(q,self.prefs,True,now=data.checked+DAY+2))
             self.assertTrue(data.refresh(q,self.prefs,True,manual=True))
             q.step()

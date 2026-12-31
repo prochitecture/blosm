@@ -65,12 +65,17 @@ for edition in ('base','pro'):
         assert version(manifest['version'])==app.version==version(addon.news._manifest['version'])
         prefs = bpy.context.preferences.addons[package].preferences
         assert prefs.osmRasterTilesUrlTemplate==addon.TILES and prefs.nominatimSearchUrl==addon.ENDPOINT
-        assert prefs.newsMajor
+        categories = ['newsReleases','newsStories','newsPromotions']
+        assert {k for k in prefs.bl_rna.properties.keys() if k.startswith('news')}==set(categories)
+        assert all(getattr(prefs,k) for k in categories)
         layout = Mock()
         addon.BlosmPreferences.draw(SimpleNamespace(layout=layout,screenType='preferences',
                                                    enableExperimentalFeatures=False),bpy.context)
         fields = {call.args[1] for call in layout.prop.call_args_list}
         assert {'dataDir','osmServer'} <= fields
+        labels = [call.kwargs['text'] for call in layout.mock_calls if call[0].endswith('.label')]
+        assert labels.index('Access tokens and keys') < labels.index('Map news and update notices') < labels.index('Advanced settings:')
+        assert [call.args[1] for call in layout.box.return_value.prop.call_args_list]==categories
         endpoints = ('osmRasterTilesUrlTemplate','nominatimSearchUrl')
         assert fields.isdisjoint(endpoints)
         assert all(prefs.bl_rna.properties[key].is_hidden for key in endpoints)
