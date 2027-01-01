@@ -74,8 +74,10 @@ If the saved source is missing or fails to load, the picker temporarily
 uses OpenStreetMap and tries the saved source again on the next opening.
 Select OpenStreetMap from the menu to make it the preferred map.
 
-Blosm saves only the source ID in `area-source.txt`. The choice is independent
-of the scene. Point picking has its own starting map.
+Blosm saves the source ID in `area-source.txt` and the overlay choice in
+`area-overlay.txt`. The latter contains just the overlay ID or `-` for off.
+Both choices are independent of the scene. Point picking has its own
+starting map and ignores the area overlay setting.
 
 ## Mapillary coverage on OpenStreetMap
 
@@ -84,10 +86,14 @@ open the stacked layers menu below the zoom buttons. Under **Base map**,
 select **OpenStreetMap Standard**. The round buttons select one map at a time.
 Under **Overlays**, check **Mapillary coverage** to draw it on the selected
 map. Clear the checkbox to hide the coverage.
-The menu can appear with a Mapillary token alone. The layer starts off on each
-opening and leaves your rectangle and base map unchanged. It is available for
-area selection across import types. Changing to a Google map clears the layer.
-Point picking and Google maps do not offer it.
+The menu can appear with a Mapillary token alone. Coverage starts off by
+default. Blosm remembers each checkbox change across area selections and
+Blender restarts, including when you cancel an area selection.
+
+Switching to a Google map hides the checkbox and suspends coverage. Returning
+to OpenStreetMap restores your previous setting. The same applies if the
+Mapillary token is temporarily unavailable. Turning coverage off explicitly
+keeps it off until you enable it again.
 
 - At zooms 0–5, **Mapillary · Zoom in** indicates that the layer is enabled
   and waiting. Blosm skips Mapillary tile requests at these zooms. Green
@@ -249,8 +255,9 @@ or the database cannot be opened for writing, Blosm falls back to
 `blosm/map/tiles.sqlite3` under Blender's configuration directory.
 Existing databases stay in place when you change the data directory.
 
-The last area map (`area-source.txt`), search provider (`geocoder.txt`) and
-news column width (`news-width.txt`) use the same directory order.
+The last area map (`area-source.txt`), overlay (`area-overlay.txt`), search
+provider (`geocoder.txt`) and news column width (`news-width.txt`) use the
+same directory order.
 Each file falls back independently if its preferred location is unavailable.
 On opening the map, Blosm imports missing choices from the configuration
 directory and leaves the originals in place.

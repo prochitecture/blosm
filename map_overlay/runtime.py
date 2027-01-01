@@ -9,6 +9,8 @@ from .sources import maps
 from .storage import Choice
 
 AREA_SOURCE_FILE = 'area-source.txt'
+AREA_OVERLAY_FILE = 'area-overlay.txt'
+NO_OVERLAY = '-'  # Explicitly off, distinct from every registered layer ID.
 GEOCODER_FILE = 'geocoder.txt'
 
 
@@ -26,6 +28,11 @@ def storage(*,create=True):
 
 def area_choice(prefs):
     return Choice(AREA_SOURCE_FILE,maps.default.id,data_storage(prefs),storage)
+
+
+def area_overlay_choice(prefs):
+    return Choice(AREA_OVERLAY_FILE,NO_OVERLAY,data_storage(prefs),storage,
+                  pattern=b'-|[a-z][a-z0-9_]{0,62}')
 
 
 def geocoder_choice(prefs):

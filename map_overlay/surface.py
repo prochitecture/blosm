@@ -14,7 +14,7 @@ from ..viewport.ui import Button, ClickDrag, Container, HANDLED, PASS_THROUGH, R
 from .area import Draft, actions, bottom_panes, dimensions, read, stored, write
 from .geo import View, Zoom, project
 from .google import Google, MAX_CREDIT_ROWS, STYLES, api_key, credit_panes
-from .runtime import area_choice, preferences, tile_cache, target
+from .runtime import NO_OVERLAY, area_choice, area_overlay_choice, preferences, tile_cache, target
 from .sources import maps, layers, unavailable
 from .tiles import Tiles
 from .search import Bar
@@ -164,6 +164,7 @@ class Map(Surface):
             self.grab_cursor = 'HAND_CLOSED' if 'HAND_CLOSED' in cursors else 'HAND'
         self.prefs = preferences()
         self.area_choice = area_choice(self.prefs) if self.draft else None
+        self.overlay_preference = area_overlay_choice(self.prefs) if self.draft else None
         self.google = ()
         limit = max([2<<20]+[l.response_limit for l in layers.all() if hasattr(l,'create_overlay')])
         self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1,
@@ -308,18 +309,19 @@ class Map(Surface):
                      and (key:=l.available(self.source,self.prefs)))
 
     def sync_overlay(self):
-        scope = dict(self.overlay_options()).get(self.overlay_choice)
-        if self.overlay and (not scope or scope!=self.overlay_scope or not self.online):
+        # Only a checkbox click changes the saved preference. Resolve it
+        # against the current map and credentials each time they change.
+        preferred = self.overlay_preference.value if self.overlay_preference else None
+        choice,scope = next(((item,key) for item,key in self.overlay_options()
+                             if item.id==preferred),(None,None))
+        if self.overlay and (choice is not self.overlay_choice or scope!=self.overlay_scope or not self.online):
             self.overlay.close()
             self.overlay = None
-        if not scope:
-            self.overlay_choice = None
-        self.overlay_scope = scope
+        self.overlay_choice,self.overlay_scope = choice,scope
         if scope and self.online and not self.overlay:
             try:
                 self.overlay = self.overlay_choice.create_overlay(self.session,self.queue,self.prefs)
             except Exception:
-                self.overlay_choice = None
                 self.status = 'Could not start map overlay'
         self.overlay_credit.visible = False
         if self.overlay:
@@ -349,7 +351,7 @@ class Map(Surface):
         if item in maps.all()+self.google:
             self.select_map(item)
         elif hasattr(item,'create_overlay'):
-            self.overlay_choice = None if self.overlay_choice is item else item
+            self.overlay_preference.save(NO_OVERLAY if self.overlay_choice is item else item.id)
             self.status = ''
             self.layout(self.session.frame)
         elif item in layers.all():

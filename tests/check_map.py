@@ -129,6 +129,7 @@ def setup_local():
     if args.choice:
         # Two factory-startup processes share only the isolated Blender profile.
         runtime.AREA_SOURCE_FILE = 'test-area-source.txt'
+        runtime.AREA_OVERLAY_FILE = 'test-area-overlay.txt'
     else:
         runtime.storage = news.storage
     data = runtime.storage()/'test-area-data' if args.choice else folder/'Blosm data'
@@ -500,10 +501,35 @@ def mapillary_coverage():
         press(m.menu.rect,2)
         assert m.source is m.google[0]
         m.source_menu()
-        check('Google clears and excludes coverage',not m.overlay and not m.overlay_choice and
+        check('Google suspends and excludes coverage',not m.overlay and not m.overlay_choice and
               not m.overlay_credit.visible and not any(l is coverage.Coverage for l,_,_ in m.options))
+        prefs = m.prefs
+        overlay_file = Path(prefs.dataDir)/'map'/runtime.AREA_OVERLAY_FILE
+        check('only the overlay ID persists on an incompatible map',overlay_file.read_bytes()==b'mapillary')
+        press(m.menu.rect,0)
+        yield from settle(s)
+        check('OSM restores coverage after map switch',m.source.id=='osm' and m.overlay
+              and m.overlay.parts and m.overlay_credit.visible)
+        center = m.view.center
         s.request_close()
         check('fresh tile retained for import',bool(coverage_cache.size))
+        with patch.object(surface,'preferences',return_value=prefs):
+            s = api.open_area(bpy.context)
+            m = s.surface
+            check('Cancel and reopen restores coverage',m.overlay and m.overlay_choice is coverage.Coverage)
+            m.view.center,m.view.zoom = center,6
+            m.plan()
+            yield from settle(s)
+            check('reopened picker renders cached tracks',m.overlay.parts and m.overlay_credit.visible)
+            toggle(True)
+            check('manual toggle persists off',overlay_file.read_bytes()==runtime.NO_OVERLAY.encode('ascii'))
+            m.select_map(m.google[1])
+            m.select_map(surface.maps.default)
+            check('disabled layer stays off after map switch',not m.overlay)
+            s.request_close()
+            s = api.open_area(bpy.context)
+            check('disabled layer stays off after reopening',not s.surface.overlay)
+            s.request_close()
     coverage_cache.clear()
 
 
@@ -1735,6 +1761,7 @@ def map_choice():
         yield
     prefs = surface.preferences()
     prefs.googleMapsApiKey = 'local-key'
+    prefs.mapillaryAccessToken = 'local-test'
     surface.preferences = lambda:prefs
     settings = window.scene.blosm
     original = read(settings)
@@ -1751,11 +1778,15 @@ def map_choice():
         # A previous interrupted run may have left this isolated fixture halfway through.
         from blosm.viewport_content.width import width_choice
         runtime.area_choice(prefs).save('osm')
+        runtime.area_overlay_choice(prefs).save(runtime.NO_OVERLAY)
         width_choice(runtime.data_storage(prefs),runtime.storage).save('auto')
         s = api.open_area(bpy.context)
         m = s.surface
         check('first area uses OSM',m.source.id=='osm')
+        choose(m,'mapillary')
         choose(m,hybrid)
+        check('remember coverage while Hybrid is selected',not m.overlay and
+              runtime.area_overlay_choice(prefs).value=='mapillary')
         check('pending selection is not saved',saved()=='osm')
         yield from settle(s)
         check('loaded map remembered',saved()==hybrid)
@@ -1771,11 +1802,17 @@ def map_choice():
         check('new picker restores width',s.surface.news.rect.width==251)
         s.request_close()
         s = api.open_point(bpy.context,lambda *_:None)
-        check('point picker stays independent',s.surface.source.id=='osm')
+        check('point picker stays independent',s.surface.source.id=='osm' and not s.surface.overlay)
         s.request_close()
         s = api.open_area(bpy.context,source='osm')
-        check('explicit source wins',s.surface.source.id=='osm')
-        yield from settle(s)
+        check('explicit source wins and restores coverage',s.surface.source.id=='osm' and s.surface.overlay)
+        with patch('blosm.mapillary.coverage.credential',return_value=''):
+            s.next_poll = 0.
+            yield from settle(s)
+            check('missing token suspends coverage without clearing the choice',not s.surface.overlay
+                  and runtime.area_overlay_choice(prefs).value=='mapillary')
+        s.surface.layout(s.frame)
+        check('returning token resumes coverage',bool(s.surface.overlay))
         s.request_close()
         check('explicit start does not replace user choice',saved()==hybrid)
         return
@@ -1783,6 +1820,8 @@ def map_choice():
     s = api.open_area(bpy.context)
     m = s.surface
     check('fresh Blender process restores Hybrid',m.source.id==hybrid)
+    check('restart retains suspended overlay',not m.overlay and
+          runtime.area_overlay_choice(prefs).value=='mapillary')
     yield from settle(s)
     check('restored map loads with fresh session',m.source.token and m.tiles.frame)
     yield from resize_news(s)
@@ -1793,6 +1832,8 @@ def map_choice():
     s.request_close()
     prefs.googleMapsApiKey = ''
     s = api.open_area(bpy.context)
+    check('restored OSM fallback resumes coverage after restart',bool(s.surface.overlay))
+    choose(s.surface,'mapillary')
     yield from settle(s)
     check('missing key temporarily uses OSM',s.surface.source.id=='osm' and saved()==hybrid)
     s.request_close()
@@ -1853,7 +1894,9 @@ def scenario():
         yield from latency()
         return
     if args.choice:
-        yield from map_choice()
+        from blosm.mapillary import coverage
+        with patch.object(coverage,'tile_request',side_effect=AssertionError('unexpected network')):
+            yield from map_choice()
         return
     if args.layouts:
         yield from layouts()

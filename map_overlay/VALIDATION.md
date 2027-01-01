@@ -72,6 +72,18 @@ controls, including the offline Retry button.
 
 ## Remembered area map
 
+Blender 5.3 passed 28 checks in the local coverage run (`remember53`).
+The test enabled coverage, switched to Google Roadmap and back, checked
+the restored tracks, cancelled and reopened the picker. It also checked
+that explicitly disabling the layer survives map switches and reopening.
+The overlay file contained only the requested ID or the off marker.
+
+The local save and restore scenarios also exercise remembering a suspended
+overlay across two Blender processes. They start the second process on
+Google Hybrid, verify that coverage stays suspended there and check that
+it returns on OpenStreetMap. Temporary token loss and point selection
+leave the saved preference intact.
+
 Run [check_map.py](../tests/check_map.py) with `--local --choice save` and
 then `--local --choice restore` in two factory-startup processes using the
 same isolated Blender profile and different artifact directories. The two
