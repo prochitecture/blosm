@@ -28,6 +28,31 @@ def validators(headers):
             headers[key].isascii() and headers[key].isprintable()}
 
 
+def fresh_until(headers, received, *, invariant=()):
+    """Explicit HTTP freshness only. Vary must be stable for this cache key."""
+    control = headers.get('Cache-Control','').lower()
+    vary = {field.strip().lower() for field in headers.get('Vary','').split(',')}
+    if 'no-store' in control or vary - {''} - set(invariant):
+        return None
+    deadline = 0
+    if 'no-cache' not in control:
+        try:
+            date = parsedate_to_datetime(headers['Date']).timestamp() if 'Date' in headers else received
+            age = max(0,received-date,int(headers.get('Age','0')))
+            ages = [s.strip() for s in control.split(',') if s.strip().startswith('max-age')]
+            if ages:
+                match = re.fullmatch(r'max-age\s*=\s*(\d+|"\d+")',ages[0])
+                if match and len(ages)==1:
+                    deadline = received+int(match[1].strip('"'))-age
+            elif 'Expires' in headers:
+                deadline = received+parsedate_to_datetime(headers['Expires']).timestamp()-date-age
+        except (ValueError,TypeError,OverflowError,OSError):
+            pass
+    if deadline>received or validators(headers):
+        return deadline
+    return None
+
+
 class Cache:
     def __init__(self, path):
         self.db = None

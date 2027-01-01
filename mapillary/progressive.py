@@ -1,7 +1,6 @@
 """Mapillary-specific producer/consumer over the production Job and transport."""
 from collections import Counter
 from functools import partial
-import hashlib
 from itertools import islice
 import json
 import time
@@ -19,8 +18,8 @@ from .filters import apply_new_camera
 from .placement import GroundSurface
 from .progress import ImageProgress
 from .tiles import MAX_TILE_BYTES, ImageTile, contains, identifier, tile_coordinates, validate_bounds
+from .cache import TILE_URL, coverage_cache, tile_request
 
-TILE_URL = 'https://tiles.mapillary.com/maps/vtp/mly1_computed_public/2/{z}/{x}/{y}'
 GRAPH_URL = 'https://graph.mapillary.com/images'
 # GraphQueryCreator in MapillaryJS uses images?image_ids=...&fields=... .
 # 32 is our bounded working batch, not a claimed provider maximum.
@@ -42,7 +41,7 @@ class MapillaryImport:
         self.bounds, self.projection, self.origin = tuple(bounds), projection, tuple(origin)
         self.set_origin = set_origin
         self.token = token
-        self.auth_scope = hashlib.sha256(token.encode()).hexdigest()
+        self.auth_scope = coverage_cache.authorize(token)
         self.headers = {'Authorization': 'OAuth ' + token}
         self.tile_url, self.graph_url = tile_url, graph_url
         self.max_images = max_images
@@ -95,8 +94,8 @@ class MapillaryImport:
 
     def request(self, url, *, tile=False):
         if tile:
-            url += ('&' if '?' in url else '?') + urlencode({'access_token': self.token})
-        return Request(url, headers={} if tile else self.headers, decode_gzip=True,
+            return tile_request(url,self.token,self.auth_scope)
+        return Request(url, headers=self.headers, decode_gzip=True,
                        auth_scope=self.auth_scope)
 
     def failure(self, stage, error):
@@ -125,6 +124,12 @@ class MapillaryImport:
         try:
             while group := list(islice(tiles, self.transport.max_requests)):
                 for tile in group:
+                    # Reuse only full, fresh computed tiles. The import still checks
+                    # its own bounds and IDs and fetches the complete Graph metadata.
+                    cached = coverage_cache.get(self.auth_scope,tile) if self.tile_url == TILE_URL else None
+                    if cached is not None:
+                        raw.append((tile,cached))
+                        continue
                     z, x, y = tile
                     yield Download(self.request(self.tile_url.format(z=z, x=x, y=y), tile=True),
                                    partial(self._coverage, raw, tile))
@@ -141,6 +146,8 @@ class MapillaryImport:
                             reader = ImageTile(content,tile,self.bounds)
                             yield from self.count_tile(content,tile,reader=reader)
                         except ValueError as error:
+                            if self.tile_url == TILE_URL:
+                                coverage_cache.discard(tile)
                             self.failure('coverage_decode',error)
                             continue
                         iterator = reader.image_points()

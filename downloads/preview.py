@@ -74,7 +74,8 @@ class Work:
 
 class Queue:
     """Identity prefix groups obsolete work. A discarded reply still occupies its slot."""
-    def __init__(self, workers=4, factory=DownloadTransport, *, keep_alive=0.):
+    def __init__(self, workers=4, factory=DownloadTransport, *, keep_alive=0., response_limit=2<<20):
+        self.response_limit = response_limit
         self.workers = max(1, min(4, workers))
         self.factory = factory
         self.todo, self.active = {}, {}
@@ -94,8 +95,11 @@ class Queue:
             return False
         if sum(w.priority == priority for w in self.todo.values()) >= (48 if priority == 1 else 4):
             return False
-        self.todo[key] = Work(key, replace(request, metadata=True, verify_tls=True, destination=''),
-                              done, priority, start)
+        # A registered vector layer can require a larger transport envelope.
+        # Ordinary requests keep the original preview cap unless explicitly sized.
+        request = replace(request, metadata=True, verify_tls=True, destination='',
+                          max_bytes=request.max_bytes or (2<<20))
+        self.todo[key] = Work(key, request, done, priority, start)
         return True
 
     def retain(self, group, keep=(), *, grace=0.):
@@ -178,8 +182,8 @@ class Queue:
                 if not w:
                     break
                 if not self.transport and not self.parked:
-                    self.transport = self.factory(max_requests=self.workers, max_bytes=2<<20,
-                                                  max_buffer_bytes=8<<20, preempt=self.preempt)
+                    self.transport = self.factory(max_requests=self.workers, max_bytes=self.response_limit,
+                                                  max_buffer_bytes=self.workers*self.response_limit, preempt=self.preempt)
                 # submit reacquires admission and can raise Busy. Keep the
                 # original idle deadline until a request actually starts.
                 identity = (self.transport or self.parked).submit(w.request)

@@ -33,11 +33,12 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--artifacts',type=Path,required=True)
 parser.add_argument('--layouts',action='store_true')
 parser.add_argument('--local',action='store_true')
+parser.add_argument('--coverage',action='store_true')
 parser.add_argument('--latency',action='store_true')
 parser.add_argument('--choice',choices=('save','restore'))
 args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
-if (args.latency or args.choice) and not args.local:
-    parser.error('--latency and --choice require --local')
+if (args.latency or args.choice or args.coverage) and not args.local:
+    parser.error('--latency, --coverage and --choice require --local')
 folder = args.artifacts
 folder.mkdir(parents=True,exist_ok=True)
 bpy.context.preferences.filepaths.temporary_directory = str(folder)
@@ -180,6 +181,7 @@ def settle(s):
         if m.tiles.failed and args.local:
             raise AssertionError(str(m.tiles.failed))
         if (not m.queue and not m.tiles.ready and not m.preparing and not m.animating
+                and not (m.overlay and m.overlay_credit.visible and m.overlay.loading)
                 and (not args.local or m.tiles.textures.keys()>=m.tiles.visible.keys())):
             yield
             yield
@@ -362,6 +364,76 @@ def latency():
             check('same helper between gestures',helper and m.queue.parked is helper and not helper.lease)
         s.request_close()
         check('closed idle helper',not _live)
+
+
+def mapillary_coverage():
+    from blosm.mapillary import coverage
+    from blosm.mapillary.cache import coverage_cache
+    from blosm.downloads import Response
+    sys.path.insert(0,str(root/'tests'))
+    from mapillary_test_support import field, vint
+    def shape(kind,*values):
+        return field(2,field(3,kind)+field(4,b''.join(map(vint,values))))
+    line = field(1,b'sequence')+shape(2,9,0,4096,10,8192,0)
+    points = field(1,b'image')+shape(1,9,4096,4096)+shape(1,9,4352,4096)
+    tile = field(3,line)+field(3,points)
+    settings = window.scene.blosm
+    settings.dataType = 'osm'
+    s = api.open_area(bpy.context)
+    m = s.surface
+    yield from settle(s)
+    m.prefs.mapillaryAccessToken = 'local-test'
+    s.next_poll = 0.
+    yield from settle(s)
+    check('Mapillary alone enables layer menu',m.source_button.visible and not m.overlay)
+    m.view.zoom = 14
+    m.plan()
+    yield from settle(s)
+    scope = coverage_cache.authorize('local-test')
+    for cell in m.view.cells():
+        coverage_cache.put(scope,cell,Response(200,{'Cache-Control':'max-age=300'},tile))
+    def press(r,row=None):
+        x = r.x+r.width/2
+        y = r.y+r.height/2 if row is None else r.y+r.height-(row+.5)*m.menu.row
+        for value in ('PRESS','RELEASE'):
+            dispatch(s,'LEFTMOUSE',value,x,y)
+    def toggle(active):
+        press(m.source_button.rect)
+        assert m.menu.visible
+        index = next(i for i,(l,_,_) in enumerate(m.options) if l is coverage.Coverage)
+        assert m.options[index][1].startswith('✓')==active
+        press(m.menu.rect,index)
+        assert bool(m.overlay)!=active
+    with patch.object(coverage,'tile_request',side_effect=AssertionError('unexpected network')):
+        count = m.queue.submissions
+        toggle(False)
+        check('loading cue appears',m.overlay_credit.label.endswith('…'))
+        yield from settle(s)
+        o = m.overlay
+        report['coverage'] = dict(visible=len(o.visible),prepared=len(o.parts),error=o.error,
+                                  loading=o.loading,credit=m.overlay_credit.visible)
+        check('geometry prepared',o.parts and not o.loading and not o.error and
+              all(lines and marks for marks,lines in o.parts.values()))
+        check('independent attribution',m.overlay_credit.visible and m.credit.visible and
+              m.overlay_credit.label=='Mapillary' and not m.credit.rect.overlaps(m.overlay_credit.rect))
+        pixels = screenshot('coverage')
+        toggle(True)
+        yield from settle(s)
+        off = screenshot('disabled')
+        check('GPU draws green tracks',(pixels[:,:,0].astype(int)+40<off[:,:,0]).sum()>500)
+        check('reuses base tiles',m.queue.submissions==count and not m.overlay_credit.visible)
+        toggle(False)
+        yield from settle(s)
+        m.prefs.googleMapsApiKey = 'local-key'
+        s.next_poll = 0.
+        yield from settle(s)
+        m.select_map(m.google[0])
+        m.source_menu()
+        check('Google clears and excludes coverage',not m.overlay and not m.overlay_choice and
+              not m.overlay_credit.visible and not any(l is coverage.Coverage for l,_,_ in m.options))
+        s.request_close()
+        check('fresh tile retained for import',bool(coverage_cache.size))
+    coverage_cache.clear()
 
 
 def google_maps(s):
@@ -1702,6 +1774,9 @@ def scenario():
     for value in ('PRESS','RELEASE'):
         window.event_simulate(type='ESC',value=value)
     yield
+    if args.coverage:
+        yield from mapillary_coverage()
+        return
     if args.latency:
         yield from latency()
         return

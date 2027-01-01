@@ -16,6 +16,7 @@ from mapillary.tiles import tile_coordinates
 addon = importlib.import_module(ROOT.name)
 addon.register()
 adapter = importlib.import_module(ROOT.name + '.mapillary.progressive')
+Response = importlib.import_module(ROOT.name + '.downloads').Response
 from mapillary.pose import number
 Projection = importlib.import_module(ROOT.name + '.util.transverse_mercator').TransverseMercator
 
@@ -107,7 +108,12 @@ check('no credentials persisted',all('fixture-client-token' not in str(dict(o.it
 t.finish()
 check('one aggregate message',len(messages)==1)
 t2=task(reverse=False)
+cache=adapter.coverage_cache
+cache.put(t2.auth_scope,t2.transport.tile,
+          Response(200,{'Cache-Control':'public, max-age=900'},t2.transport.content))
 t2.run_blocking()
+check('warm import skips coverage but requests three metadata batches',t2.transport.requests==3)
+cache.clear()
 check('blocking/progressive and out-of-order parity',cameras(t2)==baseline)
 check('blocking/progressive progress parity',t2.progress.processed==t.progress.processed
       and t2.progress.candidates==t.progress.candidates and t2.status==t.status)

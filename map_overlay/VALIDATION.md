@@ -6,6 +6,32 @@ criteria. The [guide](README.md) covers controls, privacy and provider APIs.
 Run names below refer to local evidence under
 `C:/dev/workspace/artifacts/map_news_01a2acde/`.
 
+## Mapillary coverage on OSM
+
+This addition started at `0e248dc7`. Its evidence is under
+`C:/dev/workspace/artifacts/mapillary_import/map_coverage/`.
+
+- The local `--coverage` scenario passed eight checks on Blender 5.3.0
+  (`coverage1`) and 4.5.9 LTS (`coverage45b`) on Windows with OpenGL.
+  It exercises the layers menu, loading indicator, rendered tracks, both
+  credits, toggling without extra raster requests, removal on switching
+  to Google, and retained tile bytes. Vulkan was not tested.
+- `layouts2` passed 361 layout, input and provider checks at 1450 × 900 on
+  Blender 5.3. `editions` loaded Base and Pro using augmented test inventories.
+  Production build inventories must include the new modules and logo.
+  `import2` passed 52 Blender checks, including a 1,000-camera scale case
+  and matching 96-camera results with and without a cached tile. The warm
+  path issued only the three Graph requests.
+- The live checks used Mapillary's computed tiles with a local synthetic
+  raster backdrop. The Berlin cell 14/8803/5373 held 165,898 image points
+  and 12,018,499 bytes after decompression. Two Blender 5.3 runs at zoom 19
+  during development (`live3`, `live4`) showed initial lines at 3.8 and
+  7.8 seconds and markers at 7.3 and 14.1 seconds. Finishing the sampled
+  layer took about 14 and 28 seconds. The 95th percentile of map preparation
+  callbacks was 5.2 and 7.9 ms respectively. These times depend on network
+  and host load. Several dense cells can take much longer. The callback
+  timings exclude drawing and are not frame times.
+
 ## Live area selection
 
 The [Blender interaction tests](../tests/check_map.py) passed 42 checks each

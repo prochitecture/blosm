@@ -398,6 +398,55 @@ ID, capture time, intrinsics, original/computed metadata and creator information
 when returned are retained. `mapillary_image_url` links to the source image.
 Credentials belong in preferences/requests, never in scene properties or logs.
 
+## Coverage preview and reuse
+
+The [area picker](../map_overlay/README.md#mapillary-coverage-on-openstreetmap)
+registers [coverage.py](coverage.py) as an independent layer for OpenStreetMap
+Standard. The layer uses the same computed vector tile endpoint and credentials
+as the camera import. It requests visible cells only. There are no photo or
+Graph API requests during preview.
+
+- [coverage_geometry.py](coverage_geometry.py) walks the MVT layers using
+  the importer's cooperative protobuf reader. It respects each layer's
+  extent and the top-left origin, including buffered line segments and
+  disjoint paths. It uses overview points at low zoom, sequence paths at
+  street scale and image points at z14. Views above z14 use the z14 parent.
+  Camera sampling uses one actual position per occupied grid cell. Repeated
+  segments are merged at display precision. Dense tracks can reach the
+  per-cell drawing budget. The preview is unsuitable for counting images.
+- The shared preview queue allows two pending or in-flight tile bodies plus
+  one cooperative decoder. It follows the existing 4 ms map preparation
+  budget, with checkpoints between groups of features and within long paths.
+  [coverage_draw.py](coverage_draw.py) draws tile-relative geometry using
+  batches of at most 2,048 segments or symbols. The view budget is 524,288
+  of each (up to 96 MiB of vertex data, excluding driver overhead).
+  Panning drops obsolete work. Closing the layer releases the GPU batches.
+- [cache.py](cache.py) retains complete, decompressed tile bytes in RAM only,
+  at most 256 entries and 128 MiB. Cache hits require the same credentials,
+  endpoint and XYZ cell, explicit HTTP freshness and a maximum age of 30
+  minutes in Blosm. Changing credentials invalidates the cache. Unsupported
+  variants, `no-store`, `no-cache` and stale responses cannot be reused.
+  Closing the picker leaves fresh bytes available to an immediately following
+  import. Disabling Blosm clears the cache.
+- Both import modes can skip a matching z14 download. They always repeat exact
+  bounds checks, ID deduplication, metadata requests and camera filtering.
+  A low-zoom map preview does not prefetch higher zooms. The cache holds no
+  rendered map, credentials, photos or persistent copy of an area.
+
+Include the runtime Python modules and [mapillary.png](mapillary.png) in both
+editions. The unmodified [Mapillary mark](https://github.com/mapillary/mapillary-js/blob/main/doc/static/img/favicon.png)
+links to Mapillary beside the separate OpenStreetMap credit. See the
+[Mapillary terms](https://www.mapillary.com/terms). Google basemaps are
+excluded pending confirmation of the applicable provider terms.
+
+To check the layer in an isolated Blender UI, run
+[`tests/check_map.py`](../tests/check_map.py) with `--enable-event-simulate`
+and script arguments `--artifacts DIR --local --coverage`. This uses a local
+raster server and generated vector data. [Unit tests](../tests/test_map_coverage.py)
+exercise geometry, overzoom, cache and failures. The
+[import check](../tests/check_mapillary_import.py) compares a cold progressive
+import against a warm blocking import.
+
 ## API evidence and authentication
 
 Computed coverage is requested at:

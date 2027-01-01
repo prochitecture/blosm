@@ -40,6 +40,15 @@ def upload(data, side):
     return Raster(data,info)
 
 
+class OverlayCredit(Button):
+    """The overlay owns its mark. Keep both attribution links clickable."""
+    def draw(self,painter,router):
+        r = self.rect
+        painter.button(r,'',router.state(self),corners=BOTTOM_PANE_CORNERS)
+        painter.image(self.logo,Rect(r.x+5,r.y+2,r.height-4,r.height-4))
+        painter.label(Rect(r.x+r.height,r.y,r.width-r.height,r.height),self.label)
+
+
 class Map(Surface):
     zoom_delay = .08
     close_label = 'Cancel map selection'
@@ -56,6 +65,7 @@ class Map(Surface):
             raise ValueError('Map provider unavailable')
         self.source = maps.default if source is None else maps.entries[source]
         self.restore_source = source is None and point is None and not layer
+        self.overlay = self.overlay_choice = self.overlay_scope = None
         self.pending_choice = None
         self.point,self.provider,self.center = point,provider,center
         self.requires_object_mode = provider is not None
@@ -94,7 +104,9 @@ class Map(Surface):
         self.prefs = preferences()
         self.area_choice = area_choice(self.prefs) if self.draft else None
         self.google = ()
-        self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1, keep_alive=30.)
+        limit = max([2<<20]+[l.response_limit for l in layers.all() if hasattr(l,'create_overlay')])
+        self.queue = Queue(settings.downloadWorkers if settings.concurrentDownloads else 1,
+                           keep_alive=30.,response_limit=limit)
         self.tiles = Tiles(session,self.queue,tile_cache(self.prefs),upload)
         if self.point:
             self.point.attach(session,self.queue)
@@ -106,6 +118,10 @@ class Map(Surface):
             return b
         self.credit = button('credit','',lambda:bpy.ops.wm.url_open(url=self.source.attribution[1]))
         self.credit.corners = BOTTOM_PANE_CORNERS
+        self.overlay_credit = OverlayCredit('overlay_credit','',
+            lambda:bpy.ops.wm.url_open(url=self.overlay_choice.credit[1]))
+        self.overlay_credit.visible = False
+        self.root.children.append(self.overlay_credit)
         self.zoom_in = button('plus','+',lambda:self.zoom(1))
         self.zoom_out = button('minus','−',lambda:self.zoom(-1))
         self.zoom_in.corners = (0,0,1,1)
@@ -224,12 +240,42 @@ class Map(Surface):
         self.draft.use_view(self.display)
         self.publish()
 
+    def overlay_options(self):
+        if not self.draft or isinstance(self.source,Google):
+            return ()
+        return tuple((l,key) for l in layers.all() if hasattr(l,'create_overlay')
+                     and (key:=l.available(self.source,self.prefs)))
+
+    def sync_overlay(self):
+        scope = dict(self.overlay_options()).get(self.overlay_choice)
+        if self.overlay and (not scope or scope!=self.overlay_scope or not self.online):
+            self.overlay.close()
+            self.overlay = None
+        if not scope:
+            self.overlay_choice = None
+        self.overlay_scope = scope
+        if scope and self.online and not self.overlay:
+            try:
+                self.overlay = self.overlay_choice.create_overlay(self.session,self.queue,self.prefs)
+            except Exception:
+                self.overlay_choice = None
+                self.status = 'Could not start map overlay'
+        self.overlay_credit.visible = False
+        if self.overlay:
+            self.overlay_credit.label = self.overlay_choice.credit[0]
+            self.overlay_credit.logo = self.overlay.logo
+        else:
+            self.overlay_credit.logo = None
+
     def source_menu(self):
         self.search.service.clear()
         self.options = [(s,('✓ ' if s is self.source else '')+s.name,unavailable(s,self.prefs))
                         for s in maps.all()+self.google]
         self.options += [(l,('✓ ' if l.id==self.layer else '')+l.name,
-                          '' if l.id in self.source.layers else 'Unsupported on this map') for l in layers.all()]
+                          '' if l.id in self.source.layers else 'Unsupported on this map') for l in layers.all()
+                          if not hasattr(l,'create_overlay')]
+        self.options += [(l,('✓ ' if l is self.overlay_choice else '')+l.name,
+                          '' if self.online else 'Offline') for l,_ in self.overlay_options()]
         self.menu.reset([name+(' · '+reason if reason else '') for _,name,reason in self.options],
                         [i for i,(_,_,reason) in enumerate(self.options) if reason])
         self.layout_menu()
@@ -243,6 +289,10 @@ class Map(Surface):
         self.dismissed_error = None
         if item in maps.all()+self.google:
             self.select_map(item)
+        elif hasattr(item,'create_overlay'):
+            self.overlay_choice = None if self.overlay_choice is item else item
+            self.status = ''
+            self.layout(self.session.frame)
         elif item in layers.all():
             self.failed_map = None
             self.status = ''
@@ -365,6 +415,7 @@ class Map(Surface):
             self.pending_choice = None
         if self.layer and (self.layer not in layers.entries or self.layer not in self.source.layers):
             self.status,self.layer = 'Layer unavailable on this map',''
+        self.sync_overlay()
         services = self.identity()
         self.credit.label = self.source.attribution[0]
         self.credit_width = self.measure(self.credit.label)+16
@@ -425,7 +476,8 @@ class Map(Surface):
         self.credit.visible = not self.blocked and (not isinstance(self.source,Google) or h>=280)
         for b in (self.zoom_in,self.zoom_out,self.source_button):
             b.visible = not self.blocked and h>=220 and w>=285
-        self.source_button.visible &= bool(self.google or len(maps.all())>1 or layers.all())
+        self.source_button.visible &= bool(self.google or len(maps.all())>1 or self.overlay_options()
+                                           or any(not hasattr(l,'create_overlay') for l in layers.all()))
         self.zoom_in.rect = Rect(right-32,top-74,32,31)
         self.zoom_out.rect = Rect(right-32,self.zoom_in.rect.y-31,32,31)
         if self.point:
@@ -449,7 +501,7 @@ class Map(Surface):
 
     def identity(self):
         key_changed = not self.point and api_key(self.prefs)!=(self.google[0].key if self.google else '')
-        return (self.source,self.layer,maps.all(),layers.all(),
+        return (self.source,self.layer,maps.all(),layers.all(),self.overlay_options(),
                 getattr(self.prefs,'osmRasterTilesUrlTemplate',None),key_changed,unavailable(self.source,self.prefs))
 
     def plan(self, *, panning=False):
@@ -461,18 +513,27 @@ class Map(Surface):
             self.tiles.sent.clear()
             self.tiles.ready.clear()
             self.tiles.visible.clear()
+        if self.overlay:
+            self.overlay.plan(self.view,panning)
         self.tiles.compose(self.display,self.motion)
         self.refresh()
         if not panning:
             self.session.next_poll = 0.
 
     def refresh(self):
+        if self.overlay:
+            label = self.overlay_choice.credit[0]+('…' if self.overlay.loading else '')
+            if self.overlay_credit.label!=label:
+                self.overlay_credit.label = label
+                self.details_text = None
         self.update_panes()
         old = getattr(self,'message',None)
         self.warning = self.validation()
         self.apply.enabled = self.draft is not None and not self.warning
         self.fit.enabled = self.draft is not None and not self.draft.error()
         failure = next(iter(self.tiles.failed.values()),'')
+        if self.overlay:
+            failure = failure or self.overlay.error
         if isinstance(self.source,Google):
             failure = self.source.error or failure
         retry = (self.point and self.point.retryable) or ((failure or self.failed_map) and not self.warning)
@@ -507,6 +568,8 @@ class Map(Surface):
             self.refresh()
             return
         self.tiles.retry()
+        if self.overlay:
+            self.overlay.retry()
         self.status = ''
         self.plan()
 
@@ -596,13 +659,15 @@ class Map(Surface):
         work = stable and drawable and (remaining<=0 or self.tiles.prepare(self.online,remaining))
         if work and (self.tiles.fades or self.tiles.restored):
             self.tiles.compose(self.display,self.motion)
-        art = self.news.tick(not work and not self.motion)
+        vectors = (self.overlay and self.overlay_credit.visible and stable
+                   and self.overlay.prepare(until))
+        art = self.news.tick(not work and not vectors and not self.motion)
         if not polled or (self.queue.todo and not self.queue.active):
             self.queue.step(busy)
         self.check_map_switch()
         self.refresh()
         self.check_choice()
-        self.preparing = (work and (bool(self.tiles.ready) or not self.queue)) or art
+        self.preparing = bool(vectors) or (work and (bool(self.tiles.ready) or not self.queue)) or art
         return .01 if self.preparing else .05 if self.queue or self.tiles.panning else .2
 
     def end_drag(self):
@@ -763,6 +828,20 @@ class Map(Surface):
         self.details_text,self.credit_text = details,text
         width = self.measure(details)+16 if details else 0
         self.details,self.credit.rect = bottom_panes(self.pane_area,width,self.credit_width,self.pane_height)
+        if self.overlay and self.credit.visible:
+            mark = self.overlay_credit
+            w = self.measure(self.overlay_choice.credit[0]+'…')+self.pane_height+12
+            right = self.credit.rect.x-4
+            if right-w >= self.view.rect.x+10:
+                mark.rect = Rect(right-w,self.credit.rect.y,w,self.pane_height)
+            else:
+                mark.rect = Rect(self.credit.rect.x+self.credit_width-w,
+                                 self.credit.rect.y+self.pane_height+2,w,self.pane_height)
+            mark.visible = mark.rect.x >= self.view.rect.x and not (
+                self.news.visible and (self.news.rect.overlaps(mark.rect)
+                                       or self.news.rect.overlaps(self.credit.rect)))
+            if self.details and self.details.overlaps(mark.rect):
+                self.details = None
         if text is not None:
             def measure(value):
                 return self.session.painter.measure(value,self.session.frame.scale,self.font-1)
@@ -795,6 +874,8 @@ class Map(Surface):
             with painter.clip(r):
                 if show:
                     self.tiles.draw(painter)
+                    if self.overlay and self.overlay_credit.visible:
+                        self.overlay.draw(painter,self.display)
                 if self.draft:
                     self.draft.draw(painter,self.display)
                 if self.message and r.height>235:
@@ -857,6 +938,9 @@ class Map(Surface):
                 pass  # The owning scene has been removed.
         if self.point and hasattr(self.point,'queue'):
             self.point.cancel()
+        if self.overlay:
+            self.overlay.close()
+            self.overlay = None
         if self.queue is not None:
             self.queue.close()
         if self.tiles:

@@ -1,7 +1,7 @@
 """Small, cooperative MVT point reader; integer identifiers remain exact.
 
-Only the documented image point layer is consumed. Unknown protobuf fields are
-skipped. No protobuf/geometry dependency or intermediate full GeoJSON is needed.
+The importer reads image points. Coverage previews also reuse the layer index.
+Unknown protobuf fields are skipped. No protobuf/geometry dependency or intermediate full GeoJSON is needed.
 """
 from math import atan, ceil, degrees, floor, isfinite, log, pi, radians, sinh, tan
 from array import array
@@ -278,6 +278,8 @@ class ImageTile:
     when selected features reference them; unused scalar contents are skipped.
     Close iterators before close() when cancelling an active traversal.
     """
+    layer_names = ("image",)
+
     def __init__(self,content,tile,bounds=None):
         if len(content) > MAX_TILE_BYTES:
             raise ValueError('Mapillary coverage tile exceeds 32 MiB')
@@ -303,12 +305,19 @@ class ImageTile:
             raise ValueError('Mapillary tile reader is closed')
 
     def _prepare(self):
+        for _ in self._indexed_layers():
+            yield None
+
+    def _indexed_layers(self, *, attributes=None):
+        """Yield each ready layer immediately, with None checkpoints in between."""
         self._check()
         if self.prepared:
             return
         key_count = value_count = 0
         try:
-            for number, wire, data in fields(self.data):
+            for n,(number, wire, data) in enumerate(fields(self.data)):
+                if n%64==0:
+                    yield None
                 if number != 3 or wire != 2:
                     continue
                 name = None
@@ -318,11 +327,13 @@ class ImageTile:
                         break
                     if index % 64 == 0:
                         yield None
-                if name != 'image':
+                if name not in self.layer_names:
                     continue
                 if len(self.layers) >= MAX_IMAGE_LAYERS:
                     raise ValueError('MVT image layer count exceeds limit')
                 layer = _Layer(data)
+                layer.name = name
+                index_values = attributes is None or name in attributes
                 for index, (number, wire, start, end) in enumerate(_spans(data)):
                     if number == 1 and wire == 2:
                         name = text(data[start:end])
@@ -330,7 +341,8 @@ class ImageTile:
                         layer.keys.append(text(data[start:end]))
                         key_count += 1
                     elif number == 4 and wire == 2:
-                        layer.values.offsets.extend((start,end))
+                        if index_values:
+                            layer.values.offsets.extend((start,end))
                         value_count += 1
                     elif number == 2 and wire == 2:
                         layer.feature_end = end
@@ -340,12 +352,13 @@ class ImageTile:
                         raise ValueError('MVT dictionary exceeds limit')
                     if index % 64 == 0:
                         yield None
-                if name != 'image':
-                    continue
+                if name != layer.name:
+                    raise ValueError('Inconsistent MVT layer name')
                 if not 1 <= layer.extent <= 1 << 24:
                     raise ValueError('Invalid MVT extent')
                 layer.local_bounds = _local_bounds(self.bounds,layer.extent,self.tile)
                 self.layers.append(layer)
+                yield layer
             self.prepared = True
         finally:
             if not self.prepared:

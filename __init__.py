@@ -777,6 +777,8 @@ def register():
     from .mapillary.provider import provider
     from .imagery import register_provider
     register_provider(provider)
+    from .mapillary.coverage import Coverage
+    map_overlay.register_layer(Coverage)
     filters.register()
     photo.register()
     panorama.register()
@@ -806,6 +808,9 @@ def unregister():
     from .imagery import photos
     photos.unregister()
     from .imagery import unregister_provider
+    from .mapillary.cache import coverage_cache
+    map_overlay.unregister_layer('mapillary')
+    coverage_cache.clear()
     unregister_provider('mapillary')
     from .mapillary import panorama
     panorama.unregister()

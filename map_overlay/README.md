@@ -77,6 +77,29 @@ Select OpenStreetMap from the menu to make it the preferred map.
 Blosm saves only the source ID in `area-source.txt`. The choice is independent
 of the scene. Point picking has its own starting map.
 
+## Mapillary coverage on OpenStreetMap
+
+Set a **Mapillary client access token** in Blosm preferences. In the area picker,
+choose **OpenStreetMap Standard**, then open the stacked layers menu below the
+zoom buttons and click **Mapillary coverage**. Click it again to hide it.
+The menu can appear with a Mapillary token alone. The layer starts off on each
+opening and leaves your rectangle and base map unchanged. It is available for
+area selection across import types. Changing to a Google map clears the layer.
+Point picking and Google maps do not offer it.
+
+- Zoom out for a coverage overview, then zoom in for green sequence lines.
+  At zoom 14 and closer, green markers indicate camera positions.
+  At zoom 16, rings distinguish panoramas. At zoom 18, pointed markers show
+  the direction of ordinary photos where the tile supplies a heading.
+- **Mapillary…** beside the OSM credit means coverage is still loading.
+  Both credits are links. In a very small view, make room for the credits
+  to see the layer. If a request fails, check the message and use **Retry**.
+- Markers are sampled to reduce overlap. A blank patch during loading or a
+  missing marker does not establish that no photos are available. The layer
+  previews unfiltered coverage. Clicking and dragging still selects the area.
+  Only the [camera import](../mapillary/README.md#coverage-preview-and-reuse)
+  fetches camera metadata and creates Blender objects.
+
 ## Google 2D maps
 
 Enter a **Google Maps API key**
@@ -200,8 +223,10 @@ The shared [download service](../downloads/README.md) admits one network owner.
 A competing import can preempt previews. Visible work is reconciled by
 source, style, endpoint variant, layer, zoom and cell. Explicit lookups have
 priority over tiles and optional news. A cancelled active lookup needs a new
-user action. The default queue has four slots and reserves up to 8 MiB of
-responses. Automatic tile requests allow 512 KiB per Standard tile. Retain at
+user action. The default queue has four slots. Ordinary previews retain a
+2 MiB default limit per response. A registered vector overlay can raise the
+transport ceiling for explicitly larger requests, up to 32 MiB for Mapillary.
+Automatic raster requests allow 512 KiB per Standard tile. Retain at
 most 192 tiles and 48 MiB of RGBA8 map textures. Each tick uploads at most one
 tile or one news image. Decoder scratch space and driver allocations are extra.
 
@@ -342,6 +367,17 @@ Enable `osm_search` only if compatible. Register layers separately with
 `register_layer(layer)` and `unregister_layer(id)`. A layer has an ID and name.
 The empty layer ID requests the base style. Unsupported layers are disabled.
 Providers own credentials, terms and any additional attribution requirements.
+
+For an independently drawn vector layer, register an adapter such as
+[Mapillary coverage](../mapillary/coverage.py) with the same registry. In
+addition to an ID and name it provides `credit` (caption and URL),
+`response_limit`, `available(source, prefs)` (opaque credential scope or
+falsy) and `create_overlay(session, queue, prefs)`. The picker allows one
+such layer at a time. The instance owns its logo, visible cells and buffers.
+`plan(view, panning)` reconciles work, `prepare(until)` returns whether more
+local work remains, and `draw(painter, display_view)` composites under the
+selection. Expose `loading`, `error` and `retry()`. Release resources in
+`close()` on dismissal, source or credential changes and session shutdown.
 
 Use `geocoding.register_provider(adapter)`, `providers()` and
 `unregister_provider(id)`. Implement `id`, `name`, `attribution`, `autocomplete`,

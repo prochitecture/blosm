@@ -38,6 +38,7 @@ common = inventory('common')
 runtime = {file.relative_to(ROOT).as_posix()
            for part in ('mapillary','viewport','imagery','map_overlay','viewport_content','downloads','geocoding')
            for file in (ROOT/part).glob('*.py') if file.name!='example.py'}
+runtime.add('mapillary/mapillary.png')
 report = dict(blender=bpy.app.version_string,added=sorted(runtime-common))
 common.update(runtime)
 merged = (args.profiles/'common.toml').read_text(encoding='utf-8').split('paths = [')[0]

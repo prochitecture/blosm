@@ -2,14 +2,13 @@
 import json
 import re
 from collections import OrderedDict
-from email.utils import parsedate_to_datetime
 from time import time
 from urllib.parse import urlencode
 
 from ..downloads import Request
 from ..downloads.preview import message
 from ..viewport.ui import Rect
-from .cache import validators
+from .cache import fresh_until
 from .geo import inverse
 
 BASE = 'https://tile.googleapis.com'
@@ -119,29 +118,8 @@ def credit_panes(text,link,left,details,row,measure):
 
 
 def cache_deadline(headers, received):
-    """Private, session-only reuse. No default Google response lifetime."""
-    control = headers.get('Cache-Control','').lower()
-    vary = {field.strip().lower() for field in headers.get('Vary','').split(',')}
     # These three headers are always absent from the tile requests.
-    if 'no-store' in control or vary - {'','origin','x-origin','referer'}:
-        return None
-    deadline = 0
-    if 'no-cache' not in control:
-        try:
-            date = parsedate_to_datetime(headers['Date']).timestamp() if 'Date' in headers else received
-            age = max(0,received-date,int(headers.get('Age','0')))
-            ages = [s.strip() for s in control.split(',') if s.strip().startswith('max-age')]
-            if ages:
-                match = re.fullmatch(r'max-age\s*=\s*(\d+|"\d+")',ages[0])
-                if match and len(ages)==1:
-                    deadline = received+int(match[1].strip('"'))-age
-            elif 'Expires' in headers:
-                deadline = received+parsedate_to_datetime(headers['Expires']).timestamp()-date-age
-        except (ValueError,TypeError,OverflowError,OSError):
-            pass
-    if deadline>received or validators(headers):
-        return deadline
-    return None
+    return fresh_until(headers,received,invariant=('origin','x-origin','referer'))
 
 
 class Google:
