@@ -459,6 +459,25 @@ def mapillary_coverage():
             check('camera visibility at zoom '+str(zoom),m.view.zoom==zoom and parts and
                   all(lines and bool(marks)==(zoom>=18) for marks,lines in parts.values()))
             screenshot('coverage-z'+str(zoom))
+        m.view.zoom = 5
+        m.plan()
+        yield from settle(s)
+        check('zoom 5 suspends coverage',m.overlay and not m.overlay.visible and
+              not m.overlay.parts and not m.overlay.loading and m.overlay_credit.visible and
+              m.overlay_credit.label=='Mapillary · Zoom in')
+        screenshot('coverage-z5')
+        count = m.queue.submissions
+        toggle(True)
+        toggle(False)
+        yield from settle(s)
+        check('zoom 5 toggle sends no requests',m.queue.submissions==count and not m.overlay.visible)
+        m.zoom(1)
+        for cell in m.view.cells():
+            coverage_cache.put(scope,cell,Response(200,{'Cache-Control':'max-age=300'},field(3,line)))
+        yield from settle(s)
+        check('zoom 6 automatically resumes sequence coverage',m.overlay_credit.label=='Mapillary'
+              and m.overlay.parts and all(lines and not marks for marks,lines in m.overlay.parts.values()))
+        screenshot('coverage-z6')
         m.prefs.googleMapsApiKey = 'local-key'
         s.next_poll = 0.
         yield from settle(s)

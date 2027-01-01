@@ -55,7 +55,7 @@ class Geometry(unittest.TestCase):
     def test_normalization_sampling_and_heading(self):
         self.assertEqual(decode(SEQUENCE+IMAGES),[(True,[0,.5,1,.5]),
             (False,[.25,.5,90,0,.5,.25,-2,0])])
-        self.assertEqual(decode(layer(b'overview',point(128,256)),4),[(False,[.25,.5,-1,0])])
+        self.assertEqual(decode(layer(b'overview',point(128,256)),4),[])
         self.assertEqual(decode(layer(b'other',point(1,1))),[])
 
     def test_tracks_only_until_zoom_18(self):
@@ -146,6 +146,39 @@ class Scheduling(unittest.TestCase):
             self.assertEqual(bool(o.parts[CELL][False]),level>=18)
             self.assertEqual(coverage_cache.get(o.scope,CELL),IMAGES+SEQUENCE)
 
+    def test_skip_overview_even_if_cached_and_resume_at_six(self):
+        o = self.overlay
+        with patch.object(coverage_cache,'get',side_effect=AssertionError('unexpected cache lookup')):
+            for level in range(6):
+                self.view.zoom = level
+                o.plan(self.view,False)
+                self.assertFalse(o.visible or o.loading or o.error)
+                self.assertFalse(o.prepare(float('inf')))
+                self.queue.step()
+                self.assertEqual(self.queue.submissions,0)
+        self.view.zoom = 6
+        o.plan(self.view,False)
+        o.prepare(0)
+        self.queue.step()
+        self.assertTrue(self.queue.submissions)
+        self.assertTrue(all('/6/' in r.url for r in self.queue.transport.requests.values()))
+        self.view.zoom = 5
+        o.plan(self.view,False)
+        self.assertFalse(self.queue or o.sent or o.loading)
+
+    def test_zooming_out_drops_decode_and_retains_full_tile(self):
+        o = self.overlay
+        o.plan(self.view,False)
+        o.reply(CELL,Response(200,FRESH,IMAGES+SEQUENCE),None)
+        o.prepare(0)
+        reader = o.reader
+        self.assertTrue(o.loading)
+        self.view.zoom = 5
+        o.plan(self.view,True)
+        self.assertTrue(reader.closed)
+        self.assertFalse(o.parts or o.pending or o.decoder or o.loading)
+        self.assertEqual(coverage_cache.get(o.scope,CELL),IMAGES+SEQUENCE)
+
     def test_isolate_failed_tile_and_stop_on_denied(self):
         o = self.overlay
         self.view.zoom = 13
@@ -178,6 +211,8 @@ class Scheduling(unittest.TestCase):
         self.assertFalse(self.queue)
         o.reply(CELL,Response(200,FRESH,IMAGES),None)
         self.assertFalse(o.pending)
+        self.view.zoom = 6
+        o.plan(self.view,False)
         tile = next(iter(o.visible))
         o.reply(tile,Response(200,FRESH,b'\x1a\xff'),None)
         o.prepare(float('inf'))

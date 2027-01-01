@@ -23,6 +23,7 @@ class Coverage:
     name = 'Mapillary coverage'
     credit = ('Mapillary','https://www.mapillary.com/')
     response_limit = MAX_TILE_BYTES
+    minimum = 6  # First zoom with sequence lines. Skip the overview point tiles.
 
     @staticmethod
     def available(source,prefs):
@@ -78,7 +79,9 @@ class Overlay:
         grid = copy(view)
         grid.zoom = min(view.zoom,ZOOM)
         grid.size = view.size << (view.zoom-grid.zoom)
-        self.visible = grid.cells()
+        # An empty grid also retires any pending requests, decoder and GPU
+        # batches when zooming out, without losing the user's layer choice.
+        self.visible = grid.cells() if view.zoom>=Coverage.minimum else {}
         self.queue.retain('coverage',{('coverage',t) for t in self.visible})
         self.sent.intersection_update(self.visible)
         for group in (self.pending,self.parts,self.failed):
@@ -96,7 +99,7 @@ class Overlay:
             self.stop_decode()
         if panning:
             self.resume = monotonic()+.12
-        self.error = self.stopped or next(iter(self.failed.values()),'')
+        self.error = (self.stopped or next(iter(self.failed.values()),'')) if self.visible else ''
 
     def retry(self):
         self.failed.clear()
@@ -162,4 +165,5 @@ class Overlay:
         return True
 
     def draw(self,painter,view):
-        self.renderer.draw(painter,view,self.parts)
+        if self.parts and view.zoom>=Coverage.minimum:
+            self.renderer.draw(painter,view,self.parts)

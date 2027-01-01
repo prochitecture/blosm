@@ -89,8 +89,10 @@ opening and leaves your rectangle and base map unchanged. It is available for
 area selection across import types. Changing to a Google map clears the layer.
 Point picking and Google maps do not offer it.
 
-- Zoom out for a coverage overview, then zoom in for green sequence lines.
-  At zooms 18 and 19, green circles show individual camera positions.
+- At zooms 0–5, **Mapillary · Zoom in** indicates that the layer is enabled
+  and waiting. Blosm skips Mapillary tile requests at these zooms. Green
+  sequence lines appear automatically from zoom 6. Zooms 18 and 19 add
+  green circles for individual camera positions.
   A translucent ring around a circle identifies a panorama.
   An ordinary camera has a translucent sector facing its compass heading.
   Its fixed 72° width indicates direction only. Cameras without a heading
@@ -378,7 +380,9 @@ addition to an ID and name it provides `credit` (caption and URL),
 `response_limit`, `available(source, prefs)` (opaque credential scope or
 falsy) and `create_overlay(session, queue, prefs)`. The picker allows one
 such layer at a time. The instance owns its logo, visible cells and buffers.
-`plan(view, panning)` reconciles work, `prepare(until)` returns whether more
+`plan(view, panning)` reconciles work. An optional `minimum` zoom tells
+the picker when to show a zoom hint. Plan an empty grid below that level
+to retire pending work. `prepare(until)` returns whether more
 local work remains, and `draw(painter, display_view)` composites under the
 selection. Expose `loading`, `error` and `retry()`. Release resources in
 `close()` on dismissal, source or credential changes and session shutdown.

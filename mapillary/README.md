@@ -409,8 +409,12 @@ Graph API requests during preview.
 - [coverage_geometry.py](coverage_geometry.py) walks the MVT layers using
   the importer's cooperative protobuf reader. It respects each layer's
   extent and the top-left origin, including buffered line segments and
-  disjoint paths. It uses overview points at low zoom and sequence paths at
-  street scale. Views from z14 onward use z14 tiles. Below display zoom 18
+  disjoint paths. The preview starts at zoom 6, the first zoom with
+  [sequence lines](https://mapillary.github.io/mapillary-python-sdk/docs/mapillary.config.api/mapillary.config.api.vector_tiles/).
+  Zooms 0–5 skip overview tiles entirely. Zooming out below 6 discards
+  queued work, ignores late replies and releases display geometry. The
+  checkbox stays selected and fresh cache entries remain available.
+  Views from z14 onward use z14 tiles. Below display zoom 18
   the preview skips the image layer entirely. Zooms 18 and 19 add camera
   markers from that layer. The full tile remains eligible for import at
   every display zoom where it was requested.

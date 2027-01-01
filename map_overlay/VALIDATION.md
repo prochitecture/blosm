@@ -28,6 +28,10 @@ This addition started at `0e248dc7`. Its evidence is under
   and individual cameras only at 18. Both views retained the full z14
   tile for import. Unit tests also verify that zooms 14–17 skip indexing
   the image layer and that repeated zoom changes reuse the cached bytes.
+- The minimum zoom check (`minzoom53b`) passed 18 Blender 5.3 checks
+  with local fixtures, including toggling without requests at zoom 5 and
+  resuming sequence lines at zoom 6. Unit tests cover zero requests and
+  cache lookups at zooms 0–5, dropping pending work and ignoring late replies.
 - `layouts2` passed 361 layout, input and provider checks at 1450 × 900 on
   Blender 5.3. `editions` loaded Base and Pro using augmented test inventories.
   Production build inventories must include the new modules and logo.

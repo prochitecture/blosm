@@ -65,7 +65,7 @@ class CoverageTile(ImageTile):
         grid = min(isqrt(budget),64 << max(0,level-ZOOM))
         # Skip the entire image layer before indexing its dictionary. The raw
         # cached tile stays intact for camera import or a subsequent zoom-in.
-        self.layer_names = ('sequence','overview')
+        self.layer_names = ('sequence',)
         if level>=CAMERA_ZOOM:
             self.layer_names += ('image',)
         for layer in self._indexed_layers(attributes=('image',)):

@@ -583,7 +583,11 @@ class Map(Surface):
 
     def refresh(self):
         if self.overlay:
-            label = self.overlay_choice.credit[0]+('…' if self.overlay.loading else '')
+            label = self.overlay_choice.credit[0]
+            if self.view.zoom<getattr(self.overlay_choice,'minimum',0):
+                label += ' · Zoom in'
+            elif self.overlay.loading:
+                label += '…'
             if self.overlay_credit.label!=label:
                 self.overlay_credit.label = label
                 self.details_text = None
@@ -721,6 +725,7 @@ class Map(Surface):
         if work and (self.tiles.fades or self.tiles.restored):
             self.tiles.compose(self.display,self.motion)
         vectors = (self.overlay and self.overlay_credit.visible and stable
+                   and self.display.zoom>=getattr(self.overlay_choice,'minimum',0)
                    and self.overlay.prepare(until))
         art = self.news.tick(not work and not vectors and not self.motion)
         if not polled or (self.queue.todo and not self.queue.active):
@@ -891,7 +896,9 @@ class Map(Surface):
         self.details,self.credit.rect = bottom_panes(self.pane_area,width,self.credit_width,self.pane_height)
         if self.overlay and self.credit.visible:
             mark = self.overlay_credit
-            w = self.measure(self.overlay_choice.credit[0]+'…')+self.pane_height+12
+            # Reserve the ellipsis width so the button stays put during loading.
+            caption = mark.label if mark.label!=self.overlay_choice.credit[0] else mark.label+'…'
+            w = self.measure(caption)+self.pane_height+16
             right = self.credit.rect.x-4
             if right-w >= self.view.rect.x+10:
                 mark.rect = Rect(right-w,self.credit.rect.y,w,self.pane_height)
