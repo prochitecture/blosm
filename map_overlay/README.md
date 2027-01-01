@@ -95,9 +95,9 @@ to OpenStreetMap restores your previous setting. The same applies if the
 Mapillary token is temporarily unavailable. Turning coverage off explicitly
 keeps it off until you enable it again.
 
-- At zooms 0–5, **Mapillary · Zoom in** indicates that the layer is enabled
+- At zooms 0–11, **Mapillary · Zoom in** indicates that the layer is enabled
   and waiting. Blosm skips Mapillary tile requests at these zooms. Green
-  sequence lines appear automatically from zoom 6. Zoom 18 adds small
+  sequence lines appear automatically from zoom 12. Zoom 18 adds small
   green dots for both ordinary cameras and panoramas.
 - At zoom 19, a translucent ring around a dot identifies a panorama.
   An ordinary camera has a translucent sector facing its compass heading.

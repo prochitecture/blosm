@@ -28,10 +28,11 @@ This addition started at `0e248dc7`. Its evidence is under
   and individual cameras only at 18. Both views retained the full z14
   tile for import. Unit tests also verify that zooms 14–17 skip indexing
   the image layer and that repeated zoom changes reuse the cached bytes.
-- The minimum zoom check (`minzoom53b`) passed 18 Blender 5.3 checks
-  with local fixtures, including toggling without requests at zoom 5 and
-  resuming sequence lines at zoom 6. Unit tests cover zero requests and
-  cache lookups at zooms 0–5, dropping pending work and ignoring late replies.
+- The minimum zoom check (`city_minimum53`) passed 28 Blender 5.3 checks
+  with local fixtures. Toggling coverage at zoom 11 sent no requests.
+  Sequence lines resumed automatically at zoom 12. Unit tests verify that
+  zooms 0–11 skip requests and cache lookups, discard pending work and
+  ignore late replies.
 - Zoom 18 uses plain dots for all camera types. The local coverage test passed
   21 checks on Blender 5.3 (`green_dots53`) and 4.5 (`green_dots45`), including
   pixel comparisons for dots at 18 and sectors and rings at 19. The live

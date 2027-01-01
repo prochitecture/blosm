@@ -472,25 +472,27 @@ def mapillary_coverage():
         m.zoom(1)
         yield from settle(s)
         check('zoom 19 reuses marker batches',m.overlay.parts[cell] is batches)
-        m.view.zoom = 5
+        minimum = coverage.Coverage.minimum
+        m.view.zoom = minimum-1
         m.plan()
         yield from settle(s)
-        check('zoom 5 suspends coverage',m.overlay and not m.overlay.visible and
+        check(f'zoom {minimum-1} suspends coverage',m.overlay and not m.overlay.visible and
               not m.overlay.parts and not m.overlay.loading and m.overlay_credit.visible and
               m.overlay_credit.label=='Mapillary · Zoom in')
-        screenshot('coverage-z5')
+        screenshot(f'coverage-z{minimum-1}')
         count = m.queue.submissions
         toggle(True)
         toggle(False)
         yield from settle(s)
-        check('zoom 5 toggle sends no requests',m.queue.submissions==count and not m.overlay.visible)
+        check(f'zoom {minimum-1} toggle sends no requests',m.queue.submissions==count and not m.overlay.visible)
         m.zoom(1)
         for cell in m.view.cells():
             coverage_cache.put(scope,cell,Response(200,{'Cache-Control':'max-age=300'},field(3,line)))
         yield from settle(s)
-        check('zoom 6 automatically resumes sequence coverage',m.overlay_credit.label=='Mapillary'
+        check(f'zoom {minimum} automatically resumes sequence coverage',m.view.zoom==minimum
+              and m.overlay_credit.label=='Mapillary'
               and m.overlay.parts and all(lines and not marks for marks,lines in m.overlay.parts.values()))
-        screenshot('coverage-z6')
+        screenshot(f'coverage-z{minimum}')
         m.prefs.googleMapsApiKey = 'local-key'
         s.next_poll = 0.
         yield from settle(s)
@@ -517,7 +519,7 @@ def mapillary_coverage():
             s = api.open_area(bpy.context)
             m = s.surface
             check('Cancel and reopen restores coverage',m.overlay and m.overlay_choice is coverage.Coverage)
-            m.view.center,m.view.zoom = center,6
+            m.view.center,m.view.zoom = center,minimum
             m.plan()
             yield from settle(s)
             check('reopened picker renders cached tracks',m.overlay.parts and m.overlay_credit.visible)

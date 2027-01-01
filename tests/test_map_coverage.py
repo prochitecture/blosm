@@ -146,23 +146,24 @@ class Scheduling(unittest.TestCase):
             self.assertEqual(bool(o.parts[CELL][False]),level>=18)
             self.assertEqual(coverage_cache.get(o.scope,CELL),IMAGES+SEQUENCE)
 
-    def test_skip_overview_even_if_cached_and_resume_at_six(self):
+    def test_skip_wide_views_and_start_requests_at_city_scale(self):
+        self.assertEqual(Coverage.minimum,12)
         o = self.overlay
         with patch.object(coverage_cache,'get',side_effect=AssertionError('unexpected cache lookup')):
-            for level in range(6):
+            for level in range(Coverage.minimum):
                 self.view.zoom = level
                 o.plan(self.view,False)
                 self.assertFalse(o.visible or o.loading or o.error)
                 self.assertFalse(o.prepare(float('inf')))
                 self.queue.step()
                 self.assertEqual(self.queue.submissions,0)
-        self.view.zoom = 6
+        self.view.zoom = Coverage.minimum
         o.plan(self.view,False)
         o.prepare(0)
         self.queue.step()
         self.assertTrue(self.queue.submissions)
-        self.assertTrue(all('/6/' in r.url for r in self.queue.transport.requests.values()))
-        self.view.zoom = 5
+        self.assertTrue(all('/12/' in r.url for r in self.queue.transport.requests.values()))
+        self.view.zoom = Coverage.minimum-1
         o.plan(self.view,False)
         self.assertFalse(self.queue or o.sent or o.loading)
 
@@ -173,7 +174,7 @@ class Scheduling(unittest.TestCase):
         o.prepare(0)
         reader = o.reader
         self.assertTrue(o.loading)
-        self.view.zoom = 5
+        self.view.zoom = Coverage.minimum-1
         o.plan(self.view,True)
         self.assertTrue(reader.closed)
         self.assertFalse(o.parts or o.pending or o.decoder or o.loading)
@@ -206,12 +207,12 @@ class Scheduling(unittest.TestCase):
         o = self.overlay
         o.plan(self.view,False)
         o.prepare(0)
-        self.view.zoom=5
+        self.view.zoom = Coverage.minimum-1
         o.plan(self.view,False)
         self.assertFalse(self.queue)
         o.reply(CELL,Response(200,FRESH,IMAGES),None)
         self.assertFalse(o.pending)
-        self.view.zoom = 6
+        self.view.zoom = Coverage.minimum
         o.plan(self.view,False)
         tile = next(iter(o.visible))
         o.reply(tile,Response(200,FRESH,b'\x1a\xff'),None)

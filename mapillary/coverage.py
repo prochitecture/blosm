@@ -23,7 +23,7 @@ class Coverage:
     name = 'Mapillary coverage'
     credit = ('Mapillary','https://www.mapillary.com/')
     response_limit = MAX_TILE_BYTES
-    minimum = 6  # First zoom with sequence lines. Skip the overview point tiles.
+    minimum = 12  # Start coverage requests at city scale.
 
     @staticmethod
     def available(source,prefs):
