@@ -40,6 +40,67 @@ def upload(data, side):
     return Raster(data,info)
 
 
+class LayerMenu(Choices):
+    """Radio buttons pick one base map. Checkboxes toggle additional layers."""
+    def __init__(self, choose):
+        super().__init__('sources',lambda row:choose(self.indices[row]))
+
+    def populate(self, options, base_count):
+        # Headings scroll with the items but never get an action index.
+        self.indices = list(range(len(options)))
+        if len(options)>base_count:
+            self.indices.insert(base_count,None)
+            self.indices.insert(0,None)
+        self.radios,self.checked = set(),set()
+        self.pointer_y = None
+        labels,disabled = [],[]
+        for row,index in enumerate(self.indices):
+            if index is None:
+                labels.append('Overlays' if row else 'Base map')
+                disabled.append(row)
+                continue
+            item,active,reason = options[index]
+            labels.append(item.name+(' · '+reason if reason else ''))
+            if index<base_count:
+                self.radios.add(row)
+            if active:
+                self.checked.add(row)
+            if reason:
+                disabled.append(row)
+        self.reset(labels,disabled)
+
+    def handle(self,event,router):
+        self.pointer_y = event.y
+        return super().handle(event,router)
+
+    def draw_row(self,painter,router,row,i):
+        theme = painter.theme
+        x,y,w,h = row.x,row.y,row.width,row.height
+        if self.indices[i] is None:
+            ink = theme.panel.text[:3]
+            if i:
+                painter.rect(Rect(x+8,y+h-1,w-16,1),(*ink,.22))
+            painter.label(Rect(x+3,y,w-6,h),self.labels[i],small=True,center=False,color=(*ink,.76))
+            return
+        disabled = i in self.disabled
+        hover = (not disabled and router.hover is self and self.pointer_y is not None
+                 and self.index(self.pointer_y)==i)
+        if hover:
+            painter.rounded_rect(Rect(x+3,y+1,w-6,h-2),theme.button['HOVER'].background,4)
+        ink = theme.button['DISABLED' if disabled else 'NORMAL'].text
+        checked,radio = i in self.checked,i in self.radios
+        style = theme.primary['NORMAL'] if checked else theme.button['NORMAL']
+        box = Rect(x+10,y+h/2-7,14,14)
+        painter.rounded_rect(box,style.background,7 if radio else 3,
+                             outline=style.outline if checked else (*ink[:3],.65))
+        if checked:
+            if radio:
+                painter.rounded_rect(Rect(box.x+4,box.y+4,6,6),style.text,3)
+            else:
+                painter.icon(box,'CHECK',style.text)
+        painter.label(Rect(x+26,y,w-30,h),self.labels[i],center=False,color=ink)
+
+
 class OverlayCredit(Button):
     """The overlay owns its mark. Keep both attribution links clickable."""
     def draw(self,painter,router):
@@ -141,7 +202,7 @@ class Map(Surface):
         self.pending_news_layout = _area_news_layout if self.point is None else None
         self.news = News(self)
         self.root.children.append(self.news.button)
-        self.menu = Choices('sources', self.choose)
+        self.menu = LayerMenu(self.choose)
         self.search = Bar(self)
         self.root.children.append(self.search)
         self.root.children.append(self.menu)
@@ -269,15 +330,13 @@ class Map(Surface):
 
     def source_menu(self):
         self.search.service.clear()
-        self.options = [(s,('✓ ' if s is self.source else '')+s.name,unavailable(s,self.prefs))
-                        for s in maps.all()+self.google]
-        self.options += [(l,('✓ ' if l.id==self.layer else '')+l.name,
-                          '' if l.id in self.source.layers else 'Unsupported on this map') for l in layers.all()
-                          if not hasattr(l,'create_overlay')]
-        self.options += [(l,('✓ ' if l is self.overlay_choice else '')+l.name,
-                          '' if self.online else 'Offline') for l,_ in self.overlay_options()]
-        self.menu.reset([name+(' · '+reason if reason else '') for _,name,reason in self.options],
-                        [i for i,(_,_,reason) in enumerate(self.options) if reason])
+        sources = maps.all()+self.google
+        self.options = [(s,s is self.source,unavailable(s,self.prefs)) for s in sources]
+        self.options += [(l,l.id==self.layer,'' if l.id in self.source.layers else 'Unsupported on this map')
+                         for l in layers.all() if not hasattr(l,'create_overlay')]
+        self.options += [(l,l is self.overlay_choice,'' if self.online else 'Offline')
+                         for l,_ in self.overlay_options()]
+        self.menu.populate(self.options,len(sources))
         self.layout_menu()
 
     def choose(self,i):
@@ -364,14 +423,16 @@ class Map(Surface):
             # Open beside the layers button, leaving the zoom column clear.
             b = self.source_button.rect
             widest = max((self.measure(label) for label in self.menu.labels),default=0)
-            width = min(max(180,widest+24),345,b.x-6-x)
+            width = min(max(180,widest+46),345,b.x-6-x)
             x = b.x-6-width
             # On short maps raise the menu above the credit without covering
             # the toolbar. Keep it aligned to the icon when space permits.
             bottom = r.y+self.fit_bottom()-4
             top = min(top,max(b.y+b.height,bottom+len(self.menu.labels)*22))
         height = max(0,top-bottom)
-        self.menu.layout(Rect(x,bottom,width,height),row=30 if height>=120 else 22)
+        # Fit the last overlay into short pickers before resorting to scrolling.
+        row = min(30,max(22,int(height/max(1,len(self.menu.labels)))))
+        self.menu.layout(Rect(x,bottom,width,height),row=row)
 
     def measure(self, text):
         return self.session.painter.measure(text,self.session.frame.scale,self.font)

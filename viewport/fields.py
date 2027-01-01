@@ -189,8 +189,11 @@ class Choices(Widget):
         for j in range(self.count):
             i = self.first+j
             row = Rect(r.x, r.y+r.height-(j+1)*self.row, r.width, self.row)
-            style = painter.theme.button['DISABLED' if i in self.disabled else
-                                         'PRESSED' if i == self.selected else 'NORMAL']
-            if i == self.selected:
-                painter.rect(row, style.background)
-            painter.label(row, self.labels[i], center=False, color=style.text)
+            self.draw_row(painter, router, row, i)
+
+    def draw_row(self, painter, router, row, i):
+        style = painter.theme.button['DISABLED' if i in self.disabled else
+                                     'PRESSED' if i == self.selected else 'NORMAL']
+        if i == self.selected:
+            painter.rect(row, style.background)
+        painter.label(row, self.labels[i], center=False, color=style.text)

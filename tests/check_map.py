@@ -375,7 +375,13 @@ def mapillary_coverage():
     def shape(kind,*values):
         return field(2,field(3,kind)+field(4,b''.join(map(vint,values))))
     line = field(1,b'sequence')+shape(2,9,0,4096,10,8192,0)
-    points = field(1,b'image')+shape(1,9,4096,4096)+shape(1,9,4352,4096)
+    # At z19 the east, north and panoramic samples are 104 logical pixels apart.
+    def camera(offset,tag):
+        geometry = b''.join(map(vint,(9,4096+offset,4144)))
+        return field(2,field(2,bytes(tag))+field(3,1)+field(4,geometry))
+    points = (field(1,b'image')+camera(-104,(0,0))+camera(0,(0,1))+camera(104,(1,2))
+              +field(3,b'compass_angle')+field(3,b'is_pano')
+              +field(4,field(5,90))+field(4,field(5,0))+field(4,field(7,1)))
     tile = field(3,line)+field(3,points)
     settings = window.scene.blosm
     settings.dataType = 'osm'
@@ -387,6 +393,7 @@ def mapillary_coverage():
     yield from settle(s)
     check('Mapillary alone enables layer menu',m.source_button.visible and not m.overlay)
     m.view.zoom = 14
+    m.view.center = (8192.5/16384,8192.5/16384)
     m.plan()
     yield from settle(s)
     scope = coverage_cache.authorize('local-test')
@@ -401,9 +408,15 @@ def mapillary_coverage():
         press(m.source_button.rect)
         assert m.menu.visible
         index = next(i for i,(l,_,_) in enumerate(m.options) if l is coverage.Coverage)
-        assert m.options[index][1].startswith('✓')==active
-        press(m.menu.rect,index)
-        assert bool(m.overlay)!=active
+        row = m.menu.indices.index(index)
+        assert row not in m.menu.radios and (row in m.menu.checked)==active
+        assert m.menu.radios & m.menu.checked=={1}
+        assert m.menu.labels[0]=='Base map' and m.menu.labels[row-1]=='Overlays'
+        for heading in (0,row-1):
+            press(m.menu.rect,heading)
+            assert m.menu.visible and bool(m.overlay)==active
+        press(m.menu.rect,row)
+        assert bool(m.overlay)!=active and m.source.id=='osm'
     with patch.object(coverage,'tile_request',side_effect=AssertionError('unexpected network')):
         count = m.queue.submissions
         toggle(False)
@@ -422,12 +435,32 @@ def mapillary_coverage():
         off = screenshot('disabled')
         check('GPU draws green tracks',(pixels[:,:,0].astype(int)+40<off[:,:,0]).sum()>500)
         check('reuses base tiles',m.queue.submissions==count and not m.overlay_credit.visible)
+        m.view.zoom = 19
+        m.plan()
+        yield from settle(s)
+        plain = screenshot('unmarked')
         toggle(False)
         yield from settle(s)
+        marked = screenshot('symbols')
+        def drawn(dx,dy):
+            r,k = m.view.rect,s.frame.scale
+            x = int((r.x+r.width/2+dx)*k)
+            y = int((r.y+r.height/2-48+dy)*k)
+            return max(abs(marked[y,x,:3].astype(int)-plain[y,x,:3]))>15
+        check('position dots',all(drawn(x,0) for x in (-104,0,104)))
+        check('east sector',drawn(-93,0) and not drawn(-115,0) and not drawn(-104,11))
+        check('north sector',drawn(0,11) and not drawn(0,-11) and not drawn(11,0))
+        check('panorama ring',all(drawn(104+x,y) for x,y in ((9,0),(-9,0),(0,9),(0,-9)))
+              and not drawn(118,0))
         m.prefs.googleMapsApiKey = 'local-key'
         s.next_poll = 0.
         yield from settle(s)
-        m.select_map(m.google[0])
+        press(m.source_button.rect)
+        check('grouped base maps and independent checked layer',m.menu.visible and
+              m.menu.radios=={1,2,3,4} and m.menu.checked=={1,6} and m.menu.count==7)
+        screenshot('active-layer')
+        press(m.menu.rect,2)
+        assert m.source is m.google[0]
         m.source_menu()
         check('Google clears and excludes coverage',not m.overlay and not m.overlay_choice and
               not m.overlay_credit.visible and not any(l is coverage.Coverage for l,_,_ in m.options))
@@ -506,7 +539,8 @@ def google_maps(s):
     for i,style in enumerate(('Roadmap','Satellite','Hybrid'),1):
         press(m.source_button.rect)
         check('menu offers '+style,m.menu.visible and m.menu.labels[i]=='Google '+style)
-        check('menu marks active map before '+style,'✓ '+m.source.name in m.menu.labels)
+        check('menu marks active map before '+style,m.menu.checked=={m.menu.labels.index(m.source.name)}
+              and m.menu.radios==set(range(len(m.menu.labels))))
         if i==1:
             screenshot('map_menu')
         press(m.menu.rect,i)

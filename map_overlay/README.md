@@ -80,17 +80,21 @@ of the scene. Point picking has its own starting map.
 ## Mapillary coverage on OpenStreetMap
 
 Set a **Mapillary client access token** in Blosm preferences. In the area picker,
-choose **OpenStreetMap Standard**, then open the stacked layers menu below the
-zoom buttons and click **Mapillary coverage**. Click it again to hide it.
+open the stacked layers menu below the zoom buttons. Under **Base map**,
+select **OpenStreetMap Standard**. The round buttons select one map at a time.
+Under **Overlays**, check **Mapillary coverage** to draw it on the selected
+map. Clear the checkbox to hide the coverage.
 The menu can appear with a Mapillary token alone. The layer starts off on each
 opening and leaves your rectangle and base map unchanged. It is available for
 area selection across import types. Changing to a Google map clears the layer.
 Point picking and Google maps do not offer it.
 
 - Zoom out for a coverage overview, then zoom in for green sequence lines.
-  At zoom 14 and closer, green markers indicate camera positions.
-  At zoom 16, rings distinguish panoramas. At zoom 18, pointed markers show
-  the direction of ordinary photos where the tile supplies a heading.
+  At zoom 14 and closer, green circles indicate camera positions.
+  From zoom 16, a translucent ring around the circle identifies a panorama.
+  An ordinary camera has a translucent sector facing its compass heading.
+  Its fixed 72° width indicates direction only. Cameras without a heading
+  retain a plain circle.
 - **Mapillary…** beside the OSM credit means coverage is still loading.
   Both credits are links. In a very small view, make room for the credits
   to see the layer. If a request fails, check the message and use **Retry**.
@@ -106,7 +110,7 @@ Enter a **Google Maps API key**
 in Blosm preferences with access to Google's [Map Tiles API](https://developers.google.com/maps/documentation/tile/2d-tiles-overview).
 The area picker then shows a stacked layers icon below the zoom control.
 Hover to see the current map. Click to open the
-menu, where a checkmark identifies the selected map. Choose **Google
+menu, where a filled radio button identifies the selected map. Choose **Google
 Roadmap**, **Google Satellite** or **Google Hybrid**. Each style opens
 immediately with session-only GPU and viewport caching. Reopening the picker
 with a remembered Google style starts a fresh Google Maps session.

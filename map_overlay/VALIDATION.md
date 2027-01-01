@@ -16,6 +16,13 @@ This addition started at `0e248dc7`. Its evidence is under
   It exercises the layers menu, loading indicator, rendered tracks, both
   credits, toggling without extra raster requests, removal on switching
   to Google, and retained tile bytes. Vulkan was not tested.
+- The grouped layers menu and camera symbols passed 13 checks on both
+  5.3.0 (`symbols53`) and 4.5.9 LTS (`symbols45`). The test clicks the
+  section headings, verifies simultaneous radio and checkbox states and
+  compares framebuffer samples for position dots, east and north sectors,
+  and a panorama ring. `symbols_layout` passed all 361 layout checks.
+  `symbols_live` shows live Berlin vectors over a synthetic raster at
+  zooms 19 and 18, including the menu with Mapillary coverage enabled.
 - `layouts2` passed 361 layout, input and provider checks at 1450 × 900 on
   Blender 5.3. `editions` loaded Base and Pro using augmented test inventories.
   Production build inventories must include the new modules and logo.

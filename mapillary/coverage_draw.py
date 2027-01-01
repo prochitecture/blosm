@@ -29,7 +29,9 @@ class Renderer:
                 pos += d*0.5 + t*local.x + vec2(-t.y,t.x)*local.y;
                 symbol = vec2(0.5*L,1.0);
             } else {
-                local = corner*(canvas.z*2.15+1.0);
+                // Negative headings denote panoramas (-2) or plain dots (-1).
+                float extent = record.z>=0.0 ? canvas.w : (record.z < -1.5 ? 2.1 : 1.0);
+                local = corner*(canvas.z*extent+1.0);
                 float a = radians(record.z);
                 vec2 n = vec2(sin(a),cos(a));
                 pos += n*local.y + vec2(n.y,-n.x)*local.x;
@@ -46,14 +48,26 @@ class Renderer:
                 fragColor = vec4(0.005,0.49,0.18,0.72*(1.0-smoothstep(0.8,1.7,d)));
             } else {
                 float radius = canvas.z;
-                float d = length(local)-radius;
-                if(symbol.x < -1.5)
-                    d = max(d,-d-radius*0.52);
-                else if(canvas.w>=17.5 && symbol.x>=0.0)
-                    d = min(d,max(-local.y,abs(local.x)*0.82+local.y*0.48-radius));
+                float r = length(local);
+                float d = r-radius;
+                float halo = 0.0;
+                if(symbol.x < -1.5){
+                    // A translucent annulus leaves a gap around the position dot.
+                    float ring = max(1.23*radius-r,r-2.1*radius);
+                    halo = 0.48*(1.0-smoothstep(-0.45,0.45,ring));
+                } else if(symbol.x>=0.0){
+                    // Positive local Y points along the compass heading. The
+                    // fixed 72 degree fan is a direction cue, not a measured FOV.
+                    float side = abs(local.x)*0.809017-local.y*0.587785;
+                    float sector = max(side,r-canvas.w*radius);
+                    halo = 0.54*(1.0-smoothstep(-0.45,0.45,sector));
+                }
                 float edge = smoothstep(-1.25,-0.45,d);
                 vec3 ink = mix(vec3(0.0,0.30,0.095),vec3(1.0),edge);
-                fragColor = vec4(ink,1.0-smoothstep(-0.45,0.45,d));
+                float dotAlpha = 1.0-smoothstep(-0.45,0.45,d);
+                float alpha = dotAlpha+(1.0-dotAlpha)*halo;
+                vec3 rgb = mix(vec3(0.0,0.48,0.17),ink,dotAlpha/max(alpha,0.0001));
+                fragColor = vec4(rgb,alpha);
             }
         }""")
         self.shader = gpu.shader.create_from_info(info)
@@ -71,7 +85,8 @@ class Renderer:
         shader = self.shader
         shader.bind()
         radius = min(5.5,max(2.2,(view.zoom-12)*.82))
-        shader.uniform_float('canvas',(frame.width,frame.height,radius,view.zoom))
+        reach = min(3.0,max(2.4,2.4+(view.zoom-16)*.2))
+        shader.uniform_float('canvas',(frame.width,frame.height,radius,reach))
         for line in (True,False):
             for tile,parts in batches.items():
                 if not parts[line]:
