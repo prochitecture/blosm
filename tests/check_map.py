@@ -425,8 +425,8 @@ def mapillary_coverage():
         o = m.overlay
         report['coverage'] = dict(visible=len(o.visible),prepared=len(o.parts),error=o.error,
                                   loading=o.loading,credit=m.overlay_credit.visible)
-        check('geometry prepared',o.parts and not o.loading and not o.error and
-              all(lines and marks for marks,lines in o.parts.values()))
+        check('z14 coverage lines only',o.parts and not o.loading and not o.error and
+              all(lines and not marks for marks,lines in o.parts.values()))
         check('independent attribution',m.overlay_credit.visible and m.credit.visible and
               m.overlay_credit.label=='Mapillary' and not m.credit.rect.overlaps(m.overlay_credit.rect))
         pixels = screenshot('coverage')
@@ -452,6 +452,13 @@ def mapillary_coverage():
         check('north sector',drawn(0,11) and not drawn(0,-11) and not drawn(11,0))
         check('panorama ring',all(drawn(104+x,y) for x,y in ((9,0),(-9,0),(0,9),(0,-9)))
               and not drawn(118,0))
+        for zoom in (17,18):
+            m.zoom(zoom-m.view.zoom)
+            yield from settle(s)
+            parts = m.overlay.parts
+            check('camera visibility at zoom '+str(zoom),m.view.zoom==zoom and parts and
+                  all(lines and bool(marks)==(zoom>=18) for marks,lines in parts.values()))
+            screenshot('coverage-z'+str(zoom))
         m.prefs.googleMapsApiKey = 'local-key'
         s.next_poll = 0.
         yield from settle(s)

@@ -409,8 +409,11 @@ Graph API requests during preview.
 - [coverage_geometry.py](coverage_geometry.py) walks the MVT layers using
   the importer's cooperative protobuf reader. It respects each layer's
   extent and the top-left origin, including buffered line segments and
-  disjoint paths. It uses overview points at low zoom, sequence paths at
-  street scale and image points at z14. Views above z14 use the z14 parent.
+  disjoint paths. It uses overview points at low zoom and sequence paths at
+  street scale. Views from z14 onward use z14 tiles. Below display zoom 18
+  the preview skips the image layer entirely. Zooms 18 and 19 add camera
+  markers from that layer. The full tile remains eligible for import at
+  every display zoom where it was requested.
   Camera sampling uses one actual position per occupied grid cell. Repeated
   segments are merged at display precision. Dense tracks can reach the
   per-cell drawing budget. The preview is unsuitable for counting images.

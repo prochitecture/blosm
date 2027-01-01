@@ -58,6 +58,16 @@ class Geometry(unittest.TestCase):
         self.assertEqual(decode(layer(b'overview',point(128,256)),4),[(False,[.25,.5,-1,0])])
         self.assertEqual(decode(layer(b'other',point(1,1))),[])
 
+    def test_tracks_only_until_zoom_18(self):
+        for level in range(14,18):
+            reader = CoverageTile(IMAGES+SEQUENCE,CELL)
+            chunks = [item for item in reader.geometry(level,8192) if item]
+            self.assertEqual([layer.name for layer in reader.layers],['sequence'])
+            self.assertEqual([line for line,_ in chunks],[True])
+            reader.close()
+        for level in (18,19):
+            self.assertEqual([line for line,_ in decode(SEQUENCE+IMAGES,level)],[True,False])
+
     def test_disconnected_paths_negative_deltas(self):
         data = packed(9,4,0,18,3,2,6,0,9,10,10,10,2,4)
         self.assertEqual(list(segments(data)),[(2,0,0,1),(0,1,3,1),(8,6,9,8)])
@@ -67,7 +77,7 @@ class Geometry(unittest.TestCase):
 
     def test_progressive_and_bounded(self):
         stream = CoverageTile(SEQUENCE+layer(b'image',point(1,2)*10000),CELL)
-        steps = iter(stream.geometry(14,32))
+        steps = iter(stream.geometry(18,32))
         self.assertTrue(next(chunk for chunk in steps if chunk)[0])
         self.assertFalse(stream.prepared)
         self.assertGreater(sum(item is None for item in steps),150)
@@ -127,11 +137,14 @@ class Scheduling(unittest.TestCase):
         o.prepare(float('inf'))
         self.assertTrue(o.parts[CELL][False] and o.parts[CELL][True])
         self.assertEqual(coverage_cache.get(o.scope,CELL),IMAGES+SEQUENCE)
-        self.view.zoom = 16
-        o.plan(self.view,False)
-        o.prepare(float('inf'))
-        self.assertEqual(self.queue.submissions,1)
-        self.assertTrue(o.parts[CELL][False])
+        for level in (17,16,17,18,19,17):
+            self.view.zoom = level
+            o.plan(self.view,False)
+            o.prepare(float('inf'))
+            self.assertEqual(self.queue.submissions,1)
+            self.assertTrue(o.parts[CELL][True])
+            self.assertEqual(bool(o.parts[CELL][False]),level>=18)
+            self.assertEqual(coverage_cache.get(o.scope,CELL),IMAGES+SEQUENCE)
 
     def test_isolate_failed_tile_and_stop_on_denied(self):
         o = self.overlay

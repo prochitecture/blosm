@@ -5,6 +5,11 @@ from math import isfinite, isqrt
 from .tiles import ImageTile, _spans, fields, packed, varint, ZOOM
 
 
+# The z14 parent has both tracks and individual images. Use the display
+# zoom to decide when the latter are useful, independently of the tile URL.
+CAMERA_ZOOM = 18
+
+
 def segments(data):
     """MVT LineString: cursor deltas persist across disjoint MoveTo paths."""
     values = iter(packed(data))
@@ -47,8 +52,6 @@ def bearing(layer,tags):
 
 
 class CoverageTile(ImageTile):
-    layer_names = ('sequence','overview','image')
-
     def geometry(self, level, budget):
         """Emit normalized vec4 records in small batches, line segments before points.
 
@@ -60,9 +63,12 @@ class CoverageTile(ImageTile):
         # A zoom tier spans two consecutive levels above z14. Keep buffers
         # while panning and animate using the actual display projection.
         grid = min(isqrt(budget),64 << max(0,level-ZOOM))
-        # Only the close-up camera glyphs need an attribute dictionary.
-        attributes = ('image',) if level>=16 else ()
-        for layer in self._indexed_layers(attributes=attributes):
+        # Skip the entire image layer before indexing its dictionary. The raw
+        # cached tile stays intact for camera import or a subsequent zoom-in.
+        self.layer_names = ('sequence','overview')
+        if level>=CAMERA_ZOOM:
+            self.layer_names += ('image',)
+        for layer in self._indexed_layers(attributes=('image',)):
             if layer is None:
                 yield None
                 continue
@@ -81,7 +87,7 @@ class CoverageTile(ImageTile):
                 for j,(k,w,v) in enumerate(fields(layer.data[start:end])):
                     if j>256:
                         raise ValueError('Excess MVT feature fields')
-                    if k==2 and w==2 and not line and level>=16:
+                    if k==2 and w==2 and layer.name=='image':
                         if len(v)>65536:
                             raise ValueError('Oversized MVT tags')
                         tags.append(v)

@@ -2,6 +2,9 @@
 import gpu
 import numpy as np
 
+from .coverage_geometry import CAMERA_ZOOM
+from .tiles import ZOOM
+
 
 class Renderer:
     def __init__(self):
@@ -90,6 +93,10 @@ class Renderer:
         for line in (True,False):
             for tile,parts in batches.items():
                 if not parts[line]:
+                    continue
+                # A cached target tile can be ready partway through animated
+                # zoom. Keep its markers hidden until the display catches up.
+                if not line and tile[0]==ZOOM and view.zoom<CAMERA_ZOOM:
                     continue
                 r = view.tile_rect(*tile)
                 shader.uniform_float('cell',(r.x,r.y+r.height,r.width,float(line)))

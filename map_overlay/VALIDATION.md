@@ -23,6 +23,11 @@ This addition started at `0e248dc7`. Its evidence is under
   and a panorama ring. `symbols_layout` passed all 361 layout checks.
   `symbols_live` shows live Berlin vectors over a synthetic raster at
   zooms 19 and 18, including the menu with Mapillary coverage enabled.
+- The zoom cutoff passed 15 Blender 5.3 checks (`zoom_cutoff53b`).
+  The Berlin run (`zoom_cutoff_berlin`) showed tracks at zooms 17 and 18
+  and individual cameras only at 18. Both views retained the full z14
+  tile for import. Unit tests also verify that zooms 14–17 skip indexing
+  the image layer and that repeated zoom changes reuse the cached bytes.
 - `layouts2` passed 361 layout, input and provider checks at 1450 × 900 on
   Blender 5.3. `editions` loaded Base and Pro using augmented test inventories.
   Production build inventories must include the new modules and logo.

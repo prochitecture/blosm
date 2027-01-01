@@ -90,8 +90,8 @@ area selection across import types. Changing to a Google map clears the layer.
 Point picking and Google maps do not offer it.
 
 - Zoom out for a coverage overview, then zoom in for green sequence lines.
-  At zoom 14 and closer, green circles indicate camera positions.
-  From zoom 16, a translucent ring around the circle identifies a panorama.
+  At zooms 18 and 19, green circles show individual camera positions.
+  A translucent ring around a circle identifies a panorama.
   An ordinary camera has a translucent sector facing its compass heading.
   Its fixed 72° width indicates direction only. Cameras without a heading
   retain a plain circle.

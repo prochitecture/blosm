@@ -6,7 +6,7 @@ from time import monotonic
 from ..downloads.preview import message
 from .cache import coverage_cache, tile_request, TILE_URL
 from .credentials import get_token
-from .coverage_geometry import CoverageTile
+from .coverage_geometry import CAMERA_ZOOM, CoverageTile
 from .tiles import MAX_TILE_BYTES, ZOOM
 
 
@@ -86,7 +86,7 @@ class Overlay:
                 del group[t]
         # Increase sampling density in steps. Limit total GPU allocation even
         # on very large displays. A record occupies 6 vertices x 16 bytes.
-        level = view.zoom if view.zoom<ZOOM else min(18,view.zoom//2*2)
+        level = view.zoom if view.zoom<ZOOM else min(CAMERA_ZOOM,view.zoom//2*2)
         budget = min(32768 << max(0,level-ZOOM-2),524288//max(1,len(self.visible)))
         if level!=self.level or budget<self.budget:
             self.parts.clear()
