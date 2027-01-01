@@ -1134,13 +1134,13 @@ def layouts():
               and b.width*b.height<75*29)
         check('layers below zoom '+name,b.x==m.zoom_in.rect.x==m.zoom_out.rect.x
               and b.y+b.height<m.zoom_out.rect.y
-              and not b.overlaps(m.use.rect) and not b.overlaps(m.search.go.rect)
+              and not b.overlaps(m.fit.rect) and not b.overlaps(m.search.go.rect)
               and b.y>=m.view.rect.y)
         press(b)
         menu = m.menu.rect
         check('layers menu beside icon '+name,m.menu.visible and m.menu.count==4
               and menu.x+menu.width<b.x and menu.x>=m.view.rect.x
-              and not menu.overlaps(m.use.rect) and not menu.overlaps(m.credit.rect)
+              and not menu.overlaps(m.fit.rect) and not menu.overlaps(m.credit.rect)
               and not menu.overlaps(m.details)
               and not menu.overlaps(m.search.input.rect))
         if name=='medium':
@@ -1269,13 +1269,13 @@ def layouts():
         fit,use = m.fit.rect,m.use.rect
         check('joined selection actions '+name,m.fit.visible and m.use.visible
               and (m.fit.label,m.use.label)==('Zoom to selection','Select visible area')
-              and m.fit.corners==(1,0,0,1) and m.use.corners==(0,1,1,0)
-              and fit.x==m.view.rect.x+10 and fit.y==use.y and fit.height==use.height
-              and fit.x+fit.width==use.x and fit.y+fit.height<m.search.input.rect.y
-              and use.x+use.width<m.zoom_in.rect.x
+              and m.use.corners==(1,0,0,1) and m.fit.corners==(0,1,1,0)
+              and use.x==m.view.rect.x+10 and fit.y==use.y and fit.height==use.height
+              and use.x+use.width==fit.x and fit.y+fit.height<m.search.input.rect.y
+              and fit.x+fit.width<m.zoom_in.rect.x
               and all(b.rect.width>=m.measure(b.label)+12 for b in (m.fit,m.use)))
-        for dx,action,other in ((-1,m.fit,m.use),(1,m.use,m.fit)):
-            dispatch(s,'MOUSEMOVE','NOTHING',use.x+dx,use.y+14)
+        for dx,action,other in ((-1,m.use,m.fit),(1,m.fit,m.use)):
+            dispatch(s,'MOUSEMOVE','NOTHING',fit.x+dx,fit.y+14)
             check('independent selection hover '+action.key+' '+name,
                   m.router.state(action)=='HOVER' and m.router.state(other)=='NORMAL'
                   and m.cursor=='DEFAULT')
@@ -1284,8 +1284,8 @@ def layouts():
         m.pointer_leave()
         if name=='hidpi':
             field = m.search.input.rect
-            check('short hint fits beside controls',m.search.hint_rect.x>=m.use.rect.x+m.use.rect.width
-                  and m.search.hint_rect.y>=m.use.rect.y)
+            check('short hint fits beside controls',m.search.hint_rect.x>=m.fit.rect.x+m.fit.rect.width
+                  and m.search.hint_rect.y>=m.fit.rect.y)
             dispatch(s,'MOUSEMOVE','NOTHING',field.x+10,field.y+16)
             screenshot('search-hint-hidpi')
             m.pointer_leave()
@@ -1589,28 +1589,28 @@ def live_bounds(settings, original):
     m.zoom(-1)
     yield from settle(s)
     zoom = m.view.zoom
-    edge,y = m.use.rect.x,m.use.rect.y+14
+    edge,y = m.fit.rect.x,m.fit.rect.y+14
     for dx in (-2,2):
         dispatch(s,'LEFTMOUSE','PRESS',edge+dx,y)
         dispatch(s,'LEFTMOUSE','RELEASE',edge-dx,y)
         check('release across selection divider '+str(dx),not m.motion
               and m.view.zoom==zoom and read(settings)==before)
     for value in ('PRESS','RELEASE'):
-        dispatch(s,'LEFTMOUSE',value,edge-2,y)
+        dispatch(s,'LEFTMOUSE',value,edge+2,y)
     yield from settle(s)
     check('Zoom to selection changes only the view',m.view.zoom==zoom+1
           and read(settings)==m.draft.bounds==before)
     # Leave one pixel less than the full labels need with minimum padding.
-    limit = m.fit.rect.x+m.measure(m.fit.label)+m.measure(m.use.label)+23
+    limit = m.use.rect.x+m.measure(m.fit.label)+m.measure(m.use.label)+23
     with patch.object(m.zoom_in,'rect',SimpleNamespace(x=limit+6,y=m.zoom_in.rect.y)):
         m.layout_selection_actions()
         check('compact selection actions fit',m.fit.visible and m.use.visible
               and (m.fit.label,m.use.label)==('Show selection','Select view')
-              and m.use.rect.x+m.use.rect.width<=limit)
+              and m.fit.rect.x+m.fit.rect.width<=limit)
     m.layout_selection_actions()
     view = m.view.center,m.view.zoom
     for value in ('PRESS','RELEASE'):
-        dispatch(s,'LEFTMOUSE',value,edge+2,y)
+        dispatch(s,'LEFTMOUSE',value,edge-2,y)
     check('Select visible area changes only the bounds',read(settings)==m.draft.bounds!=before
           and (m.view.center,m.view.zoom)==view)
     edge = m.cancel.rect.x

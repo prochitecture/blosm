@@ -192,10 +192,10 @@ class Map(Surface):
         self.dismiss = button('dismiss_error','',self.dismiss_error,'CLOSE')
         self.source_button = (button('source','',self.source_menu,'LAYERS') if self.draft else
                               button('source','Map',self.source_menu,'DOWN'))
-        self.fit = button('fit','',self.fit_draft)
-        self.fit.corners = (1,0,0,1)
         self.use = button('use','',self.use_view)
-        self.use.corners = (0,1,1,0)
+        self.use.corners = (1,0,0,1)
+        self.fit = button('fit','',self.fit_draft)
+        self.fit.corners = (0,1,1,0)
         self.apply = button('apply','OK',self.commit,'CHECK',primary=True)
         self.apply.corners = (1,0,0,1)
         self.cancel = button('cancel','Cancel',session.request_close)
@@ -444,15 +444,15 @@ class Map(Surface):
         y = self.zoom_in.rect.y+3
         space = self.zoom_in.rect.x-6-x
         # Reduce padding before shortening either label on very narrow maps.
-        for left,right in (('Zoom to selection','Select visible area'),('Show selection','Select view')):
+        for left,right in (('Select visible area','Zoom to selection'),('Select view','Show selection')):
             a,b = self.measure(left),self.measure(right)
             if a+b+24<=space:
                 break
         pad = min(20,(space-a-b)/2)
         self.fit.visible = self.use.visible = self.zoom_in.visible and not self.news.popup and pad>=12
-        self.fit.label,self.use.label = left,right
-        self.fit.rect = Rect(x,y,a+pad,29)
-        self.use.rect = Rect(x+self.fit.rect.width,y,b+pad,29)
+        self.use.label,self.fit.label = left,right
+        self.use.rect = Rect(x,y,a+pad,29)
+        self.fit.rect = Rect(x+self.use.rect.width,y,b+pad,29)
 
     def layout(self, frame):
         self.zoom_anchor = None
@@ -969,7 +969,7 @@ class Map(Surface):
                     (self.use,'Replace the selection with the currently visible map area, leaving a small margin.',
                      'Select the view with a small margin.')):
                 if button.visible and self.router.state(button)=='HOVER':
-                    x = self.fit.rect.x
+                    x = self.use.rect.x
                     y = self.notice.y if self.message and r.height>235 else button.rect.y
                     space = self.zoom_in.rect.x-6-x
                     if self.measure(hint)+18>space:

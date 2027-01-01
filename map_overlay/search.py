@@ -117,8 +117,8 @@ class Bar(Container):
         w = self.info.width
         if h.point and h.source_button.visible:
             w = min(w,h.source_button.rect.x-x-6)
-        elif h.use.visible:
-            b = h.use.rect
+        elif h.fit.visible:
+            b = h.fit.rect
             beside = max(x,b.x+b.width+6)
             space = h.zoom_in.rect.x-6-beside
             if h.measure(name)+18<=space:
