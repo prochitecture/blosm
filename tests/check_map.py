@@ -435,8 +435,11 @@ def mapillary_coverage():
         off = screenshot('disabled')
         check('GPU draws green tracks',(pixels[:,:,0].astype(int)+40<off[:,:,0]).sum()>500)
         check('reuses base tiles',m.queue.submissions==count and not m.overlay_credit.visible)
-        m.view.zoom = 19
+        m.view.zoom = 18
         m.plan()
+        yield from settle(s)
+        plain18 = screenshot('unmarked-z18')
+        m.zoom(1)
         yield from settle(s)
         plain = screenshot('unmarked')
         toggle(False)
@@ -445,7 +448,7 @@ def mapillary_coverage():
         def drawn(dx,dy):
             r,k = m.view.rect,s.frame.scale
             x = int((r.x+r.width/2+dx)*k)
-            y = int((r.y+r.height/2-48+dy)*k)
+            y = int((r.y+r.height/2-48*2**(m.view.zoom-19)+dy)*k)
             return max(abs(marked[y,x,:3].astype(int)-plain[y,x,:3]))>15
         check('position dots',all(drawn(x,0) for x in (-104,0,104)))
         check('east sector',drawn(-93,0) and not drawn(-115,0) and not drawn(-104,11))
@@ -458,7 +461,16 @@ def mapillary_coverage():
             parts = m.overlay.parts
             check('camera visibility at zoom '+str(zoom),m.view.zoom==zoom and parts and
                   all(lines and bool(marks)==(zoom>=18) for marks,lines in parts.values()))
-            screenshot('coverage-z'+str(zoom))
+            marked = screenshot('coverage-z'+str(zoom))
+        plain = plain18
+        check('zoom 18 dots for both camera types',all(drawn(x,0) for x in (-52,0,52)))
+        check('zoom 18 hides sectors and rings',not any(
+              drawn(x+dx,dy) for x in (-52,0,52) for dx,dy in ((9,0),(-9,0),(0,9),(0,-9))))
+        cell = next(iter(parts))
+        batches = parts[cell]
+        m.zoom(1)
+        yield from settle(s)
+        check('zoom 19 reuses marker batches',m.overlay.parts[cell] is batches)
         m.view.zoom = 5
         m.plan()
         yield from settle(s)

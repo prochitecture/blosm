@@ -32,6 +32,11 @@ This addition started at `0e248dc7`. Its evidence is under
   with local fixtures, including toggling without requests at zoom 5 and
   resuming sequence lines at zoom 6. Unit tests cover zero requests and
   cache lookups at zooms 0–5, dropping pending work and ignoring late replies.
+- Zoom 18 uses plain dots for all camera types. The local coverage test passed
+  21 checks on Blender 5.3 (`green_dots53`) and 4.5 (`green_dots45`), including
+  pixel comparisons for dots at 18 and sectors and rings at 19. The live
+  Berlin check (`green_dots_berlin`) confirmed that zooming from 19 to 18
+  and back reused the same marker geometry over the local raster fixture.
 - `layouts2` passed 361 layout, input and provider checks at 1450 × 900 on
   Blender 5.3. `editions` loaded Base and Pro using augmented test inventories.
   Production build inventories must include the new modules and logo.

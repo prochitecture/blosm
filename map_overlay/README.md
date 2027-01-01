@@ -91,9 +91,9 @@ Point picking and Google maps do not offer it.
 
 - At zooms 0–5, **Mapillary · Zoom in** indicates that the layer is enabled
   and waiting. Blosm skips Mapillary tile requests at these zooms. Green
-  sequence lines appear automatically from zoom 6. Zooms 18 and 19 add
-  green circles for individual camera positions.
-  A translucent ring around a circle identifies a panorama.
+  sequence lines appear automatically from zoom 6. Zoom 18 adds small
+  green dots for both ordinary cameras and panoramas.
+- At zoom 19, a translucent ring around a dot identifies a panorama.
   An ordinary camera has a translucent sector facing its compass heading.
   Its fixed 72° width indicates direction only. Cameras without a heading
   retain a plain circle.

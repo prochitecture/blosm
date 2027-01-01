@@ -32,13 +32,15 @@ class Renderer:
                 pos += d*0.5 + t*local.x + vec2(-t.y,t.x)*local.y;
                 symbol = vec2(0.5*L,1.0);
             } else {
-                // Negative headings denote panoramas (-2) or plain dots (-1).
-                float extent = record.z>=0.0 ? canvas.w : (record.z < -1.5 ? 2.1 : 1.0);
+                // Reuse the same batch at both zooms. At z18 every camera
+                // gets a small dot quad, including panoramas (heading -2).
+                float heading = canvas.w>0.0 ? record.z : -1.0;
+                float extent = heading>=0.0 ? 3.0 : (heading < -1.5 ? 2.1 : 1.0);
                 local = corner*(canvas.z*extent+1.0);
-                float a = radians(record.z);
+                float a = radians(heading);
                 vec2 n = vec2(sin(a),cos(a));
                 pos += n*local.y + vec2(n.y,-n.x)*local.x;
-                symbol = vec2(record.z,0.0);
+                symbol = vec2(heading,0.0);
             }
             gl_Position = vec4(pos*2.0/canvas.xy-1.0,0.0,1.0);
         }""")
@@ -62,10 +64,11 @@ class Renderer:
                     // Positive local Y points along the compass heading. The
                     // fixed 72 degree fan is a direction cue, not a measured FOV.
                     float side = abs(local.x)*0.809017-local.y*0.587785;
-                    float sector = max(side,r-canvas.w*radius);
+                    float sector = max(side,r-3.0*radius);
                     halo = 0.54*(1.0-smoothstep(-0.45,0.45,sector));
                 }
-                float edge = smoothstep(-1.25,-0.45,d);
+                halo *= canvas.w;
+                float edge = canvas.w*smoothstep(-1.25,-0.45,d);
                 vec3 ink = mix(vec3(0.0,0.30,0.095),vec3(1.0),edge);
                 float dotAlpha = 1.0-smoothstep(-0.45,0.45,d);
                 float alpha = dotAlpha+(1.0-dotAlpha)*halo;
@@ -87,9 +90,11 @@ class Renderer:
         frame = painter.frame.region
         shader = self.shader
         shader.bind()
-        radius = min(5.5,max(2.2,(view.zoom-12)*.82))
-        reach = min(3.0,max(2.4,2.4+(view.zoom-16)*.2))
-        shader.uniform_float('canvas',(frame.width,frame.height,radius,reach))
+        # Fade in sectors, rings and the white edge during the animated
+        # step from z18 to z19. No additional tile work or batch uploads.
+        detail = min(1.,max(0.,view.zoom-CAMERA_ZOOM))
+        radius = 3.25+2.25*detail
+        shader.uniform_float('canvas',(frame.width,frame.height,radius,detail))
         for line in (True,False):
             for tile,parts in batches.items():
                 if not parts[line]:
